@@ -295,6 +295,7 @@ void NinjaBinaryTargetWriter::WriteCompilerBuildLine(
     out_ << " ||";
     path_output_.WriteFiles(out_, order_only_deps);
   }
+  WriteValidations();
   out_ << std::endl;
 
   if (!sources.empty() && can_write_source_info) {
@@ -404,6 +405,14 @@ void NinjaBinaryTargetWriter::WriteFrameworks(std::ostream& out,
   const auto& all_weak_frameworks = resolved().GetLinkedWeakFrameworks(target_);
   for (size_t i = 0; i < all_weak_frameworks.size(); i++) {
     weak_writer(all_weak_frameworks[i], out);
+  }
+
+  if (!tool->weak_library_switch().empty()) {
+    WeakLibrariesWriter weak_library_writer(tool->weak_library_switch());
+    const auto& all_weak_libraries = resolved().GetLinkedWeakLibraries(target_);
+    for (const auto& weak_library : all_weak_libraries) {
+      weak_library_writer(weak_library, out);
+    }
   }
 }
 

@@ -1,4 +1,5 @@
 include_rules = [
-  "+ios/chrome/browser/promos_manager/ui_bundled",
+  # keep-sorted start
   "+ios/chrome/browser/promos_manager/model",
+  # keep-sorted end
 ]
