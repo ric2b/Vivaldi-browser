@@ -443,6 +443,11 @@ bool Scope::NonRecursiveMergeTo(Scope* dest,
       // Since templates are refcounted, we can check if it's the same one by
       // comparing pointers.
       if (existing_template && pair.second.get() != existing_template) {
+        if (options.prefer_existing) {
+          if (options.mark_dest_used)
+            dest->MarkUsed(current_name);
+          continue;
+        }
         // Rule present in both the source and the dest, and they're not the
         // same one.
         std::string desc_string(desc_for_err);

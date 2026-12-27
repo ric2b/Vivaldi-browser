@@ -144,6 +144,15 @@ class BuildSettings {
     exec_script_allowlist_ = std::move(list);
   }
 
+  // A list of files that can call expand_directory(). If the returned pointer
+  // is null, expand_directory may be called from anywhere.
+  const SourceFileSet* expand_directory_allowlist() const {
+    return expand_directory_allowlist_.get();
+  }
+  void set_expand_directory_allowlist(std::unique_ptr<SourceFileSet> list) {
+    expand_directory_allowlist_ = std::move(list);
+  }
+
   // Register a list of label path aliases for actual paths relative
   // to the top source directory.
   bool RegisterPathMap(const std::string &prefix,
@@ -178,6 +187,8 @@ class BuildSettings {
   PrintCallback print_callback_;
 
   std::unique_ptr<SourceFileSet> exec_script_allowlist_;
+  std::unique_ptr<SourceFileSet> expand_directory_allowlist_ =
+      std::make_unique<SourceFileSet>();
 
   struct path_mapper {
     std::string prefix;      // "//foo/" always coded as "foo"

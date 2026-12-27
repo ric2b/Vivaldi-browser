@@ -77,13 +77,13 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\r\n"
         "    \"file\": \"../../foo/input1.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input2.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\r\n"
         "  }\r\n"
         "]\r\n";
@@ -93,13 +93,13 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\n"
         "    \"file\": \"../../foo/input1.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input2.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\n"
         "  }\n"
         "]\n";
@@ -126,19 +126,19 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\r\n"
         "    \"file\": \"../../foo/input1.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input2.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input3.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input3.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input3.cc      -o  "
         "obj/foo/libshlib.input3.o\"\r\n"
         "  }\r\n"
         "]\r\n";
@@ -148,19 +148,19 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\n"
         "    \"file\": \"../../foo/input1.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input2.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input3.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input3.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input3.cc      -o  "
         "obj/foo/libshlib.input3.o\"\n"
         "  }\n"
         "]\n";
@@ -187,25 +187,25 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\r\n"
         "    \"file\": \"../../foo/input1.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input2.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input3.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input3.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input3.cc      -o  "
         "obj/foo/libshlib.input3.o\"\r\n"
         "  },\r\n"
         "  {\r\n"
         "    \"file\": \"../../foo/input4.cc\",\r\n"
         "    \"directory\": \"out/Debug\",\r\n"
-        "    \"command\": \"c++ ../../foo/input4.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input4.cc      -o  "
         "obj/foo/libstlib.input4.o\"\r\n"
         "  }\r\n"
         "]\r\n";
@@ -215,25 +215,25 @@ TEST_F(CompileCommandsTest, SourceSet) {
         "  {\n"
         "    \"file\": \"../../foo/input1.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input1.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input1.cc      -o  "
         "obj/foo/bar.input1.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input2.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input2.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input2.cc      -o  "
         "obj/foo/bar.input2.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input3.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input3.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input3.cc      -o  "
         "obj/foo/libshlib.input3.o\"\n"
         "  },\n"
         "  {\n"
         "    \"file\": \"../../foo/input4.cc\",\n"
         "    \"directory\": \"out/Debug\",\n"
-        "    \"command\": \"c++ ../../foo/input4.cc     -o  "
+        "    \"command\": \"c++ ../../foo/input4.cc      -o  "
         "obj/foo/libstlib.input4.o\"\n"
         "  }\n"
         "]\n";
@@ -635,16 +635,23 @@ TEST_F(CompileCommandsTest, ModuleMap) {
 
   module_toolchain.ToolchainSetupComplete();
 
-  Target module_target(&module_settings, Label(SourceDir("//foo/"), "module"));
+  Target module_target(
+      &module_settings,
+      Label(SourceDir("//foo/"), "module", module_toolchain.label().dir(),
+            module_toolchain.label().name()));
   module_target.set_output_type(Target::SOURCE_SET);
   module_target.visibility().SetPublic();
   module_target.sources().push_back(SourceFile("//foo/foo.modulemap"));
   module_target.source_types_used().Set(SourceFile::SOURCE_MODULEMAP);
-  module_target.set_module_type(Target::EXPLICIT_MODULEMAP);
+  Target::ModuleType module_type;
+  module_type.set(Target::HAS_MODULEMAP);
+  module_target.set_module_type(module_type);
   module_target.SetToolchain(&module_toolchain);
   ASSERT_TRUE(module_target.OnResolved(&err));
 
-  Target dep_target(&module_settings, Label(SourceDir("//foo/"), "dep"));
+  Target dep_target(&module_settings, Label(SourceDir("//foo/"), "dep",
+                                            toolchain()->label().dir(),
+                                            toolchain()->label().name()));
   dep_target.set_output_type(Target::SOURCE_SET);
   dep_target.visibility().SetPublic();
   dep_target.sources().push_back(SourceFile("//foo/dep.cc"));
@@ -666,8 +673,10 @@ TEST_F(CompileCommandsTest, ModuleMap) {
       "  {\r\n"
       "    \"file\": \"../../foo/foo.modulemap\",\r\n"
       "    \"directory\": \"out/Debug\",\r\n"
-      "    \"command\": \"c++ ../../foo/foo.modulemap      "
-      "-fmodule-name=module -c -x c++ -Xclang -emit-module -o  "
+      "    \"command\": \"c++ ../../foo/foo.modulemap    "
+      "-fmodule-map-file=../../foo/foo.modulemap   "
+      "-fmodule-name=//foo:module(//toolchain:withmodules) -c -x c++ -Xclang "
+      "-emit-module -o  "
       "withmodules/obj/foo/module.foo.pcm\"\r\n"
       "  },\r\n"
       "  {\r\n"
@@ -675,7 +684,8 @@ TEST_F(CompileCommandsTest, ModuleMap) {
       "    \"directory\": \"out/Debug\",\r\n"
       "    \"command\": \"c++ ../../foo/dep.cc    "
       "-fmodule-map-file=../../foo/foo.modulemap "
-      "-fmodule-file=module=withmodules/obj/foo/module.foo.pcm   -o  "
+      "-fmodule-file=//foo:module(//toolchain:withmodules)=withmodules/obj/foo/"
+      "module.foo.pcm   -o  "
       "withmodules/obj/foo/dep.dep.o\"\r\n"
       "  }\r\n"
       "]\r\n";
@@ -685,8 +695,10 @@ TEST_F(CompileCommandsTest, ModuleMap) {
       "  {\n"
       "    \"file\": \"../../foo/foo.modulemap\",\n"
       "    \"directory\": \"out/Debug\",\n"
-      "    \"command\": \"c++ ../../foo/foo.modulemap      "
-      "-fmodule-name=module -c -x c++ -Xclang -emit-module -o  "
+      "    \"command\": \"c++ ../../foo/foo.modulemap    "
+      "-fmodule-map-file=../../foo/foo.modulemap   "
+      "-fmodule-name=//foo:module(//toolchain:withmodules) -c -x c++ -Xclang "
+      "-emit-module -o  "
       "withmodules/obj/foo/module.foo.pcm\"\n"
       "  },\n"
       "  {\n"
@@ -694,12 +706,13 @@ TEST_F(CompileCommandsTest, ModuleMap) {
       "    \"directory\": \"out/Debug\",\n"
       "    \"command\": \"c++ ../../foo/dep.cc    "
       "-fmodule-map-file=../../foo/foo.modulemap "
-      "-fmodule-file=module=withmodules/obj/foo/module.foo.pcm   -o  "
+      "-fmodule-file=//foo:module(//toolchain:withmodules)=withmodules/obj/foo/"
+      "module.foo.pcm   -o  "
       "withmodules/obj/foo/dep.dep.o\"\n"
       "  }\n"
       "]\n";
 #endif
-  EXPECT_EQ(expected, out) << expected << "\n" << out;
+  EXPECT_EQ(expected, out);
 }
 
 TEST_F(CompileCommandsTest, CollectTargets) {
@@ -763,7 +776,7 @@ TEST_F(CompileCommandsTest, CollectTargets) {
   const std::string source_root("/home/me/build/");
   LabelPattern wildcard_pattern = LabelPattern::GetPattern(
       SourceDir(), source_root, Value(nullptr, "//*"), &err);
-  ASSERT_FALSE(err.has_error());
+  ASSERT_SUCCESS(err);
   std::vector<const Target*> output = CompileCommandsWriter::CollectTargets(
       build_settings(), targets, std::vector<LabelPattern>{wildcard_pattern},
       std::nullopt, &err);
@@ -778,7 +791,7 @@ TEST_F(CompileCommandsTest, CollectTargets) {
   // Collect all deps of "//foo/*".
   LabelPattern foo_wildcard = LabelPattern::GetPattern(
       SourceDir(), source_root, Value(nullptr, "//foo/*"), &err);
-  ASSERT_FALSE(err.has_error());
+  ASSERT_SUCCESS(err);
   output = CompileCommandsWriter::CollectTargets(
       build_settings(), targets, std::vector<LabelPattern>{foo_wildcard},
       std::nullopt, &err);
@@ -825,7 +838,7 @@ TEST_F(CompileCommandsTest, CollectTargets) {
   // union.
   LabelPattern foo_bar2 = LabelPattern::GetPattern(
       SourceDir(), source_root, Value(nullptr, "//foo:bar2"), &err);
-  ASSERT_FALSE(err.has_error());
+  ASSERT_SUCCESS(err);
   output = CompileCommandsWriter::CollectTargets(
       build_settings(), targets, std::vector<LabelPattern>{foo_bar2},
       std::string("bar1"), &err);

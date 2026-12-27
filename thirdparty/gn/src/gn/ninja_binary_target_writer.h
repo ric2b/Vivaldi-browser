@@ -21,7 +21,8 @@ class NinjaBinaryTargetWriter : public NinjaTargetWriter {
   ~NinjaBinaryTargetWriter() override;
 
   void Run() override;
-  void WriteModuleMap(std::ostream& out, const SourceDir& out_dir);
+  void WritePublicModuleMap(std::ostream& out, const SourceDir& out_dir);
+  void WritePrivateModuleMap(std::ostream& out, const SourceDir& out_dir);
 
  protected:
   // Structure used to return the classified deps from |GetDeps| method.
@@ -46,6 +47,10 @@ class NinjaBinaryTargetWriter : public NinjaTargetWriter {
   // Gets all target dependencies and classifies them, as well as accumulates
   // object files from source sets we need to link.
   ClassifiedDeps GetClassifiedDeps() const;
+
+  // Expands group dependencies and returns order-only dependencies.
+  std::vector<OutputFile> GetOrderOnlyDepsFromNonLinkableDeps(
+      const UniqueVector<const Target*>& non_linkable_deps) const;
 
   // Classifies the dependency as linkable or nonlinkable with the current
   // target, adding it to the appropriate vector of |classified_deps|. If the

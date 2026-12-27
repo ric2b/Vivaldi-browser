@@ -25,6 +25,8 @@
 
 namespace {
 
+constexpr std::string_view kModuleMapExt = ".modulemap";
+
 using ConfigSet = std::set<const Config*>;
 
 // Used to optimize the search for a target generating a given output file.
@@ -405,9 +407,17 @@ Dependencies
 Target::Target(const Settings* settings,
                const Label& label,
                const SourceFileSet& build_dependency_files)
-    : Item(settings, label, build_dependency_files) {}
+    : Item(settings, label, build_dependency_files),
+      module_name_(
+          label.GetUserVisibleName(settings->default_toolchain_label())) {}
 
 Target::~Target() = default;
+
+Location Target::user_friendly_location() const {
+  if (!user_friendly_location_.is_null())
+    return user_friendly_location_;
+  return defined_from()->GetRange().begin();
+}
 
 // A technical note on accessors defined below: Using a static global
 // constant is much faster at runtime than using a static local one.
@@ -1395,33 +1405,43 @@ bool Target::GetMetadata(const std::vector<std::string>& keys_to_extract,
 
 void Target::set_module_type(ModuleType type) {
   module_type_ = type;
-  switch (type) {
-    case GENERATED_TEXTUAL_MODULEMAP: {
-      auto source_dir =
-          GetBuildDirForTargetAsOutputFile(this, BuildDirType::GEN)
-              .AsSourceDir(settings()->build_settings());
+  if (module_type_.test(MODULEMAP_IS_GENERATED)) {
+    auto source_dir = GetBuildDirForTargetAsOutputFile(this, BuildDirType::GEN)
+                          .AsSourceDir(settings()->build_settings());
 
-      generated_modulemap_file_ = SourceFile(
-          base::StringPrintf("%s%s.modulemap", source_dir.value().c_str(),
-                             label().name().c_str()));
-      break;
-    }
-    default:
-      break;
+    generated_modulemap_file_ = SourceFile(base::StringPrintf(
+        "%s%s.modulemap", source_dir.value().c_str(), label().name().c_str()));
   }
 }
 
 const SourceFile* Target::modulemap_file() const {
-  switch (module_type_) {
-    case GENERATED_TEXTUAL_MODULEMAP:
-      return &generated_modulemap_file_;
-    case EXPLICIT_MODULEMAP:
-      for (const SourceFile& sf : sources_) {
-        if (sf.IsModuleMapType()) {
-          return &sf;
-        }
-      }
-    default:
-      return nullptr;
+  if (module_type_.test(MODULEMAP_IS_GENERATED)) {
+    return &generated_modulemap_file_;
   }
+  if (module_type_.any()) {
+    for (const SourceFile& sf : sources_) {
+      if (sf.IsModuleMapType()) {
+        return &sf;
+      }
+    }
+  }
+  return nullptr;
+}
+
+const SourceFile* Target::private_modulemap_file() const {
+  if (private_modulemap_file_.is_null() &&
+      module_type_.test(MODULEMAP_IS_GENERATED)) {
+    auto public_modulemap = modulemap_file();
+    std::string private_name = public_modulemap->GetName();
+    // foo.modulemap -> foo.private.modulemap
+    private_name.insert(private_name.length() - kModuleMapExt.size(),
+                        ".private");
+    private_modulemap_file_ = public_modulemap->GetDir().ResolveRelativeFile(
+        Value(nullptr, private_name), nullptr);
+  }
+  return &private_modulemap_file_;
+}
+
+std::string Pretty(const Target& target) {
+  return "Target for " + target.label().GetUserVisibleName(true);
 }

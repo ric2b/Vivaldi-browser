@@ -513,7 +513,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         '-Wextra-semi',
         '-Wundef',
 
-        '-std=c++20'
+        '-std=c++23'
     ])
 
     if is_gcc(cxx):
@@ -611,7 +611,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         '/wd4505',
         '/wd4838',
         '/wd4996',
-        '/std:c++20',
+        '/std:c++23preview',
         '/GR-',
         '/D_HAS_EXCEPTIONS=0',
     ])
@@ -683,6 +683,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         'src/gn/command_outputs.cc',
         'src/gn/command_path.cc',
         'src/gn/command_refs.cc',
+        'src/gn/command_suggest.cc',
         'src/gn/commands.cc',
         'src/gn/compile_commands_writer.cc',
         'src/gn/rust_project_writer.cc',
@@ -702,6 +703,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         'src/gn/file_writer.cc',
         'src/gn/frameworks_utils.cc',
         'src/gn/function_exec_script.cc',
+        'src/gn/function_expand_directory.cc',
         'src/gn/function_filter.cc',
         'src/gn/function_filter_labels.cc',
         'src/gn/function_foreach.cc',
@@ -836,6 +838,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         'src/gn/bundle_data_unittest.cc',
         'src/gn/c_include_iterator_unittest.cc',
         'src/gn/command_format_unittest.cc',
+        'src/gn/command_suggest_unittest.cc',
         'src/gn/commands_unittest.cc',
         'src/gn/compile_commands_writer_unittest.cc',
         'src/gn/config_unittest.cc',
@@ -846,6 +849,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
         'src/gn/filesystem_utils_unittest.cc',
         'src/gn/file_writer_unittest.cc',
         'src/gn/frameworks_utils_unittest.cc',
+        'src/gn/function_expand_directory_unittest.cc',
         'src/gn/function_filter_unittest.cc',
         'src/gn/function_filter_labels_unittest.cc',
         'src/gn/function_foreach_unittest.cc',
@@ -933,6 +937,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
   if platform.is_posix() or platform.is_zos():
     static_libraries['base']['sources'].extend([
         'src/base/files/file_enumerator_posix.cc',
+        'src/base/files/file_path_posix.cc',
         'src/base/files/file_posix.cc',
         'src/base/files/file_util_posix.cc',
         'src/base/posix/file_descriptor_shuffle.cc',
@@ -945,6 +950,7 @@ def WriteGNNinja(path, platform, host, options, args_list):
   if platform.is_windows():
     static_libraries['base']['sources'].extend([
         'src/base/files/file_enumerator_win.cc',
+        'src/base/files/file_path_win.cc',
         'src/base/files/file_util_win.cc',
         'src/base/files/file_win.cc',
         'src/base/win/registry.cc',
