@@ -5,18 +5,18 @@
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
-import * as Platform from '../../core/platform/platform.js';
-import * as TextUtils from '../../core/text_utils/text_utils.js';
+import * as Root from '../../core/root/root.js';
+import * as SDK from '../../core/sdk/sdk.js';
 import type * as Protocol from '../../generated/protocol.js';
 import * as EmulationModel from '../../models/emulation/emulation.js';
-import * as Geometry from '../../models/geometry/geometry.js';
-import * as Workspace from '../../models/workspace/workspace.js';
+import * as Geometry from '../../ui/geometry/geometry.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import {Directives, html, nothing, render} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import {DeviceModeToolbar} from './DeviceModeToolbar.js';
 import deviceModeViewStyles from './deviceModeView.css.js';
+import {InspectedPagePlaceholder} from './InspectedPagePlaceholder.js';
 import {MediaQueryInspector} from './MediaQueryInspector.js';
 
 const {classMap, ref, styleMap} = Directives;
@@ -24,7 +24,7 @@ const {widget} = UI.Widget;
 
 const UIStrings = {
   /**
-   * @description Bottom resizer element title in Device Mode View of the Device Toolbar
+   * @description Title of the bottom resizer element in the device mode view of the device mode toolbar.
    */
   doubleclickForFullHeight: 'Double-click for full height',
   /**
@@ -63,19 +63,15 @@ const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 
 export interface DeviceModeViewInput {
   model: EmulationModel.DeviceModeModel.DeviceModeModel;
+  showDeviceMode: boolean;
   showMediaInspectorSetting: Common.Settings.Setting<boolean>;
   showRulersSetting: Common.Settings.Setting<boolean>;
-  outlineImage: string;
-  outlineImageLoaded: boolean;
-  screenImage: string;
-  screenImageLoaded: boolean;
   resizable: boolean;
   showRulers: boolean;
   showMediaInspector: boolean;
   scale: number;
   cachedCssScreenRect?: EmulationModel.DeviceModeModel.Rect;
   cachedCssVisiblePageRect?: EmulationModel.DeviceModeModel.Rect;
-  cachedOutlineRect?: EmulationModel.DeviceModeModel.Rect;
   onApplyPresetSize: (size: number, e: Event) => void;
   bottomRightResizer: UI.ResizerWidget.ResizerWidget;
   bottomLeftResizer: UI.ResizerWidget.ResizerWidget;
@@ -88,8 +84,6 @@ export interface DeviceModeViewInput {
   leftResizerRef: (el?: Element) => void;
   bottomResizerRef: (el?: Element) => void;
   onDoubleclickBottomResizer: () => void;
-  onOutlineImageLoaded: (success: boolean) => void;
-  onScreenImageLoaded: (success: boolean) => void;
 }
 
 export type DeviceModeViewView = (
@@ -137,12 +131,11 @@ export const DEFAULT_DEVICE_MODE_VIEW: DeviceModeViewView = (
     '4K',
   ];
   // clang-format off
-  render(html`
-    ${UI.Widget.widget(DeviceModeToolbar, {model: input.model})}
+  render(input.showDeviceMode
+    ? html`${UI.Widget.widget(DeviceModeToolbar, {model: input.model})}
     <div class=${classMap({
       'device-mode-content-clip': true,
       vbox: true,
-      'device-mode-outline-visible': Boolean(input.outlineImage),
       'device-mode-rulers-visible': input.showRulers,
     })}>
       <div class="device-mode-presets-container" jslog=${VisualLogging.responsivePresets()}>
@@ -167,17 +160,6 @@ export const DEFAULT_DEVICE_MODE_VIEW: DeviceModeViewView = (
                                      }) : nothing}
       </div>
       <div class="device-mode-content-area">
-        <img class="device-mode-outline-image fill"
-             ?hidden=${!input.outlineImage || !input.outlineImageLoaded}
-             style=${styleMap(input.cachedOutlineRect ? {
-               left: `${input.cachedOutlineRect.left}px`,
-               top: `${input.cachedOutlineRect.top}px`,
-               width: `${input.cachedOutlineRect.width}px`,
-               height: `${input.cachedOutlineRect.height}px`,
-             } : {})}
-             srcset=${input.outlineImage || nothing}
-             @load=${(): void => input.onOutlineImageLoaded(true)}
-             @error=${(): void => input.onOutlineImageLoaded(false)}>
         <div class="device-mode-screen-area"
              style=${styleMap(input.cachedCssScreenRect ? {
                left: `${input.cachedCssScreenRect.left}px`,
@@ -185,11 +167,6 @@ export const DEFAULT_DEVICE_MODE_VIEW: DeviceModeViewView = (
                width: `${input.cachedCssScreenRect.width}px`,
                height: `${input.cachedCssScreenRect.height}px`,
              } : {})}>
-          <img class="device-mode-screen-image"
-               ?hidden=${!input.screenImage || !input.screenImageLoaded}
-               srcset=${input.screenImage || nothing}
-               @load=${(): void => input.onScreenImageLoaded(true)}
-               @error=${(): void => input.onScreenImageLoaded(false)}>
           <div class="device-mode-resizer device-mode-bottom-right-resizer"
                ?hidden=${!input.resizable}
                jslog=${VisualLogging.slider('device-mode-resizer').track({drag: true})}
@@ -228,7 +205,9 @@ export const DEFAULT_DEVICE_MODE_VIEW: DeviceModeViewView = (
                  top: `${input.cachedCssVisiblePageRect.top}px`,
                  width: `${input.cachedCssVisiblePageRect.width}px`,
                  height: `${input.cachedCssVisiblePageRect.height}px`,
-               } : {})}><slot></slot></div>
+               } : {})}>
+            ${widget(() => InspectedPagePlaceholder.instance(), {minimumSize: new Geometry.Size(1, 1)})}
+          </div>
         </div>
         ${input.showRulers ? html`
           <devtools-widget class="device-mode-ruler-top device-mode-ruler"
@@ -250,7 +229,9 @@ export const DEFAULT_DEVICE_MODE_VIEW: DeviceModeViewView = (
         ` : nothing}
       </div>
     </div>
-  `, target, {
+  `
+  : widget(() => InspectedPagePlaceholder.instance(), {minimumSize: new Geometry.Size(150, 150)}),
+  target, {
     container: {
       classes: ['device-mode-view'],
     },
@@ -280,18 +261,15 @@ export class DeviceModeView extends UI.Widget.VBox {
   private resizeStart?: Geometry.Size;
   private cachedCssScreenRect?: EmulationModel.DeviceModeModel.Rect;
   private cachedCssVisiblePageRect?: EmulationModel.DeviceModeModel.Rect;
-  private cachedOutlineRect?: EmulationModel.DeviceModeModel.Rect;
   private cachedMediaInspectorVisible?: boolean;
   private cachedShowRulers?: boolean;
   private cachedScale?: number;
-  #outlineImageLoaded = false;
-  #lastOutlineImageSrc?: string;
-  #screenImageLoaded = false;
-  #lastScreenImageSrc?: string;
+  readonly #toggleDeviceModeAction: UI.ActionRegistration.Action;
+  readonly #showDeviceModeSetting: Common.Settings.Setting<boolean>;
   #view: DeviceModeViewView;
 
-  constructor(view: DeviceModeViewView = DEFAULT_DEVICE_MODE_VIEW) {
-    super({useShadowDom: true});
+  constructor(element?: HTMLElement, view: DeviceModeViewView = DEFAULT_DEVICE_MODE_VIEW) {
+    super(element, {useShadowDom: true});
     this.#view = view;
 
     this.setMinimumSize(150, 150);
@@ -304,27 +282,35 @@ export class DeviceModeView extends UI.Widget.VBox {
     this.showRulersSetting = Common.Settings.Settings.instance().moduleSetting('emulation.show-rulers');
     this.showRulersSetting.addChangeListener(this.updateUI, this);
 
+    this.#toggleDeviceModeAction =
+        UI.ActionRegistry.ActionRegistry.instance().getAction('emulation.toggle-device-mode');
+    const model = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
+    this.#showDeviceModeSetting = model.enabledSetting();
+    this.#showDeviceModeSetting.setRequiresUserAction(Boolean(Root.Runtime.Runtime.queryParam('hasOtherClients')));
+    this.#showDeviceModeSetting.addChangeListener(this.#showDeviceModeChanged, this);
+    SDK.TargetManager.TargetManager.instance().addModelListener(SDK.OverlayModel.OverlayModel,
+                                                                SDK.OverlayModel.Events.SCREENSHOT_REQUESTED,
+                                                                this.screenshotRequestedFromOverlay, this);
+
     this.performUpdate();
     UI.ZoomManager.ZoomManager.instance().addEventListener(UI.ZoomManager.Events.ZOOM_CHANGED, this.zoomChanged, this);
   }
 
+  #showDeviceModeChanged(): void {
+    if (!this.#showDeviceModeSetting.get()) {
+      this.model.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
+      this.model.exitHingeMode();
+    }
+    this.requestUpdate();
+  }
+
   override performUpdate(): void {
-    if (this.#lastOutlineImageSrc !== this.model.outlineImage()) {
-      this.#lastOutlineImageSrc = this.model.outlineImage();
-      this.#outlineImageLoaded = false;
-    }
-    if (this.#lastScreenImageSrc !== this.model.screenImage()) {
-      this.#lastScreenImageSrc = this.model.screenImage();
-      this.#screenImageLoaded = false;
-    }
+    this.#toggleDeviceModeAction.setToggled(this.#showDeviceModeSetting.get());
     const input: DeviceModeViewInput = {
       model: this.model,
+      showDeviceMode: this.#showDeviceModeSetting.get(),
       showMediaInspectorSetting: this.showMediaInspectorSetting,
       showRulersSetting: this.showRulersSetting,
-      outlineImage: this.model.outlineImage(),
-      outlineImageLoaded: this.#outlineImageLoaded,
-      screenImage: this.model.screenImage(),
-      screenImageLoaded: this.#screenImageLoaded,
       resizable: this.model.type() === EmulationModel.DeviceModeModel.Type.Responsive,
       showRulers: this.showRulersSetting.get() && this.model.type() !== EmulationModel.DeviceModeModel.Type.None,
       showMediaInspector:
@@ -332,7 +318,6 @@ export class DeviceModeView extends UI.Widget.VBox {
       scale: this.model.scale(),
       cachedCssScreenRect: this.cachedCssScreenRect,
       cachedCssVisiblePageRect: this.cachedCssVisiblePageRect,
-      cachedOutlineRect: this.cachedOutlineRect,
       onApplyPresetSize: (width: number, e: Event): void => {
         this.model.emulate(EmulationModel.DeviceModeModel.Type.Responsive, null, null);
         this.model.setWidthAndScaleToFit(width);
@@ -349,24 +334,40 @@ export class DeviceModeView extends UI.Widget.VBox {
       leftResizerRef: this.leftResizerRef,
       bottomResizerRef: this.bottomResizerRef,
       onDoubleclickBottomResizer: (): void => this.model.setHeight(0),
-      onOutlineImageLoaded: (success: boolean): void => this.onOutlineImageLoaded(success),
-      onScreenImageLoaded: (success: boolean): void => this.onScreenImageLoaded(success),
     };
     this.#view(input, undefined, this.contentElement);
   }
 
-  private onOutlineImageLoaded(success: boolean): void {
-    if (this.#outlineImageLoaded !== success) {
-      this.#outlineImageLoaded = success;
-      this.requestUpdate();
+  static #setNonEmulatedAvailableSize(): void {
+    const model = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
+    if (model.type() !== EmulationModel.DeviceModeModel.Type.None) {
+      return;
     }
+
+    const zoomFactor = UI.ZoomManager.ZoomManager.instance().zoomFactor();
+    const rect = InspectedPagePlaceholder.instance().element.getBoundingClientRect();
+    const availableSize =
+        new Geometry.Size(Math.max(rect.width * zoomFactor, 1), Math.max(rect.height * zoomFactor, 1));
+    model.setAvailableSize(availableSize, availableSize);
   }
 
-  private onScreenImageLoaded(success: boolean): void {
-    if (this.#screenImageLoaded !== success) {
-      this.#screenImageLoaded = success;
-      this.requestUpdate();
+  static captureScreenshot(fullSize?: boolean, clip?: Protocol.Page.Viewport): boolean {
+    const model = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
+
+    this.#setNonEmulatedAvailableSize();
+    if (fullSize) {
+      void model.captureFullSizeScreenshot();
+    } else if (clip) {
+      void model.captureAreaScreenshot(clip);
+    } else {
+      void model.captureScreenshot();
     }
+    return true;
+  }
+
+  private screenshotRequestedFromOverlay(event: Common.EventTarget.EventTargetEvent<Protocol.Page.Viewport>): void {
+    const clip = event.data;
+    DeviceModeView.captureScreenshot(false, clip);
   }
 
   private createResizer(widthFactor: number, heightFactor: number): UI.ResizerWidget.ResizerWidget {
@@ -379,10 +380,20 @@ export class DeviceModeView extends UI.Widget.VBox {
       cursor = 'nesw-resize';
     }
     resizer.setCursor(cursor);
-    resizer.addEventListener(UI.ResizerWidget.Events.RESIZE_START, this.onResizeStart, this);
     resizer.addEventListener(
-        UI.ResizerWidget.Events.RESIZE_UPDATE_XY, this.onResizeUpdate.bind(this, widthFactor, heightFactor));
-    resizer.addEventListener(UI.ResizerWidget.Events.RESIZE_END, this.onResizeEnd, this);
+        UI.ResizerWidget.Events.RESIZE_START,
+        this.onResizeStart,
+        this,
+    );
+    resizer.addEventListener(
+        UI.ResizerWidget.Events.RESIZE_UPDATE_XY,
+        this.onResizeUpdate.bind(this, widthFactor, heightFactor),
+    );
+    resizer.addEventListener(
+        UI.ResizerWidget.Events.RESIZE_END,
+        this.onResizeEnd,
+        this,
+    );
     return resizer;
   }
 
@@ -460,15 +471,6 @@ export class DeviceModeView extends UI.Widget.VBox {
       this.cachedCssVisiblePageRect = cssVisiblePageRect;
     }
 
-    const outlineRectFromModel = this.model.outlineRect();
-    if (outlineRectFromModel) {
-      const outlineRect = outlineRectFromModel.scale(1 / zoomFactor);
-      if (!this.cachedOutlineRect || !outlineRect.isEqual(this.cachedOutlineRect)) {
-        callDoResize = true;
-        this.cachedOutlineRect = outlineRect;
-      }
-    }
-
     const mediaInspectorVisible =
         this.showMediaInspectorSetting.get() && this.model.type() !== EmulationModel.DeviceModeModel.Type.None;
     if (mediaInspectorVisible !== this.cachedMediaInspectorVisible) {
@@ -489,23 +491,15 @@ export class DeviceModeView extends UI.Widget.VBox {
     }
 
     this.requestUpdate();
-    if (callDoResize) {
-      this.doResize();
-    }
-    if (contentAreaResized) {
-      this.contentAreaResized();
-    }
-  }
-
-  setNonEmulatedAvailableSize(element: Element): void {
-    if (this.model.type() !== EmulationModel.DeviceModeModel.Type.None) {
-      return;
-    }
-    const zoomFactor = UI.ZoomManager.ZoomManager.instance().zoomFactor();
-    const rect = element.getBoundingClientRect();
-    const availableSize =
-        new Geometry.Size(Math.max(rect.width * zoomFactor, 1), Math.max(rect.height * zoomFactor, 1));
-    this.model.setAvailableSize(availableSize, availableSize);
+    void this.updateComplete.then(() => {
+      if (callDoResize) {
+        this.doResize();
+      }
+      if (contentAreaResized) {
+        this.contentAreaResized();
+      }
+      InspectedPagePlaceholder.instance().update();
+    });
   }
 
   private contentAreaResized(): void {
@@ -513,8 +507,8 @@ export class DeviceModeView extends UI.Widget.VBox {
     if (!contentArea) {
       return;
     }
-    const zoomFactor = UI.ZoomManager.ZoomManager.instance().zoomFactor();
     const rect = contentArea.getBoundingClientRect();
+    const zoomFactor = UI.ZoomManager.ZoomManager.instance().zoomFactor();
     const handleWidth = this.contentElement.querySelector<HTMLElement>('.device-mode-right-resizer')?.offsetWidth || 20;
     const handleHeight =
         this.contentElement.querySelector<HTMLElement>('.device-mode-bottom-resizer')?.offsetHeight || 20;
@@ -527,13 +521,21 @@ export class DeviceModeView extends UI.Widget.VBox {
 
   private zoomChanged(): void {
     if (this.isShowing()) {
-      this.contentAreaResized();
+      if (this.#showDeviceModeSetting.get()) {
+        this.contentAreaResized();
+      } else {
+        InspectedPagePlaceholder.instance().update();
+      }
     }
   }
 
   override onResize(): void {
     if (this.isShowing()) {
-      this.contentAreaResized();
+      if (this.#showDeviceModeSetting.get()) {
+        this.contentAreaResized();
+      } else {
+        InspectedPagePlaceholder.instance().update();
+      }
     }
   }
 
@@ -544,122 +546,7 @@ export class DeviceModeView extends UI.Widget.VBox {
   override willHide(): void {
     super.willHide();
     this.model.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
-  }
-
-  async captureScreenshot(): Promise<void> {
-    const screenshot = await this.model.captureScreenshot(false);
-    if (screenshot === null) {
-      return;
-    }
-
-    const pageImage = new Image();
-    pageImage.src = 'data:image/png;base64,' + screenshot;
-    pageImage.onload = async () => {
-      const scale = pageImage.naturalWidth / this.model.screenRect().width;
-      const outlineRectFromModel = this.model.outlineRect();
-      if (!outlineRectFromModel) {
-        throw new Error('Unable to take screenshot: no outlineRect available.');
-      }
-      const outlineRect = outlineRectFromModel.scale(scale);
-      const screenRect = this.model.screenRect().scale(scale);
-      const visiblePageRect = this.model.visiblePageRect().scale(scale);
-      const contentLeft = screenRect.left + visiblePageRect.left - outlineRect.left;
-      const contentTop = screenRect.top + visiblePageRect.top - outlineRect.top;
-
-      const canvas = new OffscreenCanvas(Math.floor(outlineRect.width),
-                                         // Cap the height to not hit the GPU limit.
-                                         // https://crbug.com/1260828
-                                         Math.min((1 << 14), Math.floor(outlineRect.height)));
-      const ctx = canvas.getContext('2d', {willReadFrequently: true});
-      if (!ctx) {
-        throw new Error('Could not get 2d context from canvas.');
-      }
-      ctx.imageSmoothingEnabled = false;
-
-      if (this.model.outlineImage()) {
-        await this.paintImage(ctx, this.model.outlineImage(), outlineRect.relativeTo(outlineRect));
-      }
-      if (this.model.screenImage()) {
-        await this.paintImage(ctx, this.model.screenImage(), screenRect.relativeTo(outlineRect));
-      }
-      ctx.drawImage(pageImage, Math.floor(contentLeft), Math.floor(contentTop));
-      void this.saveScreenshot(canvas);
-    };
-  }
-
-  async captureFullSizeScreenshot(): Promise<void> {
-    const screenshot = await this.model.captureScreenshot(true);
-    if (screenshot === null) {
-      return;
-    }
-    return this.saveScreenshotBase64(screenshot);
-  }
-
-  async captureAreaScreenshot(clip?: Protocol.Page.Viewport): Promise<void> {
-    const screenshot = await this.model.captureScreenshot(false, clip);
-    if (screenshot === null) {
-      return;
-    }
-    return this.saveScreenshotBase64(screenshot);
-  }
-
-  private saveScreenshotBase64(screenshot: string): void {
-    const pageImage = new Image();
-    pageImage.src = 'data:image/png;base64,' + screenshot;
-    pageImage.onload = () => {
-      const canvas = new OffscreenCanvas(pageImage.naturalWidth,
-                                         // Cap the height to not hit the GPU limit.
-                                         // https://crbug.com/1260828
-                                         Math.min((1 << 14), Math.floor(pageImage.naturalHeight)));
-      const ctx = canvas.getContext('2d', {willReadFrequently: true});
-      if (!ctx) {
-        throw new Error('Could not get 2d context for base64 screenshot.');
-      }
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(pageImage, 0, 0);
-      void this.saveScreenshot(canvas);
-    };
-  }
-
-  private paintImage(ctx: OffscreenCanvasRenderingContext2D|CanvasRenderingContext2D, src: string,
-                     rect: EmulationModel.DeviceModeModel.Rect): Promise<void> {
-    return new Promise(resolve => {
-      const image = new Image();
-      image.crossOrigin = 'Anonymous';
-      image.srcset = src;
-      image.onerror = () => resolve();
-      image.onload = () => {
-        ctx.drawImage(image, rect.left, rect.top, rect.width, rect.height);
-        resolve();
-      };
-    });
-  }
-
-  private async saveScreenshot(canvas: OffscreenCanvas): Promise<void> {
-    const url = this.model.inspectedURL();
-    let fileName = '';
-    if (url) {
-      const withoutFragment = Platform.StringUtilities.removeURLFragment(url);
-      fileName = Platform.StringUtilities.trimURL(withoutFragment);
-    }
-
-    const device = this.model.device();
-    if (device && this.model.type() === EmulationModel.DeviceModeModel.Type.Device) {
-      fileName += `(${device.title})`;
-    }
-    fileName += '.png';
-    const blob = await canvas.convertToBlob({type: 'image/png'});
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-    const contentData = new TextUtils.ContentData.ContentData(base64, /* isBase64=*/ true, 'image/png');
-    await Workspace.FileManager.FileManager.instance().save(fileName as Platform.DevToolsPath.RawPathString,
-                                                            contentData, /* forceSaveAs=*/ true);
-    Workspace.FileManager.FileManager.instance().close(fileName as Platform.DevToolsPath.RawPathString);
+    this.model.exitHingeMode();
   }
 }
 
@@ -675,7 +562,7 @@ export const DEFAULT_RULER_VIEW: RulerView = (input: RulerViewInput, output: und
   const zoomFactor = UI.ZoomManager.ZoomManager.instance().zoomFactor();
   const size = input.horizontal ? target.offsetWidth : target.offsetHeight;
 
-  const dipSize = size * zoomFactor / input.scale;
+  const dipSize = input.scale > 0 ? size * zoomFactor / input.scale : 0;
   const count = Math.ceil(dipSize / 5);
   let step = 1;
   if (input.scale < 0.8) {
@@ -743,7 +630,12 @@ export interface RulerEventTypes {
   [RulerEvents.MARKER_SELECTED]: number;
 }
 
-export class Ruler extends Common.ObjectWrapper.eventMixin<RulerEventTypes, typeof UI.Widget.Widget>(UI.Widget.Widget) {
+const RulerBase: Common.ObjectWrapper.EventMixin<RulerEventTypes, typeof UI.Widget.Widget> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.Widget,
+    );
+
+export class Ruler extends RulerBase {
   #view: RulerView;
   #horizontal = true;
   #scale = 1;
@@ -802,4 +694,163 @@ export class Ruler extends Common.ObjectWrapper.eventMixin<RulerEventTypes, type
     };
     this.#view(viewInput, undefined, this.contentElement);
   }
+}
+
+export class ActionDelegate implements UI.ActionRegistration.ActionDelegate {
+  handleAction(context: UI.Context.Context, actionId: string): boolean {
+    switch (actionId) {
+      case 'emulation.capture-screenshot':
+        return DeviceModeView.captureScreenshot();
+
+      case 'emulation.capture-node-screenshot': {
+        const node = context.flavor(SDK.DOMModel.DOMNode);
+        if (!node) {
+          return true;
+        }
+        async function captureClip(): Promise<void> {
+          if (!node) {
+            return;
+          }
+
+          // Resolve to a remote object to ensure the node is alive in the context.
+          const object = await node.resolveToObject();
+          if (!object) {
+            return;
+          }
+
+          // Get the Box Model via CDP.
+          // This returns the quads relative to the target's viewport.
+          // We use the 'border' quad to include the border and padding in the screenshot,
+          // matching the 'width' and 'height' properties which are also Border Box dimensions.
+          const nodeBoxModel = await node.boxModel();
+          if (!nodeBoxModel) {
+            throw new Error(`Unable to get box model of the node: ${new Error().stack}`);
+          }
+          const nodeBorderQuad = nodeBoxModel.border;
+          // Calculate the rendered bounding box from the border quad to account for CSS scaling and transforms (e.g. zoom or transform: scale).
+          const {minX, maxX, minY, maxY} = getQuadBoundingBox(nodeBorderQuad);
+
+          // Get Layout Metrics to account for the Visual Viewport scroll and zoom.
+          const metrics = await node.domModel().target().pageAgent().invoke_getLayoutMetrics();
+          if (metrics.getError()) {
+            throw new Error(`Unable to get metrics: ${new Error().stack}`);
+          }
+
+          const scrollX = metrics.cssVisualViewport.pageX;
+          const scrollY = metrics.cssVisualViewport.pageY;
+
+          // Calculate the global offset for OOPiFs (Out-of-Process iframes).
+          // This accounts for the position of the target's frame within the main page.
+          const {x: oopifOffsetX, y: oopifOffsetY} = await getOopifOffset(node.domModel().target());
+
+          // Assemble the final Clip.
+          // The absolute coordinates are: Global (OOPiF) + Viewport Scroll + Local Node Position (Border Box).
+          const clip = {
+            x: oopifOffsetX + scrollX + minX,
+            y: oopifOffsetY + scrollY + minY,
+            width: maxX - minX,
+            height: maxY - minY,
+            scale: 1,
+          };
+
+          // Apply Zoom factor.
+          const zoom = metrics.cssVisualViewport.zoom ?? 1;
+          clip.x *= zoom;
+          clip.y *= zoom;
+          clip.width *= zoom;
+          clip.height *= zoom;
+          DeviceModeView.captureScreenshot(false, clip);
+        }
+        void captureClip();
+        return true;
+      }
+
+      case 'emulation.capture-full-height-screenshot':
+        return DeviceModeView.captureScreenshot(true);
+
+      case 'emulation.toggle-device-mode': {
+        const model = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
+        model.toggleDeviceMode();
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+/**
+ * Calculate the offset of the "Local Root" frame relative to the "Global Root" (the main frame).
+ * This involves traversing the CDP Targets for OOPiFs.
+ */
+async function getOopifOffset(target: SDK.Target.Target|null): Promise<{x: number, y: number}> {
+  if (!target) {
+    return {x: 0, y: 0};
+  }
+
+  // Get the parent target. If there's no parent (we are at root) or it's not a frame, we are done.
+  const parentTarget = target.parentTarget();
+  if (!parentTarget || parentTarget.type() !== SDK.Target.Type.FRAME) {
+    return {x: 0, y: 0};
+  }
+
+  // Identify the current frame's ID to find its owner in the parent.
+  const frameId = target.model(SDK.ResourceTreeModel.ResourceTreeModel)?.mainFrame?.id;
+  if (!frameId) {
+    return {x: 0, y: 0};
+  }
+
+  // Get the DOMModel of the parent to query the frame owner element.
+  const parentDOMModel = parentTarget.model(SDK.DOMModel.DOMModel);
+  if (!parentDOMModel) {
+    return {x: 0, y: 0};
+  }
+
+  // Retrieve the frame owner node (e.g. the <iframe> element) in the parent's document.
+  const frameOwnerDeferred = await parentDOMModel.getOwnerNodeForFrame(frameId);
+  const frameOwner = await frameOwnerDeferred?.resolvePromise();
+  if (!frameOwner) {
+    return {x: 0, y: 0};
+  }
+
+  // Get the content box of the iframe element.
+  // This is relative to the parent target's viewport.
+  const boxModel = await frameOwner.boxModel();
+  if (!boxModel) {
+    return {x: 0, y: 0};
+  }
+
+  // content is a Quad [x1, y1, x2, y2, x3, y3, x4, y4]
+  const contentQuad = boxModel.content;
+  const iframeContentX = contentQuad[0];
+  const iframeContentY = contentQuad[1];
+
+  // Get the scroll position of the parent target to convert viewport-relative coordinates
+  // to document-relative coordinates.
+  const parentMetrics = await parentTarget.pageAgent().invoke_getLayoutMetrics();
+  if (parentMetrics.getError()) {
+    return {x: 0, y: 0};
+  }
+
+  const scrollX = parentMetrics.cssVisualViewport.pageX;
+  const scrollY = parentMetrics.cssVisualViewport.pageY;
+
+  // Recursively add the offset of the parent target itself (if it is also an OOPiF).
+  const parentOffset = await getOopifOffset(parentTarget);
+
+  return {
+    x: iframeContentX + scrollX + parentOffset.x,
+    y: iframeContentY + scrollY + parentOffset.y,
+  };
+}
+
+/**
+ * Calculate the axis-aligned bounding box for a Quad [x1, y1, x2, y2, x3, y3, x4, y4].
+ * This accounts for CSS scaling and transforms (e.g. zoom, transform: scale).
+ */
+function getQuadBoundingBox(quad: Protocol.DOM.Quad): {minX: number, maxX: number, minY: number, maxY: number} {
+  const minX = Math.min(quad[0], quad[2], quad[4], quad[6]);
+  const maxX = Math.max(quad[0], quad[2], quad[4], quad[6]);
+  const minY = Math.min(quad[1], quad[3], quad[5], quad[7]);
+  const maxY = Math.max(quad[1], quad[3], quad[5], quad[7]);
+  return {minX, maxX, minY, maxY};
 }

@@ -6,23 +6,29 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <limits>
 #include <optional>
 #include <utility>
 
+#include "base/check.h"
 #include "base/notreached.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/http/http_request_headers.h"
+#include "services/network/public/mojom/web_transport.mojom-blink.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
 #include "third_party/blink/public/mojom/frame/lifecycle.mojom-blink.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/platform/task_type.h"
+#include "third_party/blink/public/platform/web_string.h"
 #include "third_party/blink/renderer/bindings/core/v8/native_value_traits_impl.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
 #include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_microtasks_scope.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_readable_stream_type.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_throw_dom_exception.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_arraybuffer_arraybufferview.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_close_info.h"
@@ -31,8 +37,11 @@
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_error.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_hash.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_options.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_send_options.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_send_stream_options.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+#include "third_party/blink/renderer/core/fetch/fetch_header_list.h"
+#include "third_party/blink/renderer/core/fetch/headers.h"
 #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
 #include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
@@ -53,6 +62,7 @@
 #include "third_party/blink/renderer/modules/webtransport/datagram_duplex_stream.h"
 #include "third_party/blink/renderer/modules/webtransport/receive_stream.h"
 #include "third_party/blink/renderer/modules/webtransport/send_stream.h"
+#include "third_party/blink/renderer/modules/webtransport/web_transport_datagrams_writable.h"
 #include "third_party/blink/renderer/modules/webtransport/web_transport_error.h"
 #include "third_party/blink/renderer/modules/webtransport/web_transport_receive_stream.h"
 #include "third_party/blink/renderer/modules/webtransport/web_transport_send_group.h"
@@ -63,12 +73,14 @@
 #include "third_party/blink/renderer/platform/heap/persistent.h"
 #include "third_party/blink/renderer/platform/heap/visitor.h"
 #include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
+#include "third_party/blink/renderer/platform/loader/cors/cors.h"
 #include "third_party/blink/renderer/platform/loader/fetch/resource_fetcher.h"
 #include "third_party/blink/renderer/platform/loader/fetch/unique_identifier.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/timer.h"
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/hash_set.h"
+#include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
@@ -82,6 +94,15 @@ namespace {
 // The incoming max age to to be used when datagrams.incomingMaxAge is set to
 // null.
 constexpr base::TimeDelta kDefaultIncomingMaxAge = base::Seconds(60);
+
+// The default datagrams.readable stream is created with a high water mark of
+// zero so that it never buffers datagrams itself. Buffering and expiration stay
+// in DatagramQueue, where incomingMaxBufferedDatagrams and incomingMaxAge keep
+// applying to datagrams that have already arrived.
+constexpr size_t kDatagramsReadableHighWaterMark = 0;
+
+constexpr char kInvalidStateMessage[] =
+    "The WebTransport connection is not open.";
 
 // Converts the Blink congestion control enum to its Mojo equivalent for
 // renderer-to-browser IPC.
@@ -98,11 +119,10 @@ BlinkCongestionControlToMojo(const V8WebTransportCongestionControl& cc) {
   NOTREACHED();
 }
 
-// Creates a mojo DataPipe with the options we use for our stream data pipes. On
-// success, returns true. On failure, throws an exception and returns false.
+// Creates a mojo DataPipe with the options we use for our stream data pipes.
+// Returns true on success.
 bool CreateStreamDataPipe(mojo::ScopedDataPipeProducerHandle* producer,
-                          mojo::ScopedDataPipeConsumerHandle* consumer,
-                          ExceptionState& exception_state) {
+                          mojo::ScopedDataPipeConsumerHandle* consumer) {
   MojoCreateDataPipeOptions options;
   options.struct_size = sizeof(MojoCreateDataPipeOptions);
   options.flags = MOJO_CREATE_DATA_PIPE_FLAG_NONE;
@@ -111,14 +131,7 @@ bool CreateStreamDataPipe(mojo::ScopedDataPipeProducerHandle* producer,
   options.capacity_num_bytes = 0;
 
   MojoResult result = mojo::CreateDataPipe(&options, *producer, *consumer);
-  if (result != MOJO_RESULT_OK) {
-    // Probably out of resources.
-    exception_state.ThrowDOMException(DOMExceptionCode::kUnknownError,
-                                      "Insufficient resources.");
-    return false;
-  }
-
-  return true;
+  return result == MOJO_RESULT_OK;
 }
 
 // Validates the conditions outlined in
@@ -167,12 +180,129 @@ void WebTransport::RecentlyForgottenStreamIdSet::Erase(uint32_t stream_id) {
   id_set_.erase(stream_id);
 }
 
-// Sends a datagram on write().
-class WebTransport::DatagramUnderlyingSink final : public UnderlyingSinkBase {
+class WebTransport::PendingStreamCreation final
+    : public GarbageCollected<PendingStreamCreation> {
  public:
-  DatagramUnderlyingSink(WebTransport* web_transport,
-                         DatagramDuplexStream* datagrams)
-      : web_transport_(web_transport), datagrams_(datagrams) {}
+  PendingStreamCreation(ScriptPromiseResolver<WritableStream>* resolver,
+                        WebTransportSendGroup* send_group,
+                        int64_t send_order)
+      : unidirectional_resolver_(resolver),
+        send_group_(send_group),
+        send_order_(send_order) {}
+
+  PendingStreamCreation(ScriptPromiseResolver<BidirectionalStream>* resolver,
+                        WebTransportSendGroup* send_group,
+                        int64_t send_order)
+      : bidirectional_resolver_(resolver),
+        send_group_(send_group),
+        send_order_(send_order) {}
+
+  void Start(WebTransport* web_transport) {
+    CHECK(web_transport->transport_remote_.is_bound());
+    constexpr char kInsufficientResourcesMessage[] = "Insufficient resources.";
+
+    SendStreamOptions options;
+    options.send_group = send_group_;
+    options.send_order = send_order_;
+    auto priority = BuildMojoPriority(options);
+
+    if (unidirectional_resolver_) {
+      mojo::ScopedDataPipeProducerHandle outgoing_producer;
+      mojo::ScopedDataPipeConsumerHandle outgoing_consumer;
+      if (!CreateStreamDataPipe(&outgoing_producer, &outgoing_consumer)) {
+        unidirectional_resolver_->RejectWithDOMException(
+            DOMExceptionCode::kUnknownError, kInsufficientResourcesMessage);
+        return;
+      }
+
+      web_transport->create_stream_resolvers_.insert(unidirectional_resolver_);
+      web_transport->transport_remote_->CreateStream(
+          std::move(outgoing_consumer), mojo::ScopedDataPipeProducerHandle(),
+          std::move(priority),
+          BindOnce(&WebTransport::OnCreateSendStreamResponse,
+                   WrapWeakPersistent(web_transport),
+                   WrapWeakPersistent(unidirectional_resolver_.Get()),
+                   std::move(outgoing_producer),
+                   WrapPersistent(send_group_.Get()), send_order_));
+      return;
+    }
+
+    CHECK(bidirectional_resolver_);
+    mojo::ScopedDataPipeProducerHandle outgoing_producer;
+    mojo::ScopedDataPipeConsumerHandle outgoing_consumer;
+    mojo::ScopedDataPipeProducerHandle incoming_producer;
+    mojo::ScopedDataPipeConsumerHandle incoming_consumer;
+    if (!CreateStreamDataPipe(&outgoing_producer, &outgoing_consumer) ||
+        !CreateStreamDataPipe(&incoming_producer, &incoming_consumer)) {
+      bidirectional_resolver_->RejectWithDOMException(
+          DOMExceptionCode::kUnknownError, kInsufficientResourcesMessage);
+      return;
+    }
+
+    web_transport->create_stream_resolvers_.insert(bidirectional_resolver_);
+    web_transport->transport_remote_->CreateStream(
+        std::move(outgoing_consumer), std::move(incoming_producer),
+        std::move(priority),
+        BindOnce(&WebTransport::OnCreateBidirectionalStreamResponse,
+                 WrapWeakPersistent(web_transport),
+                 WrapWeakPersistent(bidirectional_resolver_.Get()),
+                 std::move(outgoing_producer), std::move(incoming_consumer),
+                 WrapPersistent(send_group_.Get()), send_order_));
+  }
+
+  void Reject(v8::Local<v8::Value> error) {
+    if (unidirectional_resolver_) {
+      unidirectional_resolver_->Reject(error);
+      return;
+    }
+    CHECK(bidirectional_resolver_);
+    bidirectional_resolver_->Reject(error);
+  }
+
+  void Trace(Visitor* visitor) const {
+    visitor->Trace(unidirectional_resolver_);
+    visitor->Trace(bidirectional_resolver_);
+    visitor->Trace(send_group_);
+  }
+
+ private:
+  Member<ScriptPromiseResolver<WritableStream>> unidirectional_resolver_;
+  Member<ScriptPromiseResolver<BidirectionalStream>> bidirectional_resolver_;
+  Member<WebTransportSendGroup> send_group_;
+  const int64_t send_order_;
+};
+
+// Sends a datagram on write().
+class WebTransport::DatagramUnderlyingSink final
+    : public UnderlyingSinkBase,
+      public WebTransportDatagramsWritable::Client {
+  USING_PRE_FINALIZER(DatagramUnderlyingSink, Dispose);
+
+ public:
+  // `legacy` is true for the datagrams.writable stream, which sends through the
+  // session and detaches from it when closed. A createWritable() sink owns a
+  // Mojo remote for its own writable instead.
+  DatagramUnderlyingSink(ScriptState* script_state,
+                         WebTransport* web_transport,
+                         DatagramDuplexStream* datagrams,
+                         bool legacy)
+      : script_state_(script_state),
+        web_transport_(web_transport),
+        datagrams_(datagrams),
+        legacy_(legacy),
+        writable_remote_(ExecutionContext::From(script_state)) {
+    if (legacy_) {
+      return;
+    }
+    // Bind the remote right away so that Datagrams and priority updates can be
+    // queued on the pipe before the network service binds the receiver.
+    pending_writable_receiver_ = writable_remote_.BindNewPipeAndPassReceiver(
+        ExecutionContext::From(script_state)
+            ->GetTaskRunner(TaskType::kNetworking));
+    writable_remote_.set_disconnect_with_reason_handler(
+        BindOnce(&DatagramUnderlyingSink::OnWritableDisconnected,
+                 WrapWeakPersistent(this)));
+  }
 
   ScriptPromise<IDLUndefined> start(ScriptState* script_state,
                                     WritableStreamDefaultController*,
@@ -192,7 +322,7 @@ class WebTransport::DatagramUnderlyingSink final : public UnderlyingSinkBase {
           isolate, v8chunk, exception_state);
       if (exception_state.HadException())
         return EmptyPromise();
-      return SendDatagram(data->ByteSpan());
+      return SendDatagram(script_state, data->ByteSpan());
     }
 
     if (v8chunk->IsArrayBufferView()) {
@@ -201,7 +331,7 @@ class WebTransport::DatagramUnderlyingSink final : public UnderlyingSinkBase {
               isolate, v8chunk, exception_state);
       if (exception_state.HadException())
         return EmptyPromise();
-      return SendDatagram(data->ByteSpan());
+      return SendDatagram(script_state, data->ByteSpan());
     }
 
     exception_state.ThrowTypeError(
@@ -211,52 +341,165 @@ class WebTransport::DatagramUnderlyingSink final : public UnderlyingSinkBase {
 
   ScriptPromise<IDLUndefined> close(ScriptState* script_state,
                                     ExceptionState&) override {
-    web_transport_ = nullptr;
+    if (!web_transport_) {
+      return ToResolvedUndefinedPromise(script_state);
+    }
+    if (legacy_) {
+      web_transport_->ForgetDatagramUnderlyingSink(this);
+      web_transport_ = nullptr;
+    } else {
+      close_requested_ = true;
+      MaybeCloseWritableAfterDrain();
+    }
     return ToResolvedUndefinedPromise(script_state);
   }
 
   ScriptPromise<IDLUndefined> abort(ScriptState* script_state,
                                     ScriptValue reason,
                                     ExceptionState&) override {
+    while (!pending_datagrams_resolvers_.empty()) {
+      pending_datagrams_resolvers_.TakeFirst()->Detach();
+    }
+    pending_datagrams_.clear();
+    // Closing the pipe discards the Datagrams which are still queued in the
+    // network service.
+    writable_remote_.reset();
+    if (web_transport_) {
+      web_transport_->ForgetDatagramUnderlyingSink(this);
+    }
     web_transport_ = nullptr;
     return ToResolvedUndefinedPromise(script_state);
   }
 
-  void SendPendingDatagrams() {
-    DCHECK(web_transport_->transport_remote_.is_bound());
-    for (const auto& datagram : pending_datagrams_) {
-      web_transport_->transport_remote_->SendDatagram(
-          base::span(datagram),
-          BindOnce(&DatagramUnderlyingSink::OnDatagramProcessed,
-                   WrapWeakPersistent(this)));
+  // WebTransportDatagramsWritable::Client implementation:
+  void SendDatagramWritablePriorityUpdate() override {
+    if (!writable_remote_.is_bound()) {
+      return;
     }
+    writable_remote_->SetPriority(BuildPriority());
+  }
+
+  void SetStream(WritableStream* stream) { stream_ = stream; }
+
+  // Hands the writable's PendingReceiver to the network service. This is
+  // deferred until the session is connected, because a Datagram writable
+  // cannot outlive the session it belongs to.
+  void CreateNetworkWritableIfNeeded() {
+    if (!pending_writable_receiver_ || !web_transport_ ||
+        !web_transport_->transport_remote_.is_bound()) {
+      return;
+    }
+    web_transport_->transport_remote_->CreateDatagramWritable(
+        std::move(pending_writable_receiver_), BuildPriority());
+  }
+
+  void SendPendingDatagrams() {
+    if (!web_transport_) {
+      return;
+    }
+    DCHECK(web_transport_->transport_remote_.is_bound());
+    CreateNetworkWritableIfNeeded();
+    if (pending_datagrams_.empty()) {
+      MaybeCloseWritableAfterDrain();
+      return;
+    }
+    HeapDeque<Member<ScriptPromiseResolver<IDLUndefined>>>
+        sent_datagram_resolvers;
+    HeapVector<Member<ScriptPromiseResolver<IDLUndefined>>>
+        dropped_datagram_resolvers;
+    for (const auto& datagram : pending_datagrams_) {
+      CHECK(!pending_datagrams_resolvers_.empty());
+      auto resolver = pending_datagrams_resolvers_.TakeFirst();
+      if (datagram.size() > datagrams_->maxDatagramSize()) {
+        dropped_datagram_resolvers.push_back(resolver);
+        continue;
+      }
+      sent_datagram_resolvers.push_back(resolver);
+      SendToNetwork(base::span(datagram));
+    }
+    CHECK(pending_datagrams_resolvers_.empty());
+    pending_datagrams_resolvers_.Swap(sent_datagram_resolvers);
     pending_datagrams_.clear();
+    for (auto& resolver : dropped_datagram_resolvers) {
+      resolver->Resolve();
+    }
+    MaybeReleasePendingWriteRetention();
+    MaybeCloseWritableAfterDrain();
   }
 
   void Trace(Visitor* visitor) const override {
+    visitor->Trace(script_state_);
     visitor->Trace(web_transport_);
     visitor->Trace(datagrams_);
+    visitor->Trace(stream_);
     visitor->Trace(pending_datagrams_resolvers_);
+    visitor->Trace(writable_remote_);
     UnderlyingSinkBase::Trace(visitor);
+    WebTransportDatagramsWritable::Client::Trace(visitor);
   }
 
-  void RejectPendingResolvers(v8::Local<v8::Value> error) {
+  void Error(v8::Local<v8::Value> error) {
+    writable_remote_.reset();
+    ScriptState* script_state = script_state_.Get();
+    if (!script_state->ContextIsValid()) {
+      web_transport_ = nullptr;
+      pending_datagrams_.clear();
+      pending_datagrams_resolvers_.clear();
+      return;
+    }
+    ScriptState::Scope scope(script_state);
     while (!pending_datagrams_resolvers_.empty()) {
       pending_datagrams_resolvers_.TakeFirst()->Reject(error);
     }
     pending_datagrams_.clear();
+    web_transport_ = nullptr;
+    if (stream_ && stream_->Controller()) {
+      stream_->Controller()->error(
+          script_state, ScriptValue(script_state->GetIsolate(), error));
+    }
   }
 
  private:
-  ScriptPromise<IDLUndefined> SendDatagram(base::span<const uint8_t> data) {
-    auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(
-        web_transport_->script_state_);
+  void Dispose() {
+    writable_remote_.reset();
+    web_transport_ = nullptr;
+  }
+
+  ScriptPromise<IDLUndefined> SendDatagram(ScriptState* script_state,
+                                           base::span<const uint8_t> data) {
+    if (!legacy_ &&
+        disconnect_state_ == DisconnectState::kAwaitingSessionCleanup) {
+      auto* resolver =
+          MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(
+              script_state);
+      pending_datagrams_resolvers_.push_back(resolver);
+      web_transport_->RetainDatagramUnderlyingSinkWithPendingWrites(this);
+      // The session error travels on a different pipe. Keep every write
+      // pending, including an otherwise-discarded oversized Datagram, so
+      // Cleanup() rejects it consistently.
+      return resolver->Promise();
+    }
+    if (data.size() > datagrams_->maxDatagramSize()) {
+      // The specification compares each write with the current maximum, even
+      // while connecting, and silently discards oversized Datagrams.
+      return ToResolvedUndefinedPromise(script_state);
+    }
+    if (!legacy_ && !writable_remote_.is_bound() &&
+        disconnect_state_ == DisconnectState::kCreationRejected) {
+      // The network service dropped this writable. Datagrams are unreliable, so
+      // discard the write rather than stalling the stream.
+      return ToResolvedUndefinedPromise(script_state);
+    }
+
+    auto* resolver =
+        MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
     pending_datagrams_resolvers_.push_back(resolver);
+    if (!legacy_) {
+      web_transport_->RetainDatagramUnderlyingSinkWithPendingWrites(this);
+    }
 
     if (web_transport_->transport_remote_.is_bound()) {
-      web_transport_->transport_remote_->SendDatagram(
-          data, BindOnce(&DatagramUnderlyingSink::OnDatagramProcessed,
-                         WrapWeakPersistent(this)));
+      SendToNetwork(data);
     } else {
       Vector<uint8_t> datagram;
       datagram.append_range(data);
@@ -269,227 +512,203 @@ class WebTransport::DatagramUnderlyingSink final : public UnderlyingSinkBase {
         static_cast<wtf_size_t>(max_buffered_datagrams)) {
       // In this case we pretend that the datagram is processed immediately, to
       // get more requests from the stream.
-      return ToResolvedUndefinedPromise(web_transport_->script_state_.Get());
+      resolver->Promise().MarkAsHandled();
+      resolver->SuppressDetachCheck();
+      return ToResolvedUndefinedPromise(script_state);
     }
     return resolver->Promise();
   }
 
   void OnDatagramProcessed(bool sent) {
-    DCHECK(!pending_datagrams_resolvers_.empty());
-    pending_datagrams_resolvers_.TakeFirst()->Resolve();
+    // Ignore a reply that arrives after connection cleanup rejected and
+    // removed all pending writes.
+    if (pending_datagrams_resolvers_.empty()) {
+      return;
+    }
+    auto resolver = pending_datagrams_resolvers_.TakeFirst();
+    ScriptState* script_state = script_state_.Get();
+    if (!script_state->ContextIsValid()) {
+      resolver->Detach();
+      MaybeReleasePendingWriteRetention();
+      MaybeCloseWritableAfterDrain();
+      return;
+    }
+    resolver->Resolve();
+    MaybeReleasePendingWriteRetention();
+    MaybeCloseWritableAfterDrain();
   }
 
+  // The network service discards whatever a writable has queued when its pipe
+  // is closed, so a closed writable is drained by keeping the pipe open until
+  // the last Datagram has been acknowledged.
+  void MaybeCloseWritableAfterDrain() {
+    if (close_requested_ && pending_datagrams_.empty() &&
+        pending_datagrams_resolvers_.empty()) {
+      writable_remote_.reset();
+      pending_writable_receiver_.reset();
+    }
+  }
+
+  // Called when the network service closes the writable, which it does when it
+  // cannot keep it, for example because the session reached its writable limit.
+  void OnWritableDisconnected(uint32_t custom_reason, const std::string&) {
+    writable_remote_.reset();
+    if (custom_reason != network::mojom::blink::WebTransportDatagramWritable::
+                             kCreationRejectedDisconnectReason) {
+      disconnect_state_ = DisconnectState::kAwaitingSessionCleanup;
+      // Session notification and writable creation travel on different pipes.
+      // An unexplained disconnect can mean that teardown destroyed an
+      // undelivered creation request. Leave pending writes intact so Cleanup()
+      // rejects them with the session error.
+      return;
+    }
+    disconnect_state_ = DisconnectState::kCreationRejected;
+    pending_datagrams_.clear();
+    ScriptState* script_state = script_state_.Get();
+    while (!pending_datagrams_resolvers_.empty()) {
+      auto resolver = pending_datagrams_resolvers_.TakeFirst();
+      if (script_state->ContextIsValid()) {
+        // Datagrams are unreliable, so a discarded Datagram is still a
+        // successful write.
+        resolver->Resolve();
+      } else {
+        resolver->Detach();
+      }
+    }
+    MaybeReleasePendingWriteRetention();
+  }
+
+  void MaybeReleasePendingWriteRetention() {
+    if (!legacy_ && web_transport_ && pending_datagrams_resolvers_.empty()) {
+      web_transport_->ReleaseDatagramUnderlyingSinkWithPendingWrites(this);
+    }
+  }
+
+  network::mojom::blink::WebTransportStreamPriorityPtr BuildPriority() const {
+    const auto* const writable =
+        DynamicTo<WebTransportDatagramsWritable>(stream_.Get());
+    CHECK(writable);
+    const auto* send_group = writable->sendGroup();
+    return network::mojom::blink::WebTransportStreamPriority::New(
+        send_group ? std::make_optional<uint32_t>(send_group->group_id())
+                   : std::nullopt,
+        writable->sendOrder());
+  }
+
+  void SendToNetwork(base::span<const uint8_t> data) {
+    auto callback = BindOnce(&DatagramUnderlyingSink::OnDatagramProcessed,
+                             WrapWeakPersistent(this));
+    if (legacy_) {
+      web_transport_->transport_remote_->SendDatagram(data,
+                                                      std::move(callback));
+      return;
+    }
+    if (!writable_remote_.is_bound()) {
+      // The pending writes have already been settled by
+      // OnWritableDisconnected().
+      return;
+    }
+    writable_remote_->SendDatagram(data, std::move(callback));
+  }
+
+  const Member<ScriptState> script_state_;
   Member<WebTransport> web_transport_;
   const Member<DatagramDuplexStream> datagrams_;
+  enum class DisconnectState {
+    kConnected,
+    kCreationRejected,
+    kAwaitingSessionCleanup,
+  };
+  // The legacy writable preserves its previous detach-on-close behavior and
+  // sends through the session rather than through `writable_remote_`.
+  const bool legacy_;
+  // Used to propagate connection errors to the owning stream's controller.
+  Member<WritableStream> stream_;
+  bool close_requested_ = false;
+  DisconnectState disconnect_state_ = DisconnectState::kConnected;
   Vector<Vector<uint8_t>> pending_datagrams_;
   HeapDeque<Member<ScriptPromiseResolver<IDLUndefined>>>
       pending_datagrams_resolvers_;
+  // Null for the legacy writable. Resetting it tells the network service to
+  // drop the writable and discard its queued Datagrams.
+  HeapMojoRemote<network::mojom::blink::WebTransportDatagramWritable>
+      writable_remote_;
+  // Held until the session is connected; see CreateNetworkWritableIfNeeded().
+  mojo::PendingReceiver<network::mojom::blink::WebTransportDatagramWritable>
+      pending_writable_receiver_;
 };
 
-// Passes incoming datagrams to the datagrams.readable stream. It maintains its
-// own internal queue of datagrams so that stale datagrams won't remain in
-// ReadableStream's queue.
-class WebTransport::DatagramUnderlyingSource final
-    : public UnderlyingByteSourceBase {
+// Keeps incoming datagrams outside ReadableStream's internal queue so they can
+// expire or be discarded when the configured buffer limit changes.
+class WebTransport::DatagramQueue final
+    : public GarbageCollected<DatagramQueue> {
  public:
-  DatagramUnderlyingSource(ScriptState* script_state,
-                           DatagramDuplexStream* datagram_duplex_stream)
-      : UnderlyingByteSourceBase(),
-        script_state_(script_state),
+  DatagramQueue(ScriptState* script_state,
+                DatagramDuplexStream* datagram_duplex_stream)
+      : script_state_(script_state),
         datagram_duplex_stream_(datagram_duplex_stream),
         expiry_timer_(ExecutionContext::From(script_state)
                           ->GetTaskRunner(TaskType::kNetworking),
                       this,
-                      &DatagramUnderlyingSource::ExpiryTimerFired) {}
+                      &DatagramQueue::ExpiryTimerFired) {}
 
-  // Implementation of UnderlyingByteSourceBase.
-  ScriptPromise<IDLUndefined> Pull(ReadableByteStreamController* controller,
-                                   ExceptionState& exception_state) override {
-    DVLOG(1) << "DatagramUnderlyingSource::pull()";
-
-    if (waiting_for_datagrams_) {
-      // This can happen if a second read is issued while a read is already
-      // pending.
-      DCHECK(queue_.empty());
-      return ToResolvedUndefinedPromise(script_state_.Get());
-    }
-
-    // If high water mark is reset to 0 and then read() is called, it should
-    // block waiting for a new datagram. So we may need to discard datagrams
-    // here.
+  DOMUint8Array* TakeNextDatagram() {
+    // incomingMaxBufferedDatagrams and incomingMaxAge can change at any time,
+    // and the expiry timer only fires when it is scheduled, so both limits are
+    // re-applied on every read.
     DiscardExcessDatagrams();
-
     MaybeExpireDatagrams();
 
     if (queue_.empty()) {
-      if (close_when_queue_empty_) {
-        controller->close(script_state_, exception_state);
-        return ToResolvedUndefinedPromise(script_state_.Get());
-      }
-
-      waiting_for_datagrams_ = true;
-      return ToResolvedUndefinedPromise(script_state_.Get());
+      return nullptr;
     }
 
-    const QueueEntry* entry = queue_.front();
+    DOMUint8Array* datagram = queue_.front()->datagram;
     queue_.pop_front();
-
     if (queue_.empty()) {
       expiry_timer_.Stop();
     }
-
-    // This has to go after any mutations as it may run JavaScript, leading to
-    // re-entry.
-    controller->enqueue(script_state_,
-                        NotShared<DOMUint8Array>(entry->datagram),
-                        exception_state);
-    if (exception_state.HadException()) {
-      return ToResolvedUndefinedPromise(script_state_.Get());
-    }
-
-    // JavaScript could have called some other method at this point.
-    // However, this is safe, because |close_when_queue_empty_| only ever
-    // changes from false to true, and once it is true no more datagrams will
-    // be added to |queue_|.
-    if (close_when_queue_empty_ && queue_.empty()) {
-      controller->close(script_state_, exception_state);
-    }
-
-    return ToResolvedUndefinedPromise(script_state_.Get());
+    return datagram;
   }
 
-  ScriptPromise<IDLUndefined> Cancel() override {
-    return Cancel(v8::Undefined(script_state_->GetIsolate()));
-  }
-
-  ScriptPromise<IDLUndefined> Cancel(v8::Local<v8::Value> reason) override {
-    uint32_t code = 0;
-    WebTransportError* exception =
-        V8WebTransportError::ToWrappable(script_state_->GetIsolate(), reason);
-    if (exception) {
-      code = exception->streamErrorCode().value_or(0);
-    }
-    VLOG(1) << "DatagramUnderlyingSource::Cancel() with code " << code;
-
-    waiting_for_datagrams_ = false;
-    canceled_ = true;
-    DiscardQueue();
-
-    return ToResolvedUndefinedPromise(script_state_.Get());
-  }
-
-  ScriptState* GetScriptState() override { return script_state_.Get(); }
-
-  // Interface for use by WebTransport.
-  void Close(ReadableByteStreamController* controller,
-             ExceptionState& exception_state) {
-    DVLOG(1) << "DatagramUnderlyingSource::Close()";
-
-    if (queue_.empty()) {
-      controller->close(script_state_, exception_state);
-    } else {
-      close_when_queue_empty_ = true;
-    }
-  }
-
-  void Error(ReadableByteStreamController* controller,
-             v8::Local<v8::Value> error) {
-    DVLOG(1) << "DatagramUnderlyingSource::Error()";
-
-    waiting_for_datagrams_ = false;
-    DiscardQueue();
-    controller->error(script_state_,
-                      ScriptValue(script_state_->GetIsolate(), error));
-  }
-
-  void OnDatagramReceived(ReadableByteStreamController* controller,
-                          base::span<const uint8_t> data) {
-    DVLOG(1) << "DatagramUnderlyingSource::OnDatagramReceived() size="
-             << data.size();
-
-    // We should not receive any datagrams after Close() was called.
-    DCHECK(!close_when_queue_empty_);
-
-    if (canceled_) {
-      return;
-    }
-
-    DCHECK_GT(data.size(), 0u);
-
-    // This fast path is expected to be hit frequently. Avoid the queue.
-    if (waiting_for_datagrams_) {
-      DCHECK(queue_.empty());
-      waiting_for_datagrams_ = false;
-      // This may run JavaScript, so it has to be called immediately before
-      // returning to avoid confusion caused by re-entrant usage.
-      ScriptState::Scope scope(script_state_);
-      // |enqueue| and |respond| throw if close has been requested, stream state
-      // is not readable, or buffer is invalid. We checked
-      // |close_when_queue_empty_| and data.size() so stream is readable and
-      // buffer size is not 0.
-      // |respond| also throws if controller is undefined or destination's
-      // buffer size is not large enough. Controller is defined because
-      // the BYOB request is a property of the given controller. If
-      // destination's buffer size is not large enough, stream is errored before
-      // respond.
-      NonThrowableExceptionState exception_state;
-
-      if (ReadableStreamBYOBRequest* request = controller->byobRequest()) {
-        DOMArrayPiece view(request->view().Get());
-        // If the view supplied is not large enough, error the stream to avoid
-        // splitting a datagram.
-        if (view.ByteLength() < data.size()) {
-          controller->error(
-              script_state_,
-              ScriptValue(script_state_->GetIsolate(),
-                          V8ThrowException::CreateRangeError(
-                              script_state_->GetIsolate(),
-                              "supplied view is not large enough.")));
-          return;
-        }
-        view.ByteSpan().copy_prefix_from(data);
-        request->respond(script_state_, data.size(), exception_state);
-        return;
-      }
-
-      auto* datagram = DOMUint8Array::Create(data);
-      controller->enqueue(script_state_, NotShared(datagram), exception_state);
-      return;
-    }
-
+  void Push(base::span<const uint8_t> data) {
     DiscardExcessDatagrams();
 
-    auto max_buffered_datagrams = MaxBufferedDatagrams();
-
-    // A max buffered datagram count of 0 has the semantics that all datagrams
-    // are discarded unless there is read pending. This might be useful to
-    // someone, so support it.
+    const wtf_size_t max_buffered_datagrams = MaxBufferedDatagrams();
+    // A maximum of zero means datagrams are never buffered: they are only
+    // delivered if a read is already waiting for them, which is handled by
+    // DatagramSource before it reaches the queue.
     if (max_buffered_datagrams == 0) {
       DCHECK(queue_.empty());
       return;
     }
 
     if (queue_.size() == max_buffered_datagrams) {
-      // Need to get rid of an entry for the new one to replace.
       queue_.pop_front();
       ++dropped_datagram_count_;
     }
 
-    auto* datagram = DOMUint8Array::Create(data);
     auto now = base::TimeTicks::Now();
-    queue_.push_back(MakeGarbageCollected<QueueEntry>(datagram, now));
+    queue_.push_back(
+        MakeGarbageCollected<QueueEntry>(DOMUint8Array::Create(data), now));
     MaybeExpireDatagrams(now);
   }
 
-  void Trace(Visitor* visitor) const override {
+  bool empty() const { return queue_.empty(); }
+
+  void Clear() {
+    queue_.clear();
+    expiry_timer_.Stop();
+  }
+
+  uint64_t dropped_datagram_count() const { return dropped_datagram_count_; }
+
+  void Trace(Visitor* visitor) const {
     visitor->Trace(script_state_);
     visitor->Trace(queue_);
     visitor->Trace(datagram_duplex_stream_);
     visitor->Trace(expiry_timer_);
-    UnderlyingByteSourceBase::Trace(visitor);
   }
-
-  uint64_t dropped_datagram_count() const { return dropped_datagram_count_; }
 
  private:
   struct QueueEntry : GarbageCollected<QueueEntry> {
@@ -503,42 +722,30 @@ class WebTransport::DatagramUnderlyingSource final
   };
 
   void DiscardExcessDatagrams() {
-    DVLOG(1)
-        << "DatagramUnderlyingSource::DiscardExcessDatagrams() queue_.size="
-        << queue_.size();
+    DVLOG(1) << "DatagramQueue::DiscardExcessDatagrams() queue_.size="
+             << queue_.size();
 
-    wtf_size_t max_buffered_datagrams = MaxBufferedDatagrams();
-
-    // The max buffered datagram count may have been set to a lower value, so
-    // the size can be greater.
+    const wtf_size_t max_buffered_datagrams = MaxBufferedDatagrams();
     while (queue_.size() > max_buffered_datagrams) {
-      // TODO(ricea): Maybe free the memory associated with the array
-      // buffer?
       queue_.pop_front();
       ++dropped_datagram_count_;
     }
 
     if (queue_.empty()) {
-      DVLOG(1) << "DiscardExcessDatagrams: queue size now zero";
+      DVLOG(1) << "DatagramQueue::DiscardExcessDatagrams() queue size now zero";
       expiry_timer_.Stop();
     }
   }
 
-  void DiscardQueue() {
-    queue_.clear();
-    expiry_timer_.Stop();
-  }
-
   void ExpiryTimerFired(TimerBase*) {
-    DVLOG(1) << "DatagramUnderlyingSource::ExpiryTimerFired()";
-
+    DVLOG(1) << "DatagramQueue::ExpiryTimerFired()";
     MaybeExpireDatagrams();
   }
 
   void MaybeExpireDatagrams() { MaybeExpireDatagrams(base::TimeTicks::Now()); }
 
   void MaybeExpireDatagrams(base::TimeTicks now) {
-    DVLOG(1) << "DatagramUnderlyingSource::MaybeExpireDatagrams() now=" << now
+    DVLOG(1) << "DatagramQueue::MaybeExpireDatagrams() now=" << now
              << " queue_.size=" << queue_.size();
 
     std::optional<double> optional_max_age =
@@ -552,11 +759,9 @@ class WebTransport::DatagramUnderlyingSource final
       max_age = kDefaultIncomingMaxAge;
     }
 
-    DCHECK_GT(now, base::TimeTicks());
-
-    // base::TimeTicks can take negative values, so this subtraction won't
-    // underflow even if MaxAge() is huge.
-    base::TimeTicks older_than = now - max_age;
+    // This subtraction will never wrap around because TimeTicks uses
+    // ClampedNumeric internally.
+    const base::TimeTicks older_than = now - max_age;
 
     bool discarded = false;
     while (!queue_.empty() && queue_.front()->received_time < older_than) {
@@ -577,21 +782,23 @@ class WebTransport::DatagramUnderlyingSource final
     }
 
     if (queue_.empty()) {
-      DVLOG(1) << "MaybeExpireDatagrams queue is now empty";
+      DVLOG(1) << "DatagramQueue::MaybeExpireDatagrams() queue is now empty";
       expiry_timer_.Stop();
       return;
     }
 
-    base::TimeDelta age = now - queue_.front()->received_time;
+    const base::TimeDelta age = now - queue_.front()->received_time;
     DCHECK_GE(max_age, age);
     base::TimeDelta time_until_next_expiry = max_age - age;
-
-    // To reduce the number of wakeups, don't try to expire any more datagrams
-    // for at least a second.
+    // Waking up more often than once a second would waste power, and expiring
+    // datagrams slightly late is harmless: reads discard expired datagrams
+    // before returning them.
     if (time_until_next_expiry < base::Seconds(1)) {
       time_until_next_expiry = base::Seconds(1);
     }
 
+    // An earlier wakeup is already scheduled, and it will reschedule the timer
+    // for whatever remains in the queue.
     if (expiry_timer_.IsActive() &&
         expiry_timer_.NextFireInterval() <= time_until_next_expiry) {
       return;
@@ -608,11 +815,236 @@ class WebTransport::DatagramUnderlyingSource final
   const Member<ScriptState> script_state_;
   HeapDeque<Member<const QueueEntry>> queue_;
   const Member<DatagramDuplexStream> datagram_duplex_stream_;
-  HeapTaskRunnerTimer<DatagramUnderlyingSource> expiry_timer_;
+  HeapTaskRunnerTimer<DatagramQueue> expiry_timer_;
+  uint64_t dropped_datagram_count_ = 0;
+};
+
+// Owns the receive state machine shared by the default and byte
+// datagrams.readable implementations.
+class WebTransport::DatagramSource : public GarbageCollectedMixin {
+ public:
+  DatagramSource(ScriptState* script_state, DatagramQueue* queue)
+      : script_state_(script_state), queue_(queue) {}
+  virtual ~DatagramSource() = default;
+
+  ScriptPromise<IDLUndefined> PullDatagram(ExceptionState& exception_state) {
+    DVLOG(1) << "DatagramSource::PullDatagram()";
+
+    if (waiting_for_datagrams_) {
+      // This can happen if a second read is issued while a read is already
+      // pending.
+      CHECK(queue_->empty());
+      return ToResolvedUndefinedPromise(script_state_.Get());
+    }
+
+    DOMUint8Array* datagram = queue_->TakeNextDatagram();
+    if (!datagram) {
+      waiting_for_datagrams_ = true;
+      return ToResolvedUndefinedPromise(script_state_.Get());
+    }
+
+    // The datagram has already been removed from the queue, because Enqueue()
+    // runs script which can re-enter this object, for example by starting
+    // another read.
+    Enqueue(datagram, exception_state);
+
+    return ToResolvedUndefinedPromise(script_state_.Get());
+  }
+
+  ScriptPromise<IDLUndefined> CancelDatagrams(v8::Local<v8::Value> reason) {
+    uint32_t code = 0;
+    WebTransportError* exception =
+        V8WebTransportError::ToWrappable(script_state_->GetIsolate(), reason);
+    if (exception) {
+      code = exception->streamErrorCode().value_or(0);
+    }
+    DVLOG(1) << "DatagramSource::CancelDatagrams() with code " << code;
+
+    waiting_for_datagrams_ = false;
+    canceled_ = true;
+    queue_->Clear();
+
+    return ToResolvedUndefinedPromise(script_state_.Get());
+  }
+
+  ScriptState* GetScriptState() const { return script_state_.Get(); }
+
+  void Error(v8::Local<v8::Value> error) {
+    DVLOG(1) << "DatagramSource::Error()";
+
+    waiting_for_datagrams_ = false;
+    queue_->Clear();
+    ErrorController(error);
+  }
+
+  void OnDatagramReceived(base::span<const uint8_t> data) {
+    DVLOG(1) << "DatagramSource::OnDatagramReceived() size=" << data.size();
+
+    if (canceled_) {
+      return;
+    }
+
+    DCHECK_GT(data.size(), 0u);
+
+    if (waiting_for_datagrams_) {
+      DCHECK(queue_->empty());
+      waiting_for_datagrams_ = false;
+      // The datagram is delivered directly to the stream, bypassing the queue,
+      // so that a zero incomingMaxBufferedDatagrams still permits reads that
+      // are already waiting to complete.
+      NonThrowableExceptionState exception_state;
+      EnqueueReceivedData(data, exception_state);
+      return;
+    }
+
+    queue_->Push(data);
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(script_state_);
+    visitor->Trace(queue_);
+  }
+
+ protected:
+  virtual void Enqueue(DOMUint8Array*, ExceptionState&) = 0;
+  virtual void EnqueueReceivedData(base::span<const uint8_t>,
+                                   ExceptionState&) = 0;
+  virtual void ErrorController(v8::Local<v8::Value>) = 0;
+
+ private:
+  const Member<ScriptState> script_state_;
+  const Member<DatagramQueue> queue_;
   bool waiting_for_datagrams_ = false;
   bool canceled_ = false;
-  bool close_when_queue_empty_ = false;
-  uint64_t dropped_datagram_count_ = 0;
+};
+
+// Implements the default, non-byte datagrams.readable stream.
+class WebTransport::DatagramUnderlyingSource final
+    : public UnderlyingSourceBase,
+      public DatagramSource {
+ public:
+  DatagramUnderlyingSource(ScriptState* script_state, DatagramQueue* queue)
+      : UnderlyingSourceBase(script_state),
+        DatagramSource(script_state, queue) {}
+
+  ScriptPromise<IDLUndefined> Pull(ScriptState*,
+                                   ExceptionState& exception_state) override {
+    return PullDatagram(exception_state);
+  }
+
+  ScriptPromise<IDLUndefined> Cancel(ScriptState*,
+                                     ScriptValue reason,
+                                     ExceptionState&) override {
+    return CancelDatagrams(reason.V8Value());
+  }
+
+  void Trace(Visitor* visitor) const override {
+    UnderlyingSourceBase::Trace(visitor);
+    DatagramSource::Trace(visitor);
+  }
+
+ private:
+  void Enqueue(DOMUint8Array* datagram, ExceptionState&) override {
+    Controller()->Enqueue(datagram);
+  }
+
+  void EnqueueReceivedData(base::span<const uint8_t> data,
+                           ExceptionState&) override {
+    Controller()->Enqueue(DOMUint8Array::Create(data));
+  }
+
+  void ErrorController(v8::Local<v8::Value> error) override {
+    Controller()->Error(error);
+  }
+};
+
+// Implements the byte datagrams.readable stream, including BYOB reads.
+class WebTransport::DatagramUnderlyingByteSource final
+    : public UnderlyingByteSourceBase,
+      public DatagramSource {
+ public:
+  DatagramUnderlyingByteSource(ScriptState* script_state, DatagramQueue* queue)
+      : DatagramSource(script_state, queue) {}
+
+  ScriptPromise<IDLUndefined> Pull(ReadableByteStreamController* controller,
+                                   ExceptionState& exception_state) override {
+    DCHECK_EQ(controller_, controller);
+    return PullDatagram(exception_state);
+  }
+
+  ScriptPromise<IDLUndefined> Cancel() override {
+    return CancelDatagrams(v8::Undefined(GetScriptState()->GetIsolate()));
+  }
+
+  ScriptPromise<IDLUndefined> Cancel(v8::Local<v8::Value> reason) override {
+    return CancelDatagrams(reason);
+  }
+
+  ScriptState* GetScriptState() override {
+    return DatagramSource::GetScriptState();
+  }
+
+  void SetController(ReadableByteStreamController* controller) {
+    controller_ = controller;
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(controller_);
+    UnderlyingByteSourceBase::Trace(visitor);
+    DatagramSource::Trace(visitor);
+  }
+
+ private:
+  void Enqueue(DOMUint8Array* datagram,
+               ExceptionState& exception_state) override {
+    ScriptState::Scope scope(GetScriptState());
+    if (RespondToBYOBRequest(datagram->ByteSpan(), exception_state)) {
+      return;
+    }
+    controller_->enqueue(GetScriptState(), NotShared(datagram),
+                         exception_state);
+  }
+
+  void EnqueueReceivedData(base::span<const uint8_t> data,
+                           ExceptionState& exception_state) override {
+    ScriptState::Scope scope(GetScriptState());
+    if (RespondToBYOBRequest(data, exception_state)) {
+      return;
+    }
+
+    controller_->enqueue(GetScriptState(),
+                         NotShared(DOMUint8Array::Create(data)),
+                         exception_state);
+  }
+
+  bool RespondToBYOBRequest(base::span<const uint8_t> data,
+                            ExceptionState& exception_state) {
+    ReadableStreamBYOBRequest* request = controller_->byobRequest();
+    if (!request) {
+      return false;
+    }
+
+    DOMArrayPiece view(request->view().Get());
+    if (view.ByteLength() < data.size()) {
+      controller_->error(
+          GetScriptState(),
+          ScriptValue(GetScriptState()->GetIsolate(),
+                      V8ThrowException::CreateRangeError(
+                          GetScriptState()->GetIsolate(),
+                          "supplied view is not large enough.")));
+      return true;
+    }
+    view.ByteSpan().copy_prefix_from(data);
+    request->respond(GetScriptState(), data.size(), exception_state);
+    return true;
+  }
+
+  void ErrorController(v8::Local<v8::Value> error) override {
+    controller_->error(GetScriptState(),
+                       ScriptValue(GetScriptState()->GetIsolate(), error));
+  }
+
+  Member<ReadableByteStreamController> controller_;
 };
 
 class WebTransport::StreamVendingUnderlyingSource final
@@ -746,20 +1178,8 @@ class WebTransport::ReceiveStreamVendor final
     CHECK_LT(stream_id, 0xfffffffe);
     web_transport_->incoming_stream_map_.insert(stream_id, incoming_stream);
 
-    auto it =
-        web_transport_->closed_potentially_pending_streams_.find(stream_id);
-    if (it != web_transport_->closed_potentially_pending_streams_.end()) {
-      // The stream has already been closed in the network service.
-      const bool fin_received = it->value;
-      web_transport_->closed_potentially_pending_streams_.erase(it);
-
-      // This can run JavaScript. This is safe because the stream hasn't been
-      // exposed yet.
-      // Note: OnIncomingStreamClosed() will eventually trigger
-      // ForgetIncomingStream() via the on_abort_ callback, which handles
-      // removal from incoming_stream_map_.
-      incoming_stream->OnIncomingStreamClosed(fin_received);
-    }
+    web_transport_->ProcessPendingIncomingStreamClose(stream_id,
+                                                      incoming_stream);
 
     std::move(enqueue).Run(stream_to_enqueue);
   }
@@ -810,26 +1230,13 @@ class WebTransport::BidirectionalStreamVendor final
 
     // 0xfffffffe and 0xffffffff are reserved values in stream_map_.
     CHECK_LT(stream_id, 0xfffffffe);
-    web_transport_->incoming_stream_map_.insert(
-        stream_id, bidirectional_stream->GetIncomingStream());
+    IncomingStream* incoming_stream = bidirectional_stream->GetIncomingStream();
+    web_transport_->incoming_stream_map_.insert(stream_id, incoming_stream);
     web_transport_->outgoing_stream_map_.insert(
         stream_id, bidirectional_stream->GetOutgoingStream());
 
-    auto it =
-        web_transport_->closed_potentially_pending_streams_.find(stream_id);
-    if (it != web_transport_->closed_potentially_pending_streams_.end()) {
-      // The stream has already been closed in the network service.
-      const bool fin_received = it->value;
-      web_transport_->closed_potentially_pending_streams_.erase(it);
-
-      // This can run JavaScript. This is safe because `receive_stream` hasn't
-      // been exposed yet.
-      // Note: OnIncomingStreamClosed() will eventually trigger
-      // ForgetIncomingStream() via the on_abort_ callback, which handles
-      // removal from incoming_stream_map_.
-      bidirectional_stream->GetIncomingStream()->OnIncomingStreamClosed(
-          fin_received);
-    }
+    web_transport_->ProcessPendingIncomingStreamClose(stream_id,
+                                                      incoming_stream);
 
     std::move(enqueue).Run(bidirectional_stream);
   }
@@ -872,6 +1279,7 @@ WebTransport::WebTransport(ScriptState* script_state,
       ready_(MakeGarbageCollected<ReadyProperty>(context)),
       closed_(MakeGarbageCollected<
               ScriptPromiseProperty<WebTransportCloseInfo, IDLAny>>(context)),
+      draining_(MakeGarbageCollected<DrainingProperty>(context)),
       inspector_transport_id_(CreateUniqueIdentifier()) {}
 
 ScriptPromise<WritableStream> WebTransport::createUnidirectionalStream(
@@ -883,8 +1291,8 @@ ScriptPromise<WritableStream> WebTransport::createUnidirectionalStream(
 
   UseCounter::Count(GetExecutionContext(),
                     WebFeature::kQuicTransportStreamApis);
-  if (!transport_remote_.is_bound()) {
-    // TODO(ricea): Should we wait if we're still connecting?
+  if (!RuntimeEnabledFeatures::WebTransportCreateStreamsBeforeReadyEnabled() &&
+      !transport_remote_.is_bound()) {
     exception_state.ThrowDOMException(DOMExceptionCode::kNetworkError,
                                       "No connection.");
     return EmptyPromise();
@@ -895,37 +1303,27 @@ ScriptPromise<WritableStream> WebTransport::createUnidirectionalStream(
     return EmptyPromise();
   }
 
-  mojo::ScopedDataPipeProducerHandle data_pipe_producer;
-  mojo::ScopedDataPipeConsumerHandle data_pipe_consumer;
-
-  if (!CreateStreamDataPipe(&data_pipe_producer, &data_pipe_consumer,
-                            exception_state)) {
-    return EmptyPromise();
+  if (!connection_pending_ && !transport_remote_.is_bound()) {
+    auto* resolver =
+        MakeGarbageCollected<ScriptPromiseResolver<WritableStream>>(
+            script_state, exception_state.GetContext());
+    resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
+                                     kInvalidStateMessage);
+    return resolver->Promise();
   }
 
   auto* resolver = MakeGarbageCollected<ScriptPromiseResolver<WritableStream>>(
       script_state, exception_state.GetContext());
-  create_stream_resolvers_.insert(resolver);
-  // Capture send_group via WrapPersistent so it survives the asynchronous
-  // Mojo round-trip (between CreateStream() and the callback). The
-  // transport's send_groups_ registry uses WeakMember, so without this
-  // strong reference the group could be garbage-collected if JS drops all
-  // references before the callback fires. nullptr is safe — Persistent<T>
-  // accepts null.
-  // Build a Mojo priority struct only when there is a non-default send_group
-  // or send_order.  Passing nullptr avoids a redundant SetPriority() call in
-  // the network service.
-  auto mojo_priority = BuildMojoPriority(*stream_options);
-  transport_remote_->CreateStream(
-      std::move(data_pipe_consumer), mojo::ScopedDataPipeProducerHandle(),
-      std::move(mojo_priority),
-      BindOnce(&WebTransport::OnCreateSendStreamResponse,
-               WrapWeakPersistent(this), WrapWeakPersistent(resolver),
-               std::move(data_pipe_producer),
-               WrapPersistent(stream_options->send_group),
-               stream_options->send_order));
-
-  return resolver->Promise();
+  auto promise = resolver->Promise();
+  auto* pending = MakeGarbageCollected<PendingStreamCreation>(
+      resolver, stream_options->send_group, stream_options->send_order);
+  if (connection_pending_) {
+    pending_stream_creations_.push_back(pending);
+  } else {
+    CHECK(transport_remote_.is_bound());
+    pending->Start(this);
+  }
+  return promise;
 }
 
 ReadableStream* WebTransport::incomingUnidirectionalStreams() {
@@ -943,8 +1341,8 @@ ScriptPromise<BidirectionalStream> WebTransport::createBidirectionalStream(
 
   UseCounter::Count(GetExecutionContext(),
                     WebFeature::kQuicTransportStreamApis);
-  if (!transport_remote_.is_bound()) {
-    // TODO(ricea): We should wait if we are still connecting.
+  if (!RuntimeEnabledFeatures::WebTransportCreateStreamsBeforeReadyEnabled() &&
+      !transport_remote_.is_bound()) {
     exception_state.ThrowDOMException(DOMExceptionCode::kNetworkError,
                                       "No connection.");
     return EmptyPromise();
@@ -955,37 +1353,28 @@ ScriptPromise<BidirectionalStream> WebTransport::createBidirectionalStream(
     return EmptyPromise();
   }
 
-  mojo::ScopedDataPipeProducerHandle outgoing_producer;
-  mojo::ScopedDataPipeConsumerHandle outgoing_consumer;
-  if (!CreateStreamDataPipe(&outgoing_producer, &outgoing_consumer,
-                            exception_state)) {
-    return EmptyPromise();
-  }
-
-  mojo::ScopedDataPipeProducerHandle incoming_producer;
-  mojo::ScopedDataPipeConsumerHandle incoming_consumer;
-  if (!CreateStreamDataPipe(&incoming_producer, &incoming_consumer,
-                            exception_state)) {
-    return EmptyPromise();
+  if (!connection_pending_ && !transport_remote_.is_bound()) {
+    auto* resolver =
+        MakeGarbageCollected<ScriptPromiseResolver<BidirectionalStream>>(
+            script_state, exception_state.GetContext());
+    resolver->RejectWithDOMException(DOMExceptionCode::kInvalidStateError,
+                                     kInvalidStateMessage);
+    return resolver->Promise();
   }
 
   auto* resolver =
       MakeGarbageCollected<ScriptPromiseResolver<BidirectionalStream>>(
           script_state, exception_state.GetContext());
-  create_stream_resolvers_.insert(resolver);
-  // See createUnidirectionalStream — send_group captured via WrapPersistent
-  // to survive the Mojo round-trip; the registry uses WeakMember.
-  auto mojo_priority = BuildMojoPriority(*stream_options);
-  transport_remote_->CreateStream(
-      std::move(outgoing_consumer), std::move(incoming_producer),
-      std::move(mojo_priority),
-      BindOnce(&WebTransport::OnCreateBidirectionalStreamResponse,
-               WrapWeakPersistent(this), WrapWeakPersistent(resolver),
-               std::move(outgoing_producer), std::move(incoming_consumer),
-               WrapPersistent(stream_options->send_group),
-               stream_options->send_order));
-
-  return resolver->Promise();
+  auto promise = resolver->Promise();
+  auto* pending = MakeGarbageCollected<PendingStreamCreation>(
+      resolver, stream_options->send_group, stream_options->send_order);
+  if (connection_pending_) {
+    pending_stream_creations_.push_back(pending);
+  } else {
+    CHECK(transport_remote_.is_bound());
+    pending->Start(this);
+  }
+  return promise;
 }
 
 ReadableStream* WebTransport::incomingBidirectionalStreams() {
@@ -998,6 +1387,57 @@ DatagramDuplexStream* WebTransport::datagrams() {
   UseCounter::Count(GetExecutionContext(),
                     WebFeature::kQuicTransportDatagramApis);
   return datagrams_;
+}
+
+WebTransportDatagramsWritable* WebTransport::CreateDatagramsWritable(
+    ScriptState* script_state,
+    WebTransportSendOptions* options,
+    ExceptionState& exception_state) {
+  CHECK(options);
+  if (!connector_.is_bound() && !transport_remote_.is_bound()) {
+    exception_state.ThrowDOMException(DOMExceptionCode::kInvalidStateError,
+                                      "No connection.");
+    return nullptr;
+  }
+
+  WebTransportSendGroup* send_group = options->sendGroup();
+  if (send_group && send_group->GetTransport() != this) {
+    exception_state.ThrowDOMException(
+        DOMExceptionCode::kInvalidStateError,
+        "The sendGroup belongs to a different WebTransport instance.");
+    return nullptr;
+  }
+
+  auto* sink = MakeGarbageCollected<DatagramUnderlyingSink>(
+      script_state, this, datagrams_, /*legacy=*/false);
+  auto* stream = MakeGarbageCollected<WebTransportDatagramsWritable>(
+      script_state, this, sink, send_group, options->sendOrder());
+  stream->Init(script_state, sink, exception_state);
+  if (exception_state.HadException()) {
+    return nullptr;
+  }
+  sink->SetStream(stream);
+  // The initial priority is read from `stream`, so this has to happen after
+  // SetStream(). It does nothing while the session is still connecting;
+  // OnConnectionEstablished() creates the writable in that case.
+  sink->CreateNetworkWritableIfNeeded();
+  datagram_underlying_sinks_.insert(sink);
+  return stream;
+}
+
+void WebTransport::ForgetDatagramUnderlyingSink(DatagramUnderlyingSink* sink) {
+  datagram_underlying_sinks_.erase(sink);
+  ReleaseDatagramUnderlyingSinkWithPendingWrites(sink);
+}
+
+void WebTransport::RetainDatagramUnderlyingSinkWithPendingWrites(
+    DatagramUnderlyingSink* sink) {
+  datagram_underlying_sinks_with_pending_writes_.insert(sink);
+}
+
+void WebTransport::ReleaseDatagramUnderlyingSinkWithPendingWrites(
+    DatagramUnderlyingSink* sink) {
+  datagram_underlying_sinks_with_pending_writes_.erase(sink);
 }
 
 WritableStream* WebTransport::datagramWritable() {
@@ -1063,6 +1503,10 @@ ScriptPromise<WebTransportCloseInfo> WebTransport::closed(
   return closed_->Promise(script_state->World());
 }
 
+ScriptPromise<IDLUndefined> WebTransport::draining(ScriptState* script_state) {
+  return draining_->Promise(script_state->World());
+}
+
 ScriptPromise<WebTransportConnectionStats> WebTransport::getStats(
     ScriptState* script_state) {
   auto* resolver =
@@ -1095,7 +1539,8 @@ void WebTransport::OnConnectionEstablished(
         client_receiver,
     const scoped_refptr<net::HttpResponseHeaders>& response_headers,
     const String& selected_application_protocol,
-    network::mojom::blink::WebTransportStatsPtr initial_stats) {
+    network::mojom::blink::WebTransportStatsPtr initial_stats,
+    std::optional<uint32_t> max_datagram_size) {
   DVLOG(1) << "WebTransport::OnConnectionEstablished() this=" << this;
   connector_.reset();
   handshake_client_receiver_.reset();
@@ -1112,6 +1557,13 @@ void WebTransport::OnConnectionEstablished(
 
   DCHECK(!transport_remote_.is_bound());
   transport_remote_.Bind(std::move(web_transport), task_runner);
+  // Connection errors are handled by `client_receiver_`'s disconnect handler,
+  // which keeps the ordering of a clean close intact. All this handler has to
+  // do is complete receive-stream stats requests whose responses can no longer
+  // arrive.
+  transport_remote_.set_disconnect_handler(
+      BindOnce(&WebTransport::RunPendingReceiveStreamStatsCallbacks,
+               WrapWeakPersistent(this)));
 
   if (outgoing_datagram_expiration_duration_ != base::TimeDelta()) {
     transport_remote_->SetOutgoingDatagramExpirationDuration(
@@ -1121,15 +1573,49 @@ void WebTransport::OnConnectionEstablished(
   if (!selected_application_protocol.IsNull()) {
     selected_application_protocol_ = selected_application_protocol;
   }
-  latest_stats_ = ConvertStatsFromMojom(std::move(initial_stats));
 
-  datagram_underlying_sink_->SendPendingDatagrams();
+  if (RuntimeEnabledFeatures::WebTransportHeadersEnabled()) {
+    auto* header_list = MakeGarbageCollected<FetchHeaderList>();
+    size_t iter = 0;
+    std::string name;
+    std::string value;
+    while (response_headers->EnumerateHeaderLines(&iter, &name, &value)) {
+      const String header_name = WebString::FromLatin1(name);
+      if (
+          // https://w3c.github.io/webtransport/#process-a-webtransport-fetch-response
+          EqualIgnoringAsciiCase(header_name, "wt-protocol") ||
+          // https://fetch.spec.whatwg.org/#forbidden-response-header-name
+          EqualIgnoringAsciiCase(header_name, "set-cookie") ||
+          EqualIgnoringAsciiCase(header_name, "set-cookie2")) {
+        continue;
+      }
+      header_list->Append(header_name, WebString::FromLatin1(value));
+    }
+    response_headers_ = MakeGarbageCollected<Headers>(header_list);
+    response_headers_->SetGuard(Headers::kImmutableGuard);
+  }
+
+  latest_stats_ = ConvertStatsFromMojom(std::move(initial_stats));
+  if (max_datagram_size) {
+    datagrams_->SetMaxDatagramSize(*max_datagram_size);
+  }
+
+  for (auto& sink : datagram_underlying_sinks_) {
+    if (sink) {
+      sink->SendPendingDatagrams();
+    }
+  }
 
   received_streams_underlying_source_->NotifyOpened();
   received_bidirectional_streams_underlying_source_->NotifyOpened();
 
+  // Chromium only establishes WebTransport sessions over HTTP/3 connections
+  // that negotiated H3 Datagram support.
+  reliability_ = V8WebTransportReliabilityMode(
+      V8WebTransportReliabilityMode::Enum::kSupportsUnreliable);
   connection_pending_ = false;
   ready_->ResolveWithUndefined();
+  StartPendingStreamCreations();
 
   HeapVector<Member<ScriptPromiseResolver<WebTransportConnectionStats>>>
       stats_resolvers;
@@ -1160,12 +1646,12 @@ void WebTransport::OnHandshakeFailed(
 }
 
 void WebTransport::OnDatagramReceived(base::span<const uint8_t> data) {
-  datagram_underlying_source_->OnDatagramReceived(
-      received_datagrams_controller_, data);
+  datagram_source_->OnDatagramReceived(data);
 }
 
 void WebTransport::OnIncomingStreamClosed(uint32_t stream_id,
-                                          bool fin_received) {
+                                          bool fin_received,
+                                          uint64_t bytes_received) {
   DVLOG(1) << "WebTransport::OnIncomingStreamClosed(" << stream_id << ", "
            << fin_received << ") this=" << this;
   // 0xfffffffe and 0xffffffff are reserved values in stream_map_.
@@ -1192,11 +1678,13 @@ void WebTransport::OnIncomingStreamClosed(uint32_t stream_id,
     // dispatch them later.
     DCHECK(closed_potentially_pending_streams_.find(stream_id) ==
            closed_potentially_pending_streams_.end());
-    closed_potentially_pending_streams_.insert(stream_id, fin_received);
+    closed_potentially_pending_streams_.insert(
+        stream_id, PendingIncomingStreamClose{fin_received, bytes_received});
     return;
   }
 
   IncomingStream* stream = it->value;
+  stream->UpdateNetworkBytesReceived(bytes_received);
   // Note: stream->OnIncomingStreamClosed() will eventually trigger
   // ForgetIncomingStream() via the on_abort_ callback, which handles removal
   // from incoming_stream_map_. We don't need to record this close because
@@ -1208,8 +1696,30 @@ bool WebTransport::HasPendingClosedStreamForTesting(uint32_t stream_id) const {
   return closed_potentially_pending_streams_.Contains(stream_id);
 }
 
+wtf_size_t WebTransport::DatagramSinksWithPendingWritesSizeForTesting() const {
+  return datagram_underlying_sinks_with_pending_writes_.size();
+}
+
+void WebTransport::ProcessPendingIncomingStreamClose(uint32_t stream_id,
+                                                     IncomingStream* stream) {
+  auto it = closed_potentially_pending_streams_.find(stream_id);
+  if (it == closed_potentially_pending_streams_.end()) {
+    return;
+  }
+
+  const PendingIncomingStreamClose close = it->value;
+  closed_potentially_pending_streams_.erase(it);
+
+  stream->UpdateNetworkBytesReceived(close.bytes_received);
+
+  // This can run JavaScript. ProcessPendingIncomingStreamClose is called
+  // before stream is exposed to application code.
+  stream->OnIncomingStreamClosed(close.fin_received);
+}
+
 void WebTransport::OnReceivedResetStream(uint32_t stream_id,
-                                         uint32_t stream_error_code) {
+                                         uint32_t stream_error_code,
+                                         uint64_t bytes_received) {
   DVLOG(1) << "WebTransport::OnReceivedResetStream(" << stream_id << ", "
            << stream_error_code << ") this=" << this;
   auto it = incoming_stream_map_.find(stream_id);
@@ -1217,6 +1727,7 @@ void WebTransport::OnReceivedResetStream(uint32_t stream_id,
     return;
   }
   IncomingStream* stream = it->value;
+  stream->UpdateNetworkBytesReceived(bytes_received);
 
   ScriptState::Scope scope(script_state_);
   v8::Local<v8::Value> error = WebTransportError::Create(
@@ -1262,6 +1773,13 @@ void WebTransport::OnClosed(
       V8WebTransportErrorSource::Enum::kSession);
 
   Cleanup(idl_close_info, error, /*abruptly=*/false);
+}
+
+void WebTransport::OnDraining() {
+  DVLOG(1) << "WebTransport::OnDraining() this=" << this;
+  if (draining_->GetState() == DrainingProperty::State::kPending) {
+    draining_->ResolveWithUndefined();
+  }
 }
 
 void WebTransport::OnOutgoingStreamClosed(uint32_t stream_id) {
@@ -1358,6 +1876,21 @@ void WebTransport::StopSending(uint32_t stream_id, uint32_t code) {
   transport_remote_->StopSending(stream_id, code);
 }
 
+void WebTransport::SetStreamPriority(
+    uint32_t stream_id,
+    network::mojom::blink::WebTransportStreamPriorityPtr priority) {
+  CHECK(priority);
+  DVLOG(1) << "WebTransport::SetStreamPriority() this=" << this
+           << ", stream_id=" << stream_id
+           << ", has_send_group_id=" << priority->send_group_id.has_value()
+           << ", send_group_id=" << priority->send_group_id.value_or(0)
+           << ", send_order=" << priority->send_order;
+  if (!transport_remote_.is_bound()) {
+    return;
+  }
+  transport_remote_->SetStreamPriority(stream_id, std::move(priority));
+}
+
 void WebTransport::ForgetIncomingStream(uint32_t stream_id,
                                         bool has_received_close) {
   DVLOG(1) << "WebTransport::ForgetIncomingStream() this=" << this
@@ -1378,21 +1911,64 @@ void WebTransport::ForgetOutgoingStream(uint32_t stream_id) {
   outgoing_stream_map_.erase(stream_id);
 }
 
+void WebTransport::MaybeGetReceiveStreamStats(uint32_t stream_id) {
+  auto it = incoming_stream_map_.find(stream_id);
+  if (it != incoming_stream_map_.end()) {
+    GetReceiveStreamStats(
+        stream_id,
+        BindOnce(
+            [](IncomingStream* stream,
+               network::mojom::blink::WebTransportReceiveStreamStatsPtr stats) {
+              if (stream && stats) {
+                stream->UpdateNetworkBytesReceived(stats->bytes_received);
+              }
+            },
+            WrapWeakPersistent(it->value.Get())));
+  }
+}
+
+void WebTransport::GetReceiveStreamStats(uint32_t stream_id,
+                                         ReceiveStreamStatsCallback callback) {
+  if (!transport_remote_.is_bound() || cleanup_started_) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
+
+  const uint64_t request_id = next_receive_stream_stats_request_id_++;
+  pending_receive_stream_stats_callbacks_.insert(request_id,
+                                                 std::move(callback));
+  transport_remote_->GetReceiveStreamStats(
+      stream_id, BindOnce(&WebTransport::OnReceiveStreamStatsResponse,
+                          WrapWeakPersistent(this), request_id));
+}
+
+void WebTransport::OnReceiveStreamStatsResponse(
+    uint64_t request_id,
+    network::mojom::blink::WebTransportReceiveStreamStatsPtr stats) {
+  auto callback = pending_receive_stream_stats_callbacks_.Take(request_id);
+  if (callback) {
+    std::move(callback).Run(std::move(stats));
+  }
+}
+
 void WebTransport::Trace(Visitor* visitor) const {
   visitor->Trace(datagrams_);
   visitor->Trace(received_datagrams_);
-  visitor->Trace(received_datagrams_controller_);
-  visitor->Trace(datagram_underlying_source_);
+  visitor->Trace(datagram_queue_);
+  visitor->Trace(datagram_source_);
   visitor->Trace(outgoing_datagrams_);
-  visitor->Trace(datagram_underlying_sink_);
+  visitor->Trace(datagram_underlying_sinks_);
+  visitor->Trace(datagram_underlying_sinks_with_pending_writes_);
   visitor->Trace(script_state_);
   visitor->Trace(create_stream_resolvers_);
+  visitor->Trace(pending_stream_creations_);
   visitor->Trace(connector_);
   visitor->Trace(transport_remote_);
   visitor->Trace(handshake_client_receiver_);
   visitor->Trace(client_receiver_);
   visitor->Trace(ready_);
   visitor->Trace(closed_);
+  visitor->Trace(draining_);
   visitor->Trace(latest_stats_);
   visitor->Trace(pending_get_stats_resolvers_);
   visitor->Trace(incoming_stream_map_);
@@ -1402,6 +1978,7 @@ void WebTransport::Trace(Visitor* visitor) const {
   visitor->Trace(received_bidirectional_streams_);
   visitor->Trace(received_bidirectional_streams_underlying_source_);
   visitor->Trace(send_groups_);
+  visitor->Trace(response_headers_);
   ScriptWrappable::Trace(visitor);
   ExecutionContextLifecycleObserver::Trace(visitor);
 }
@@ -1481,7 +2058,7 @@ void WebTransport::Init(const String& url_for_diagnostics,
         if (i > 0) {
           value_builder.Append(":");
         }
-        value_builder.AppendFormat("%02X", data[i]);
+        FormatTo(value_builder, "{:02X}", data[i]);
       }
 
       fingerprints.push_back(
@@ -1530,6 +2107,31 @@ void WebTransport::Init(const String& url_for_diagnostics,
         options.anticipatedConcurrentIncomingBidirectionalStreams();
   }
 
+  net::HttpRequestHeaders::HeaderVector additional_headers;
+  if (RuntimeEnabledFeatures::WebTransportHeadersEnabled() &&
+      options.hasHeaders()) {
+    auto* parsed_headers =
+        Headers::Create(script_state_, options.headers(), exception_state);
+    if (exception_state.HadException()) {
+      return;
+    }
+
+    const auto& header_list = parsed_headers->HeaderList()->List();
+    additional_headers.reserve(header_list.size());
+    for (const auto& [name, value] : header_list) {
+      if (EqualIgnoringAsciiCase(name, "wt-available-protocols")) {
+        exception_state.ThrowTypeError(
+            "The 'wt-available-protocols' header cannot be set.");
+        return;
+      }
+      // Silently drop forbidden request headers per Fetch spec.
+      if (cors::IsForbiddenRequestHeader(name, value)) {
+        continue;
+      }
+      additional_headers.emplace_back(name.Latin1(), value.Latin1());
+    }
+  }
+
   if (auto* scheduler = execution_context->GetScheduler()) {
     // Two features are registered here:
     // - `kWebTransport`: a non-sticky feature that will disable aggressive
@@ -1570,6 +2172,7 @@ void WebTransport::Init(const String& url_for_diagnostics,
         BlinkCongestionControlToMojo(congestion_control_),
         anticipated_concurrent_incoming_unidirectional_streams_,
         anticipated_concurrent_incoming_bidirectional_streams_,
+        std::move(additional_headers),
         handshake_client_receiver_.BindNewPipeAndPassRemote(
             execution_context->GetTaskRunner(TaskType::kNetworking)));
 
@@ -1583,12 +2186,32 @@ void WebTransport::Init(const String& url_for_diagnostics,
   datagrams_ = MakeGarbageCollected<DatagramDuplexStream>(
       this, outgoing_max_buffered_datagrams);
 
-  datagram_underlying_source_ =
-      MakeGarbageCollected<DatagramUnderlyingSource>(script_state_, datagrams_);
-  received_datagrams_ = ReadableStream::CreateByteStream(
-      script_state_, datagram_underlying_source_);
-  received_datagrams_controller_ =
-      To<ReadableByteStreamController>(received_datagrams_->GetController());
+  datagram_queue_ =
+      MakeGarbageCollected<DatagramQueue>(script_state_, datagrams_);
+  // datagrams.readable was a byte stream before `datagramsReadableType` was
+  // added, so keep that behavior when the feature is disabled. With the feature
+  // enabled it is a default stream unless "bytes" is explicitly requested.
+  const bool use_byte_stream =
+      !RuntimeEnabledFeatures::WebTransportDatagramsReadableTypeEnabled(
+          execution_context) ||
+      (options.hasDatagramsReadableType() &&
+       options.datagramsReadableType().AsEnum() ==
+           V8ReadableStreamType::Enum::kBytes);
+  if (use_byte_stream) {
+    auto* byte_source = MakeGarbageCollected<DatagramUnderlyingByteSource>(
+        script_state_, datagram_queue_);
+    datagram_source_ = byte_source;
+    received_datagrams_ =
+        ReadableStream::CreateByteStream(script_state_, byte_source);
+    byte_source->SetController(
+        To<ReadableByteStreamController>(received_datagrams_->GetController()));
+  } else {
+    auto* source = MakeGarbageCollected<DatagramUnderlyingSource>(
+        script_state_, datagram_queue_);
+    datagram_source_ = source;
+    received_datagrams_ = ReadableStream::CreateWithCountQueueingStrategy(
+        script_state_, source, kDatagramsReadableHighWaterMark);
+  }
 
   // We create a WritableStream with high water mark 1 and try to mimic the
   // given max buffered datagram count in the Sink, for two reasons:
@@ -1597,10 +2220,13 @@ void WebTransport::Init(const String& url_for_diagnostics,
   // 2. Keeping datagrams in the renderer would be confusing for the timer for
   //    the datagram queue in the network service, because the timestamp is
   //    taken when the datagram is added to the queue.
-  datagram_underlying_sink_ =
-      MakeGarbageCollected<DatagramUnderlyingSink>(this, datagrams_);
+  auto* datagram_underlying_sink = MakeGarbageCollected<DatagramUnderlyingSink>(
+      script_state_, this, datagrams_,
+      /*legacy=*/true);
   outgoing_datagrams_ = WritableStream::CreateWithCountQueueingStrategy(
-      script_state_, datagram_underlying_sink_, 1);
+      script_state_, datagram_underlying_sink, 1);
+  datagram_underlying_sink->SetStream(outgoing_datagrams_);
+  datagram_underlying_sinks_.insert(datagram_underlying_sink);
 
   received_streams_underlying_source_ =
       StreamVendingUnderlyingSource::CreateWithVendor<ReceiveStreamVendor>(
@@ -1628,6 +2254,7 @@ bool WebTransport::DoesSubresourceFilterBlockConnection(const KURL& url) {
 
 void WebTransport::Dispose() {
   DVLOG(1) << "WebTransport::Dispose() this=" << this;
+  cleanup_started_ = true;
   probe::WebTransportClosed(GetExecutionContext(), inspector_transport_id_);
   incoming_stream_map_.clear();
   outgoing_stream_map_.clear();
@@ -1635,6 +2262,8 @@ void WebTransport::Dispose() {
   // let the garbage collector free the memory.
   // Clear pending close notifications.
   closed_potentially_pending_streams_.clear();
+  pending_receive_stream_stats_callbacks_.clear();
+  pending_stream_creations_.clear();
   send_groups_.clear();
   connector_.reset();
   transport_remote_.reset();
@@ -1649,14 +2278,34 @@ void WebTransport::Cleanup(WebTransportCloseInfo* info,
                            v8::Local<v8::Value> error,
                            bool abruptly) {
   CHECK_EQ(!info, abruptly);
+  cleanup_started_ = true;
   v8::Isolate* isolate = script_state_->GetIsolate();
 
-  RejectPendingStreamResolvers(error);
+  v8::Local<v8::Value> stream_error = V8ThrowDOMException::CreateOrEmpty(
+      isolate, DOMExceptionCode::kInvalidStateError, kInvalidStateMessage);
+  RejectPendingStreamCreations(stream_error);
+  RejectPendingStreamResolvers(stream_error);
   HandlePendingGetStatsResolvers(error);
+  RunPendingReceiveStreamStatsCallbacks();
   ScriptValue error_value(isolate, error);
-  datagram_underlying_source_->Error(received_datagrams_controller_, error);
-  datagram_underlying_sink_->RejectPendingResolvers(error);
-  outgoing_datagrams_->Controller()->error(script_state_, error_value);
+  datagram_source_->Error(error);
+  // Error() enters V8 and may trigger GC. Keep strong references so every sink
+  // registered when cleanup starts is processed and its pending write promises
+  // are rejected. A WeakMember-only snapshot could lose a later sink during
+  // that GC.
+  HeapVector<Member<DatagramUnderlyingSink>> datagram_underlying_sinks;
+  datagram_underlying_sinks.ReserveInitialCapacity(
+      datagram_underlying_sinks_.size());
+  for (auto& sink : datagram_underlying_sinks_) {
+    if (sink) {
+      datagram_underlying_sinks.push_back(sink);
+    }
+  }
+  datagram_underlying_sinks_.clear();
+  datagram_underlying_sinks_with_pending_writes_.clear();
+  for (auto& sink : datagram_underlying_sinks) {
+    sink->Error(error);
+  }
 
   // We use local variables to avoid re-entrant problems.
   auto* incoming_bidirectional_streams_source =
@@ -1703,6 +2352,32 @@ void WebTransport::OnConnectionError() {
       V8WebTransportErrorSource::Enum::kSession);
 
   Cleanup(nullptr, error, /*abruptly=*/true);
+}
+
+void WebTransport::StartPendingStreamCreations() {
+  HeapVector<Member<PendingStreamCreation>> pending;
+  pending.swap(pending_stream_creations_);
+  for (PendingStreamCreation* stream_creation : pending) {
+    stream_creation->Start(this);
+  }
+}
+
+void WebTransport::RejectPendingStreamCreations(v8::Local<v8::Value> error) {
+  HeapVector<Member<PendingStreamCreation>> pending;
+  pending.swap(pending_stream_creations_);
+  for (PendingStreamCreation* stream_creation : pending) {
+    stream_creation->Reject(error);
+  }
+}
+
+void WebTransport::RunPendingReceiveStreamStatsCallbacks() {
+  HashMap<uint64_t, ReceiveStreamStatsCallback,
+          IntWithZeroKeyHashTraits<uint64_t>>
+      callbacks;
+  callbacks.swap(pending_receive_stream_stats_callbacks_);
+  for (auto& entry : callbacks) {
+    std::move(entry.value).Run(nullptr);
+  }
 }
 
 void WebTransport::RejectPendingStreamResolvers(v8::Local<v8::Value> error) {
@@ -1771,14 +2446,8 @@ void WebTransport::OnCreateSendStreamResponse(
     auto* send_stream = MakeGarbageCollected<WebTransportSendStream>(
         script_state_, this, stream_id, std::move(producer));
     send_stream->Init(PassThroughException(isolate));
-    // Apply options from createUnidirectionalStream(). setSendGroup() can
-    // throw (e.g. InvalidStateError if the group belongs to another
-    // transport), so this must be inside the try_catch scope.
     if (!try_catch.HasCaught()) {
-      send_stream->ApplySendStreamOptions(send_group, send_order,
-                                          PassThroughException(isolate));
-    }
-    if (!try_catch.HasCaught()) {
+      send_stream->ApplySendStreamOptions(send_group, send_order);
       outgoing_stream = send_stream->GetOutgoingStream();
       writable_stream = send_stream;
     }
@@ -1839,13 +2508,10 @@ void WebTransport::OnCreateBidirectionalStreamResponse(
   v8::TryCatch try_catch(isolate);
   bidirectional_stream->Init(PassThroughException(isolate));
 
-  // Apply options from createBidirectionalStream(). Must be inside the
-  // try_catch scope to properly catch any exception from setSendGroup().
   if (!try_catch.HasCaught()) {
     if (auto* send_stream = DynamicTo<WebTransportSendStream>(
             bidirectional_stream->writable())) {
-      send_stream->ApplySendStreamOptions(send_group, send_order,
-                                          PassThroughException(isolate));
+      send_stream->ApplySendStreamOptions(send_group, send_order);
     }
   }
 
@@ -1891,9 +2557,9 @@ WebTransportConnectionStats* WebTransport::ConvertStatsFromMojom(
   auto* datagram_stats = MakeGarbageCollected<WebTransportDatagramStats>();
   datagram_stats->setExpiredOutgoing(in->datagrams_expired_outgoing);
   datagram_stats->setLostOutgoing(in->datagrams_lost_outgoing);
-  if (datagram_underlying_source_) {
+  if (datagram_queue_) {
     datagram_stats->setDroppedIncoming(
-        datagram_underlying_source_->dropped_datagram_count());
+        datagram_queue_->dropped_datagram_count());
   }
   out->setDatagrams(datagram_stats);
   return out;
@@ -1901,6 +2567,10 @@ WebTransportConnectionStats* WebTransport::ConvertStatsFromMojom(
 
 const String& WebTransport::protocol() {
   return selected_application_protocol_;
+}
+
+V8WebTransportReliabilityMode WebTransport::reliability() const {
+  return reliability_;
 }
 
 V8WebTransportCongestionControl WebTransport::congestionControl() const {
@@ -1943,6 +2613,12 @@ void WebTransport::setAnticipatedConcurrentIncomingBidirectionalStreams(
 
 WebTransportSendGroup* WebTransport::createSendGroup(
     ExceptionState& exception_state) {
+  if (!connection_pending_ && !transport_remote_.is_bound()) {
+    exception_state.ThrowDOMException(DOMExceptionCode::kInvalidStateError,
+                                      kInvalidStateMessage);
+    return nullptr;
+  }
+
   if (next_send_group_id_ == std::numeric_limits<uint32_t>::max()) {
     exception_state.ThrowDOMException(DOMExceptionCode::kOperationError,
                                       "Too many send groups.");
@@ -1984,6 +2660,17 @@ WebTransport::ExtractSendStreamOptions(
   }
   result.send_order = options->sendOrder();
   return result;
+}
+
+Headers* WebTransport::responseHeaders() const {
+  return response_headers_.Get();
+}
+
+// static
+bool WebTransport::supportsReliableOnly() {
+  // Chromium only supports WebTransport over HTTP/3 connections that
+  // negotiated H3 Datagram support.
+  return false;
 }
 
 }  // namespace blink

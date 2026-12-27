@@ -7,7 +7,7 @@ import("../../../../scripts/build/typescript/typescript.gni")
 ts_e2e_library("performance") {
   sources = [ "trace-load.test.ts" ]
 
-  deps = [
+  ts_deps = [
     "../../../e2e/conductor:implementation",
     "../../../e2e/helpers",
     "../../report",

@@ -7,12 +7,11 @@ import 'chrome://settings/settings.js';
 import {webUIListenerCallback} from 'chrome://resources/js/cr.js';
 import {AiPageActions} from 'chrome://settings/lazy_load.js';
 import type {CrCollapseElement} from 'chrome://settings/lazy_load.js';
-import {CrSettingsPrefs, GlicBrowserProxyImpl, loadTimeData, MetricsBrowserProxyImpl, OpenWindowProxyImpl, resetRouterForTesting, Router, routes, SettingsGlicPageFeaturePrefName as PrefName} from 'chrome://settings/settings.js';
-import type {SettingsGlicSubpageElement, SettingsPrefsElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
+import {GlicBrowserProxyImpl, loadTimeData, MetricsBrowserProxyImpl, OpenWindowProxyImpl, PrefService, resetRouterForTesting, Router, routes, SettingsGlicPageFeaturePrefName as PrefName} from 'chrome://settings/settings.js';
+import type {SettingsGlicSubpageElement, SettingsToggleButtonElement} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {flushTasks} from 'chrome://webui-test/polymer_test_util.js';
 import {TestOpenWindowProxy} from 'chrome://webui-test/test_open_window_proxy.js';
-import {isVisible} from 'chrome://webui-test/test_util.js';
+import {isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {TestGlicBrowserProxy} from './test_glic_browser_proxy.js';
 import {TestMetricsBrowserProxy} from './test_metrics_browser_proxy.js';
@@ -23,7 +22,7 @@ import {TestMetricsBrowserProxy} from './test_metrics_browser_proxy.js';
 // focus events to work so using this suite results in flaky tests.
 suite('GlicSubpage', function() {
   let page: SettingsGlicSubpageElement;
-  let settingsPrefs: SettingsPrefsElement;
+  let prefService: PrefService;
   let glicBrowserProxy: TestGlicBrowserProxy;
   let openWindowProxy: TestOpenWindowProxy;
   let metricsBrowserProxy: TestMetricsBrowserProxy;
@@ -44,21 +43,20 @@ suite('GlicSubpage', function() {
     OpenWindowProxyImpl.setInstance(openWindowProxy);
 
     page = document.createElement('settings-glic-subpage');
-    page.prefs = settingsPrefs.prefs!;
     document.body.appendChild(page);
 
     // Wait for the component to initialize and render completely:
     // 1. First flush: renders the initial DOM template.
     // 2. setTimeout: allows async browser proxy promises to resolve.
     // 3. Second flush: renders any UI updates triggered by those promises.
-    await flushTasks();
+    await microtasksFinished();
     await new Promise(resolve => setTimeout(resolve, 0));
-    await flushTasks();
+    await microtasksFinished();
     disableAnimationForCrCollapseElements();
   }
 
   function disableAnimationForCrCollapseElements() {
-    const collapseElements = page.shadowRoot!.querySelectorAll('cr-collapse');
+    const collapseElements = page.shadowRoot.querySelectorAll('cr-collapse');
 
     for (const collapseElement of collapseElements) {
       collapseElement.noAnimation = true;
@@ -66,7 +64,7 @@ suite('GlicSubpage', function() {
   }
 
   function $<T extends HTMLElement = HTMLElement>(id: string): T|null {
-    return page.shadowRoot!.querySelector<T>(`#${id}`);
+    return page.shadowRoot.querySelector<T>(`#${id}`);
   }
 
   async function assertFeatureInteractionMetrics(action: AiPageActions) {
@@ -77,7 +75,7 @@ suite('GlicSubpage', function() {
     const launcherToggle = $<SettingsToggleButtonElement>('launcherToggle');
     assertTrue(!!launcherToggle);
     launcherToggle.$.control.click();
-    await flushTasks();
+    await microtasksFinished();
   }
 
   function clickToggleRow() {
@@ -90,7 +88,7 @@ suite('GlicSubpage', function() {
     glicBrowserProxy.setDisallowedByAdmin(disallowed);
     // Simulate the update we would get if the browser detected a change.
     webUIListenerCallback('glic-disallowed-by-admin-changed', disallowed);
-    return flushTasks();
+    return microtasksFinished();
   }
 
   async function verifyUserAction(userAction: string) {
@@ -101,16 +99,17 @@ suite('GlicSubpage', function() {
   }
 
   suiteSetup(function() {
-    settingsPrefs = document.createElement('settings-prefs');
     loadTimeData.overrideValues({
       showAiPage: true,
       showGlicSettings: true,
       glicDisallowedByAdmin: false,
       glicSelectionFeatureEnabled: true,
       headlessCaptionsEnabled: false,
+      showGlicShakeTrigger: false,
     });
     resetRouterForTesting();
-    return CrSettingsPrefs.initialized;
+    prefService = PrefService.getInstance();
+    return prefService.whenInitialized();
   });
 
   setup(function() {
@@ -119,34 +118,34 @@ suite('GlicSubpage', function() {
 
   suite('Default', () => {
     test('LauncherToggleEnabled', () => {
-      page.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
-
+      prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
       assertTrue($<SettingsToggleButtonElement>('launcherToggle')!.checked);
     });
 
     test('LauncherToggleDisabled', () => {
-      page.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
-
+      prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
       assertFalse($<SettingsToggleButtonElement>('launcherToggle')!.checked);
     });
 
     for (const clickType of [clickToggle, clickToggleRow]) {
       const clickTypeName = clickType.name.replace('click', '');
       test('Launcher' + clickTypeName + 'Change', async () => {
-        page.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
+        prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
 
         const launcherToggle =
             $<SettingsToggleButtonElement>('launcherToggle')!;
 
         await clickType();
-        assertTrue(page.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
+        assertTrue(
+            prefService.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
         assertTrue(launcherToggle.checked);
         assertEquals(
             1, glicBrowserProxy.getCallCount('setGlicOsLauncherEnabled'));
         glicBrowserProxy.reset();
 
         await clickType();
-        assertFalse(page.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
+        assertFalse(
+            prefService.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
         assertFalse(launcherToggle.checked);
         assertEquals(
             1, glicBrowserProxy.getCallCount('setGlicOsLauncherEnabled'));
@@ -161,115 +160,123 @@ suite('GlicSubpage', function() {
 
         // The pref starts off disabled, the keyboard shortcut row should be
         // hidden.
-        page.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
-        await flushTasks();
+        prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
+        await microtasksFinished();
         assertFalse(isVisible($(mainShortcutSettingId)));
         assertFalse(isVisible($(selectionShortcutSettingId)));
 
         // Enable using the launcher toggle, the row should show.
         await clickType();
-        assertTrue(page.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
-        await flushTasks();
+        assertTrue(
+            prefService.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
+        await microtasksFinished();
         assertTrue(isVisible($(mainShortcutSettingId)));
         assertTrue(isVisible($(selectionShortcutSettingId)));
 
         // Disable using the launcher toggle, the row should hide.
         await clickType();
-        assertFalse(page.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
-        await flushTasks();
+        assertFalse(
+            prefService.getPref<boolean>(PrefName.LAUNCHER_ENABLED).value);
+        await microtasksFinished();
         assertFalse(isVisible($(mainShortcutSettingId)));
         assertFalse(isVisible($(selectionShortcutSettingId)));
 
         // Enable via pref, the row should show.
-        page.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
-        await flushTasks();
+        prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
+        await microtasksFinished();
         assertTrue(isVisible($(mainShortcutSettingId)));
         assertTrue(isVisible($(selectionShortcutSettingId)));
       });
     }
 
     test('GeolocationToggleEnabled', () => {
-      page.setPrefValue(PrefName.GEOLOCATION_ENABLED, true);
+      prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, true);
 
       assertTrue($<SettingsToggleButtonElement>('geolocationToggle')!.checked);
     });
 
     test('GeolocationToggleDisabled', () => {
-      page.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
+      prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
 
       assertFalse($<SettingsToggleButtonElement>('geolocationToggle')!.checked);
     });
 
     test('GeolocationToggleChange', () => {
-      page.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
+      prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
 
       const geolocationToggle =
           $<SettingsToggleButtonElement>('geolocationToggle')!;
       assertTrue(!!geolocationToggle);
 
       geolocationToggle.click();
-      assertTrue(page.getPref<boolean>(PrefName.GEOLOCATION_ENABLED).value);
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.GEOLOCATION_ENABLED).value);
       assertTrue(geolocationToggle.checked);
 
       geolocationToggle.click();
-      assertFalse(page.getPref<boolean>(PrefName.GEOLOCATION_ENABLED).value);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.GEOLOCATION_ENABLED).value);
       assertFalse(geolocationToggle.checked);
     });
 
     test('MicrophoneToggleEnabled', () => {
-      page.setPrefValue(PrefName.MICROPHONE_ENABLED, true);
+      prefService.setPrefValue(PrefName.MICROPHONE_ENABLED, true);
 
       assertTrue($<SettingsToggleButtonElement>('microphoneToggle')!.checked);
     });
 
     test('MicrophoneToggleDisabled', () => {
-      page.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
+      prefService.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
 
       assertFalse($<SettingsToggleButtonElement>('microphoneToggle')!.checked);
     });
 
     test('MicrophoneToggleChange', () => {
-      page.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
+      prefService.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
 
       const microphoneToggle =
           $<SettingsToggleButtonElement>('microphoneToggle')!;
       assertTrue(!!microphoneToggle);
 
       microphoneToggle.click();
-      assertTrue(page.getPref<boolean>(PrefName.MICROPHONE_ENABLED).value);
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.MICROPHONE_ENABLED).value);
       assertTrue(microphoneToggle.checked);
 
       microphoneToggle.click();
-      assertFalse(page.getPref<boolean>(PrefName.MICROPHONE_ENABLED).value);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.MICROPHONE_ENABLED).value);
       assertFalse(microphoneToggle.checked);
     });
 
     test('TabContextToggleEnabled', () => {
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
+      prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
 
       assertTrue($<SettingsToggleButtonElement>('tabAccessToggle')!.checked);
     });
 
     test('TabContextToggleDisabled', () => {
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
+      prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
 
       assertFalse($<SettingsToggleButtonElement>('tabAccessToggle')!.checked);
     });
 
     test('TabContextToggleChange', async () => {
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
+      prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
 
       const tabAccessToggle = $<SettingsToggleButtonElement>('tabAccessToggle');
       assertTrue(!!tabAccessToggle);
 
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertTrue(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertTrue(tabAccessToggle.checked);
 
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertFalse(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertFalse(tabAccessToggle.checked);
     });
 
@@ -283,56 +290,62 @@ suite('GlicSubpage', function() {
       // Clicking the host element of the toggle button opens the info card but
       // does not change the pref.
       tabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
-      assertFalse(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
 
       // Clicking the host element again collapses the info card.
       tabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
-      assertFalse(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
 
       // Toggling the setting to on opens the info card.
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertTrue(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertTrue(infoCard.opened);
 
       // Toggling the setting off closes the info card.
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertFalse(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertFalse(infoCard.opened);
 
       // Toggling the setting to on while the info card is open leaves it open.
       tabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertTrue(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertTrue(infoCard.opened);
 
       // Toggling the setting to off while the info card is closed leaves it
       // closed.
       tabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       tabAccessToggle.$.control.click();
-      await flushTasks();
-      assertFalse(page.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
+      await microtasksFinished();
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.TAB_CONTEXT_ENABLED).value);
       assertFalse(infoCard.opened);
     });
 
     // Ensure the page reacts appropriately to the enterprise policy pref being
     // flipped off and back on.
     test('CanActOnWebFalse', async () => {
-      page.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
-      page.setPrefValue(PrefName.GEOLOCATION_ENABLED, true);
-      page.setPrefValue(PrefName.MICROPHONE_ENABLED, true);
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
-      page.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, true);
+      prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
+      prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, true);
+      prefService.setPrefValue(PrefName.MICROPHONE_ENABLED, true);
+      prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
+      prefService.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, true);
 
       const shortcutInputSelector = 'mainShortcutSetting .shortcut-input';
       const selectionShortcutInputSelector =
@@ -347,7 +360,7 @@ suite('GlicSubpage', function() {
       assertTrue(!!$('tabAccessInfoCollapse'));
 
       // Toggles should all have values from the real pref and be enabled.
-      let toggles = page.shadowRoot!.querySelectorAll(
+      let toggles = page.shadowRoot.querySelectorAll(
           'settings-toggle-button[checked]:not([disabled])');
       assertEquals(7, toggles.length);
 
@@ -362,7 +375,7 @@ suite('GlicSubpage', function() {
       assertFalse(!!$('tabAccessExpandButton'));
       assertFalse(!!$('tabAccessInfoCollapse'));
 
-      toggles = page.shadowRoot!.querySelectorAll(
+      toggles = page.shadowRoot.querySelectorAll(
           'settings-toggle-button:not([checked])[disabled]');
       assertEquals(7, toggles.length);
 
@@ -375,13 +388,13 @@ suite('GlicSubpage', function() {
       assertTrue(!!$('tabAccessExpandButton'));
       assertTrue(!!$('tabAccessInfoCollapse'));
 
-      toggles = page.shadowRoot!.querySelectorAll(
+      toggles = page.shadowRoot.querySelectorAll(
           'settings-toggle-button[checked]:not([disabled])');
       assertEquals(7, toggles.length);
     });
 
     test('ManageActivityRow', async () => {
-      page.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
+      prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
 
       const activityButton = $<HTMLElement>('activityButton');
       assertTrue(!!activityButton);
@@ -397,12 +410,11 @@ suite('GlicSubpage', function() {
       // Clear and re-create a new page rather than using the one initialized in
       // setup().
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      await prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
       page = document.createElement('settings-glic-subpage');
-      page.prefs = settingsPrefs.prefs!;
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, true);
       document.body.appendChild(page);
 
-      await flushTasks();
+      await microtasksFinished();
 
       const infoCard = $<CrCollapseElement>('tabAccessInfoCollapse');
       assertTrue(!!infoCard);
@@ -411,12 +423,11 @@ suite('GlicSubpage', function() {
 
     test('InfoCollapseInitializiedClosed', async () => {
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      await prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
       page = document.createElement('settings-glic-subpage');
-      page.prefs = settingsPrefs.prefs!;
-      page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
       document.body.appendChild(page);
 
-      await flushTasks();
+      await microtasksFinished();
 
       const infoCard = $<CrCollapseElement>('tabAccessInfoCollapse');
       assertTrue(!!infoCard);
@@ -430,39 +441,40 @@ suite('GlicSubpage', function() {
     });
 
     test('tabstripButtonToggleEnabled', () => {
-      page.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, true);
+      prefService.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, true);
 
       assertTrue(
           $<SettingsToggleButtonElement>('tabstripButtonToggle')!.checked);
     });
 
     test('tabstripButtonToggleDisabled', () => {
-      page.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, false);
+      prefService.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, false);
 
       assertFalse(
           $<SettingsToggleButtonElement>('tabstripButtonToggle')!.checked);
     });
 
     test('tabstripButtonToggleChanged', () => {
-      page.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, false);
+      prefService.setPrefValue(PrefName.TABSTRIP_BUTTON_ENABLED, false);
 
       const tabstripButtonToggle =
           $<SettingsToggleButtonElement>('tabstripButtonToggle');
       assertTrue(!!tabstripButtonToggle);
 
       tabstripButtonToggle.click();
-      assertTrue(page.getPref<boolean>(PrefName.TABSTRIP_BUTTON_ENABLED).value);
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.TABSTRIP_BUTTON_ENABLED).value);
       assertTrue(tabstripButtonToggle.checked);
 
       tabstripButtonToggle.click();
       assertFalse(
-          page.getPref<boolean>(PrefName.TABSTRIP_BUTTON_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.TABSTRIP_BUTTON_ENABLED).value);
       assertFalse(tabstripButtonToggle.checked);
     });
 
     suite('Metrics', () => {
       test('GeolocationToggle', async () => {
-        page.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
+        prefService.setPrefValue(PrefName.GEOLOCATION_ENABLED, false);
 
         const geolocationToggle =
             $<SettingsToggleButtonElement>('geolocationToggle')!;
@@ -476,19 +488,19 @@ suite('GlicSubpage', function() {
       });
 
       test('TabContextToggle', async () => {
-        page.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
+        prefService.setPrefValue(PrefName.TAB_CONTEXT_ENABLED, false);
 
         const tabAccessToggle =
             $<SettingsToggleButtonElement>('tabAccessToggle')!;
         assertTrue(!!tabAccessToggle);
 
         tabAccessToggle.$.control.click();
-        await flushTasks();
+        await microtasksFinished();
         await verifyUserAction('Glic.Settings.TabContext.Enabled');
 
 
         tabAccessToggle.$.control.click();
-        await flushTasks();
+        await microtasksFinished();
         await verifyUserAction('Glic.Settings.TabContext.Disabled');
       });
     });
@@ -500,11 +512,10 @@ suite('GlicSubpage', function() {
       resetRouterForTesting();
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
       page = document.createElement('settings-glic-subpage');
-      page.prefs = settingsPrefs.prefs!;
       document.body.appendChild(page);
-      await flushTasks();
+      await microtasksFinished();
 
-      const button = page.shadowRoot!.querySelector<HTMLElement>(
+      const button = page.shadowRoot.querySelector<HTMLElement>(
           '#actorLoginPermissionsButton');
       assertTrue(!!button);
       assertTrue(isVisible(button));
@@ -520,11 +531,10 @@ suite('GlicSubpage', function() {
       resetRouterForTesting();
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
       page = document.createElement('settings-glic-subpage');
-      page.prefs = settingsPrefs.prefs!;
       document.body.appendChild(page);
-      await flushTasks();
+      await microtasksFinished();
 
-      const button = page.shadowRoot!.querySelector<HTMLElement>(
+      const button = page.shadowRoot.querySelector<HTMLElement>(
           '#actorLoginPermissionsButton');
       assertFalse(isVisible(button));
     });
@@ -537,7 +547,7 @@ suite('GlicSubpage', function() {
 
   suite('LearnMoreEnabled', () => {
     test('keyboardShortcutLearnMoreShown', async () => {
-      page.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
+      prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, true);
       await setDisallowedByAdminAndSimulateUpdate(false);
       assertTrue($<SettingsToggleButtonElement>('launcherToggle')!.checked);
 
@@ -554,7 +564,7 @@ suite('GlicSubpage', function() {
   suite('LauncherToggleLearnMoreEnabled', () => {
     test('LauncherToggleLearnMoreShown', async () => {
       const learnMoreElement =
-          page.shadowRoot!.querySelector<HTMLElement>('#launcherToggle')!
+          page.shadowRoot.querySelector<HTMLElement>('#launcherToggle')!
               .shadowRoot!.querySelector<HTMLAnchorElement>('#learn-more');
       assertTrue(!!learnMoreElement);
       assertEquals('https://google.com/?hl=en-US', learnMoreElement.href);
@@ -568,7 +578,7 @@ suite('GlicSubpage', function() {
   suite('LocationToggleLearnMoreEnabled', () => {
     test('locationToggleLearnMoreShown', async () => {
       const learnMoreElement =
-          page.shadowRoot!.querySelector<HTMLElement>('#geolocationToggle')!
+          page.shadowRoot.querySelector<HTMLElement>('#geolocationToggle')!
               .shadowRoot!.querySelector<HTMLAnchorElement>('#learn-more');
       assertTrue(!!learnMoreElement);
       assertEquals('https://google.com/?hl=en-US', learnMoreElement.href);
@@ -595,34 +605,35 @@ suite('GlicSubpage', function() {
     });
 
     test('Enabled', () => {
-      page.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, true);
+      prefService.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, true);
 
       assertTrue(
           $<SettingsToggleButtonElement>('closedCaptionsToggle')!.checked);
     });
 
     test('Disabled', () => {
-      page.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, false);
+      prefService.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, false);
 
       assertFalse(
           $<SettingsToggleButtonElement>('closedCaptionsToggle')!.checked);
     });
 
     test('Changed', async () => {
-      page.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, false);
+      prefService.setPrefValue(PrefName.CLOSED_CAPTIONS_ENABLED, false);
 
       const closedCaptionsToggle =
           $<SettingsToggleButtonElement>('closedCaptionsToggle')!;
       assertTrue(!!closedCaptionsToggle);
 
       closedCaptionsToggle.click();
-      assertTrue(page.getPref<boolean>(PrefName.CLOSED_CAPTIONS_ENABLED).value);
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.CLOSED_CAPTIONS_ENABLED).value);
       assertTrue(closedCaptionsToggle.checked);
       await verifyUserAction('Glic.Settings.ClosedCaptions.Enabled');
 
       closedCaptionsToggle.click();
       assertFalse(
-          page.getPref<boolean>(PrefName.CLOSED_CAPTIONS_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.CLOSED_CAPTIONS_ENABLED).value);
       assertFalse(closedCaptionsToggle.checked);
       await verifyUserAction('Glic.Settings.ClosedCaptions.Disabled');
     });
@@ -636,7 +647,8 @@ suite('GlicSubpage', function() {
     });
 
     test('KeepSidepanelOpenOnNewTabsToggleEnabled', () => {
-      page.setPrefValue(PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED, true);
+      prefService.setPrefValue(
+          PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED, true);
 
       assertTrue(
           $<SettingsToggleButtonElement>(
@@ -644,7 +656,7 @@ suite('GlicSubpage', function() {
     });
 
     test('KeepSidepanelOpenOnNewTabsToggleDisabled', () => {
-      page.setPrefValue(
+      prefService.setPrefValue(
           PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED, false);
 
       assertFalse(
@@ -653,7 +665,7 @@ suite('GlicSubpage', function() {
     });
 
     test('KeepSidepanelOpenOnNewTabsToggleChanged', async () => {
-      page.setPrefValue(
+      prefService.setPrefValue(
           PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED, false);
 
       const keepSidepanelOpenOnNewTabsToggle =
@@ -661,7 +673,8 @@ suite('GlicSubpage', function() {
       assertTrue(!!keepSidepanelOpenOnNewTabsToggle);
 
       keepSidepanelOpenOnNewTabsToggle.click();
-      assertTrue(page.getPref<boolean>(
+      assertTrue(prefService
+                     .getPref<boolean>(
                          PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED)
                      .value);
       assertTrue(keepSidepanelOpenOnNewTabsToggle.checked);
@@ -669,12 +682,75 @@ suite('GlicSubpage', function() {
           'Glic.Settings.KeepSidepanelOpenOnNewTabs.Enabled');
 
       keepSidepanelOpenOnNewTabsToggle.click();
-      assertFalse(page.getPref<boolean>(
+      assertFalse(prefService
+                      .getPref<boolean>(
                           PrefName.KEEP_SIDEPANEL_OPEN_ON_NEW_TABS_ENABLED)
                       .value);
       assertFalse(keepSidepanelOpenOnNewTabsToggle.checked);
       await verifyUserAction(
           'Glic.Settings.KeepSidepanelOpenOnNewTabs.Disabled');
+    });
+  });
+
+  suite('ShakeTriggerToggleEnabled', () => {
+    setup(async () => {
+      document.body.innerHTML = window.trustedTypes!.emptyHTML;
+      loadTimeData.overrideValues({
+        showGlicShakeTrigger: true,
+      });
+      await createGlicPage('⌃A', true);
+    });
+
+    test('ShakeTriggerFeatureEnabled', () => {
+      const shakeTriggerToggle =
+          $<SettingsToggleButtonElement>('shakeTriggerToggle')!;
+      assertTrue(isVisible(shakeTriggerToggle));
+    });
+
+    test('ShakeTriggerToggleEnabled', () => {
+      prefService.setPrefValue(PrefName.SHAKE_TRIGGER_ENABLED, true);
+
+      assertTrue(
+          $<SettingsToggleButtonElement>(
+              'shakeTriggerToggle')!.checked);
+    });
+
+    test('ShakeTriggerToggleDisabled', () => {
+      prefService.setPrefValue(PrefName.SHAKE_TRIGGER_ENABLED, false);
+
+      assertFalse(
+          $<SettingsToggleButtonElement>(
+              'shakeTriggerToggle')!.checked);
+    });
+
+    test('ShakeTriggerToggleChanged', async () => {
+      prefService.setPrefValue(PrefName.SHAKE_TRIGGER_ENABLED, false);
+
+      const shakeTriggerToggle =
+          $<SettingsToggleButtonElement>('shakeTriggerToggle')!;
+      assertTrue(!!shakeTriggerToggle);
+
+      shakeTriggerToggle.click();
+      assertTrue(
+          prefService.getPref<boolean>(PrefName.SHAKE_TRIGGER_ENABLED).value);
+      assertTrue(shakeTriggerToggle.checked);
+      await verifyUserAction(
+          'Glic.Settings.ShakeTrigger.Enabled');
+
+      shakeTriggerToggle.click();
+      assertFalse(
+          prefService.getPref<boolean>(PrefName.SHAKE_TRIGGER_ENABLED).value);
+      assertFalse(shakeTriggerToggle.checked);
+      await verifyUserAction(
+          'Glic.Settings.ShakeTrigger.Disabled');
+    });
+  });
+
+  suite('ShakeTriggerToggleHidden', () => {
+    test('assert toggle is hidden', () => {
+      const shakeTriggerToggle =
+          $<SettingsToggleButtonElement>('shakeTriggerToggle')!;
+      assertFalse(isVisible(shakeTriggerToggle));
     });
   });
 
@@ -692,14 +768,14 @@ suite('GlicSubpage', function() {
     });
 
     test('ToggleEnabled', () => {
-      page.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, true);
+      prefService.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, true);
 
       assertTrue(
           $<SettingsToggleButtonElement>('defaultTabAccessToggle')!.checked);
     });
 
     test('ToggleDisabled', () => {
-      page.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, false);
+      prefService.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, false);
 
       assertFalse(
           $<SettingsToggleButtonElement>('defaultTabAccessToggle')!.checked);
@@ -709,58 +785,64 @@ suite('GlicSubpage', function() {
       const defaultTabAccessToggle =
           $<SettingsToggleButtonElement>('defaultTabAccessToggle')!;
       const infoCard = $<CrCollapseElement>('defaultTabAccessInfoCollapse')!;
-      page.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, false);
+      prefService.setPrefValue(PrefName.DEFAULT_TAB_CONTEXT_ENABLED, false);
 
       assertFalse(infoCard.opened);
 
       // Clicking the host element of the toggle button opens the info card but
       // does not change the pref.
       defaultTabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
       assertFalse(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
 
       // Clicking the host element again collapses the info card.
       defaultTabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       assertFalse(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
 
       // Toggling the setting to on opens the info card.
       defaultTabAccessToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
       assertTrue(infoCard.opened);
 
       // Toggling the setting off closes the info card.
       defaultTabAccessToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
       assertFalse(infoCard.opened);
 
       // Toggling the setting to on while the info card is open leaves it open.
       defaultTabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
       defaultTabAccessToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
       assertTrue(infoCard.opened);
 
       // Toggling the setting to off while the info card is closed leaves it
       // closed.
       defaultTabAccessToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       defaultTabAccessToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(
-          page.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.DEFAULT_TAB_CONTEXT_ENABLED)
+              .value);
       assertFalse(infoCard.opened);
     });
   });
@@ -787,14 +869,14 @@ suite('GlicSubpage', function() {
     });
 
     test('ToggleEnabled', async () => {
-      page.set('webActuationEnabledPref_.value', true);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', true);
+      await microtasksFinished();
       assertTrue($<SettingsToggleButtonElement>('webActuationToggle')!.checked);
     });
 
     test('ToggleDisabled', async () => {
-      page.set('webActuationEnabledPref_.value', false);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', false);
+      await microtasksFinished();
       assertFalse(
           $<SettingsToggleButtonElement>('webActuationToggle')!.checked);
     });
@@ -803,27 +885,27 @@ suite('GlicSubpage', function() {
       const webActuationToggle =
           $<SettingsToggleButtonElement>('webActuationToggle')!;
       const infoCard = $<CrCollapseElement>('webActuationInfoCollapse')!;
-      page.set('webActuationEnabledPref_.value', false);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', false);
+      await microtasksFinished();
 
       assertFalse(infoCard.opened);
 
       // Clicking the host element of the toggle button expands the info card
       // but does not change the pref.
       webActuationToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
       assertFalse(webActuationToggle.checked);
 
       // Clicking the host element again collapses the info card.
       webActuationToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       assertFalse(webActuationToggle.checked);
 
       // Toggling the setting to on expands the info card.
       webActuationToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(webActuationToggle.checked);
       assertTrue(infoCard.opened);
       assertEquals(1, glicBrowserProxy.getCallCount('setWebActuationEnabled'));
@@ -833,7 +915,7 @@ suite('GlicSubpage', function() {
 
       // Toggling the setting off collapses the info card.
       webActuationToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(webActuationToggle.checked);
       assertFalse(infoCard.opened);
       assertEquals(1, glicBrowserProxy.getCallCount('setWebActuationEnabled'));
@@ -843,20 +925,20 @@ suite('GlicSubpage', function() {
 
       // Toggling the setting to on while the info card is open leaves it open.
       webActuationToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
       webActuationToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(webActuationToggle.checked);
       assertTrue(infoCard.opened);
 
       // Toggling the setting to off while the info card is closed leaves it
       // closed.
       webActuationToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       webActuationToggle.$.control.click();
-      await flushTasks();
+      await microtasksFinished();
       assertFalse(webActuationToggle.checked);
       assertFalse(infoCard.opened);
     });
@@ -895,12 +977,12 @@ suite('GlicSubpage', function() {
 
       assertTrue(toggle.disabled);
 
-      page.set('webActuationEnabledPref_.value', true);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', true);
+      await microtasksFinished();
       assertFalse(toggle.disabled);
 
-      page.set('webActuationEnabledPref_.value', false);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', false);
+      await microtasksFinished();
       assertTrue(toggle.disabled);
     });
   });
@@ -913,7 +995,7 @@ suite('GlicSubpage', function() {
     });
 
     test('metrics', async () => {
-      page.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
+      prefService.setPrefValue(PrefName.MICROPHONE_ENABLED, false);
 
       const microphoneToggle =
           $<SettingsToggleButtonElement>('microphoneToggle')!;
@@ -964,7 +1046,7 @@ suite('GlicSubpage', function() {
 
     test('assert toggle is enterprise enforced', () => {
       const webActuationToggle =
-          page.shadowRoot!.querySelector<SettingsToggleButtonElement>(
+          page.shadowRoot.querySelector<SettingsToggleButtonElement>(
               '#webActuationToggle');
       assertTrue(!!webActuationToggle);
       assertTrue(isVisible(webActuationToggle), 'Toggle should be visible');
@@ -988,7 +1070,7 @@ suite('GlicSubpage', function() {
       assertFalse(isVisible(webActuationToggle));
       webUIListenerCallback(
           'glic-web-actuation-toggle-visibility-changed', true);
-      await flushTasks();
+      await microtasksFinished();
       webActuationToggle =
           $<SettingsToggleButtonElement>('webActuationToggle')!;
       assertTrue(isVisible(webActuationToggle));
@@ -1007,14 +1089,14 @@ suite('GlicSubpage', function() {
     async function setWebActuationCapability(canActOnWeb: boolean) {
       webUIListenerCallback(
           'glic-web-actuation-capability-changed', canActOnWeb);
-      await flushTasks();
+      await microtasksFinished();
       await waitOneTick();
-      await flushTasks();
+      await microtasksFinished();
     }
 
     test('ToggleDisabledWhenCanActOnWebFalse', async () => {
-      page.set('webActuationEnabledPref_.value', true);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', true);
+      await microtasksFinished();
 
       // Verify initial state (enabled).
       let webActuationToggle =
@@ -1039,11 +1121,11 @@ suite('GlicSubpage', function() {
       const webActuationToggle =
           $<SettingsToggleButtonElement>('webActuationToggle')!;
       let infoCard = $<CrCollapseElement>('webActuationInfoCollapse')!;
-      page.set('webActuationEnabledPref_.value', false);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', false);
+      await microtasksFinished();
       assertFalse(infoCard.opened);
       webActuationToggle.click();
-      await flushTasks();
+      await microtasksFinished();
       assertTrue(infoCard.opened);
 
       // Simulate enterprise DISABLING the feature.
@@ -1064,8 +1146,8 @@ suite('GlicSubpage', function() {
       assertFalse(infoCard.opened);  // Starts closed.
 
       // Try to enable it via pref (e.g. from sync).
-      page.set('webActuationEnabledPref_.value', true);
-      await flushTasks();
+      webUIListenerCallback('glic-web-actuation-enabled-changed', true);
+      await microtasksFinished();
 
       // Should still be closed because webActuationEnabledExpanded_
       // remains false in the enterprise disabled state.
@@ -1089,9 +1171,10 @@ suite('GlicSubpage', function() {
   });
 
   suite('DataProtection_UserStatusCheckEnabled', () => {
-    test('DataProtectionStringsShownForEligibleUser', () => {
-      page.setPrefValue(
+    test('DataProtectionStringsShownForEligibleUser', async () => {
+      prefService.setPrefValue(
           PrefName.USER_STATUS, {isEnterpriseAccountDataProtected: true});
+      await microtasksFinished();
       const locationToggle =
           $<SettingsToggleButtonElement>('geolocationToggle')!;
       assertEquals(
@@ -1115,9 +1198,10 @@ suite('GlicSubpage', function() {
           'https://example.com/data-protection?hl=en-US', learnMoreLabel.href);
     });
 
-    test('DataProtectionStringsNotShownForIneligibleUser', () => {
-      page.setPrefValue(
+    test('DataProtectionStringsNotShownForIneligibleUser', async () => {
+      prefService.setPrefValue(
           PrefName.USER_STATUS, {isEnterpriseAccountDataProtected: false});
+      await microtasksFinished();
       const locationToggle =
           $<SettingsToggleButtonElement>('geolocationToggle')!;
       assertEquals(
@@ -1142,9 +1226,10 @@ suite('GlicSubpage', function() {
   });
 
   suite('DataProtection_UserStatusCheckDisabled', () => {
-    test('DataProtectionStringsNotShown', () => {
-      page.setPrefValue(
+    test('DataProtectionStringsNotShown', async () => {
+      prefService.setPrefValue(
           PrefName.USER_STATUS, {isEnterpriseAccountDataProtected: true});
+      await microtasksFinished();
       const locationToggle =
           $<SettingsToggleButtonElement>('geolocationToggle')!;
       assertEquals(
@@ -1176,9 +1261,8 @@ suite('GlicSubpage', function() {
       resetRouterForTesting();
       document.body.innerHTML = window.trustedTypes!.emptyHTML;
       page = document.createElement('settings-glic-subpage');
-      page.prefs = settingsPrefs.prefs!;
       document.body.appendChild(page);
-      await flushTasks();
+      await microtasksFinished();
     });
 
     test('IsVisible', () => {
@@ -1189,7 +1273,7 @@ suite('GlicSubpage', function() {
     });
 
     test('Enabled', () => {
-      page.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, true);
+      prefService.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, true);
       const toggle =
           $<SettingsToggleButtonElement>('mediaUnderstandingToggle');
       assertTrue(!!toggle);
@@ -1197,7 +1281,7 @@ suite('GlicSubpage', function() {
     });
 
     test('Disabled', () => {
-      page.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, false);
+      prefService.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, false);
       const toggle =
           $<SettingsToggleButtonElement>('mediaUnderstandingToggle');
       assertTrue(!!toggle);
@@ -1205,19 +1289,21 @@ suite('GlicSubpage', function() {
     });
 
     test('Changed', () => {
-      page.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, false);
+      prefService.setPrefValue(PrefName.MEDIA_UNDERSTANDING_ENABLED, false);
       const toggle =
           $<SettingsToggleButtonElement>('mediaUnderstandingToggle');
       assertTrue(!!toggle);
 
       toggle.click();
       assertTrue(
-          page.getPref<boolean>(PrefName.MEDIA_UNDERSTANDING_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.MEDIA_UNDERSTANDING_ENABLED)
+              .value);
       assertTrue(toggle.checked);
 
       toggle.click();
       assertFalse(
-          page.getPref<boolean>(PrefName.MEDIA_UNDERSTANDING_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.MEDIA_UNDERSTANDING_ENABLED)
+              .value);
       assertFalse(toggle.checked);
     });
 
@@ -1245,35 +1331,39 @@ suite('GlicSubpage', function() {
       return createGlicPage(/*initialShortcut=*/ '⌃A');
     });
 
-    test('DropdownVisible', () => {
-      const scopeSelector = $<HTMLSelectElement>('scopeSelector');
-      assertTrue(!!scopeSelector);
-      assertTrue(isVisible(scopeSelector));
+    test('ToggleVisible', () => {
+      const scopeToggle = $<SettingsToggleButtonElement>('scopeToggle');
+      assertTrue(!!scopeToggle);
+      assertTrue(isVisible(scopeToggle));
     });
 
-    test('DropdownSelectionReflectsPref', () => {
-      const scopeSelector = $<HTMLSelectElement>('scopeSelector')!;
+    test('ToggleReflectsPref', async () => {
+      const scopeToggle = $<SettingsToggleButtonElement>('scopeToggle')!;
 
-      page.setPrefValue(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED, true);
-      assertEquals('GLOBAL', scopeSelector.value);
+      prefService.setPrefValue(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED, true);
+      await microtasksFinished();
+      assertTrue(scopeToggle.checked);
 
-      page.setPrefValue(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED, false);
-      assertEquals('CHROME', scopeSelector.value);
+      prefService.setPrefValue(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED, false);
+      await microtasksFinished();
+      assertFalse(scopeToggle.checked);
     });
 
-    test('ChangingDropdownUpdatesPrefAndMetrics', async () => {
-      const scopeSelector = $<HTMLSelectElement>('scopeSelector')!;
+    test('TogglingUpdatesPrefAndMetrics', async () => {
+      const scopeToggle = $<SettingsToggleButtonElement>('scopeToggle')!;
 
-      scopeSelector.value = 'GLOBAL';
-      scopeSelector.dispatchEvent(new Event('change'));
+      // Default is false, click should make it true.
+      scopeToggle.click();
       assertTrue(
-          page.getPref<boolean>(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED)
+              .value);
       await verifyUserAction('Glic.Settings.HotkeyScope.Global');
 
-      scopeSelector.value = 'CHROME';
-      scopeSelector.dispatchEvent(new Event('change'));
+      // Click again should make it false.
+      scopeToggle.click();
       assertFalse(
-          page.getPref<boolean>(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED).value);
+          prefService.getPref<boolean>(PrefName.HOTKEY_GLOBAL_SCOPE_ENABLED)
+              .value);
       await verifyUserAction('Glic.Settings.HotkeyScope.Chrome');
     });
 
@@ -1283,8 +1373,8 @@ suite('GlicSubpage', function() {
 
       // Disable launcher, both shortcuts should still be visible because local
       // scope is enabled.
-      page.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
-      await flushTasks();
+      prefService.setPrefValue(PrefName.LAUNCHER_ENABLED, false);
+      await microtasksFinished();
       assertTrue(isVisible($(mainShortcutSettingId)));
       assertTrue(isVisible($(selectionShortcutSettingId)));
     });
@@ -1301,9 +1391,9 @@ suite('GlicSubpage', function() {
       return createGlicPage(/*initialShortcut=*/ '⌃A');
     });
 
-    test('DropdownHidden', () => {
-      const scopeSelector = $<HTMLSelectElement>('scopeSelector');
-      assertFalse(isVisible(scopeSelector));
+    test('ToggleHidden', () => {
+      const scopeToggle = $<SettingsToggleButtonElement>('scopeToggle');
+      assertFalse(isVisible(scopeToggle));
     });
   });
 });

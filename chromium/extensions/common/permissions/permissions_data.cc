@@ -28,7 +28,9 @@
 #include "url/origin.h"
 #include "url/url_constants.h"
 
+// Vivaldi
 #include "app/vivaldi_apptools.h"
+#include "app/vivaldi_constants.h"
 
 using extensions::mojom::APIPermissionID;
 
@@ -165,6 +167,17 @@ bool PermissionsData::IsRestrictedUrl(const GURL& document_url,
       *error = manifest_errors::kCannotAccessChromeUrl;
     return true;
   }
+
+#if defined(VIVALDI_BUILD)
+  // Vivaldi VAB-13467: vivaldi:// is a valid extension scheme, so restrict it
+  // here like chrome://.
+  if (document_url.SchemeIs(vivaldi::kVivaldiUIScheme) &&
+      !allow_on_chrome_urls) {
+    if (error)
+      *error = manifest_errors::kCannotAccessChromeUrl;
+    return true;
+  }
+#endif
 
   bool allow_on_extension_urls =
       switches::AreExtensionsOnExtensionURLsAllowed();
@@ -360,8 +373,7 @@ bool PermissionsData::HasAPIPermission(APIPermissionID permission) const {
   return active_permissions_unsafe_->HasAPIPermission(permission);
 }
 
-bool PermissionsData::HasAPIPermission(
-    const std::string& permission_name) const {
+bool PermissionsData::HasAPIPermission(std::string_view permission_name) const {
   base::AutoLock auto_lock(runtime_lock_);
   return active_permissions_unsafe_->HasAPIPermission(permission_name);
 }
@@ -397,7 +409,7 @@ URLPatternSet PermissionsData::GetEffectiveHostPermissions() const {
 bool PermissionsData::HasHostPermission(const GURL& url) const {
   base::AutoLock auto_lock(runtime_lock_);
   return active_permissions_unsafe_->HasExplicitAccessToOrigin(url) &&
-         !IsPolicyBlockedHostUnsafe(url);
+         !IsPolicyBlockedHostUnsafe(url) && !IsUrlBlockedByUser(url);
 }
 
 PermissionMessages PermissionsData::GetPermissionMessages() const {
@@ -479,6 +491,11 @@ bool PermissionsData::CanCaptureVisiblePage(
   // does not.)
   url::Origin origin = url::Origin::Create(document_url);
   const GURL origin_url = origin.GetURL();
+
+  if (!ExtensionsClient::Get()->IsCapturableURL(origin_url, error)) {
+    return false;
+  }
+
   {
     base::AutoLock auto_lock(runtime_lock_);
     // Disallow capturing policy-blocked hosts. No exceptions.

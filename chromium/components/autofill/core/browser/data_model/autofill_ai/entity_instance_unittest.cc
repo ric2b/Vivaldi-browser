@@ -18,8 +18,9 @@
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type_names.h"
 #include "components/autofill/core/browser/field_types.h"
 #include "components/autofill/core/browser/proto/server.pb.h"
-#include "components/autofill/core/browser/test_utils/entity_data_test_utils.h"
+#include "components/autofill/core/browser/test_utils/entity_data_test_util.h"
 #include "components/autofill/core/common/autofill_features.h"
+#include "components/personal_context/proto/features/at_memory.pb.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -99,6 +100,31 @@ TEST_F(AutofillEntityInstanceTest, MaskedPersonalContextEntity) {
   EXPECT_FALSE(entity.IsUnmaskedEntity());
 }
 
+TEST_F(AutofillEntityInstanceTest, PersonalContextSource) {
+  using Source = EntityInstance::PersonalContextRecordTypePayload::Source;
+  using GmailSourceMetadata =
+      EntityInstance::PersonalContextRecordTypePayload::GmailSourceMetadata;
+  using PhotosSourceMetadata =
+      EntityInstance::PersonalContextRecordTypePayload::PhotosSourceMetadata;
+
+  base::Time kTestTime = base::Time::FromSecondsSinceUnixEpoch(1700000000);
+  Source gmail_source{
+      .url = GURL("https://mail.google.com"),
+      .metadata = GmailSourceMetadata{.title = "Flight confirmation"},
+  };
+  EXPECT_EQ(gmail_source.type(), Source::Type::kGmail);
+  EXPECT_EQ(std::get<GmailSourceMetadata>(gmail_source.metadata).title,
+            "Flight confirmation");
+
+  Source photos_source{
+      .url = GURL("https://photos.google.com"),
+      .metadata = PhotosSourceMetadata{.timestamp = kTestTime},
+  };
+  EXPECT_EQ(photos_source.type(), Source::Type::kPhotos);
+  EXPECT_EQ(std::get<PhotosSourceMetadata>(photos_source.metadata).timestamp,
+            kTestTime);
+}
+
 TEST_F(AutofillEntityInstanceTest, NeitherMaskedNorUnmaskedEntity) {
   AttributeInstance attribute((AttributeType(kPassportNumber)));
   ASSERT_TRUE(attribute.type().is_obfuscated());
@@ -127,6 +153,38 @@ TEST_F(AutofillEntityInstanceTest, ServerEntityWithUnmaskedAttributes) {
       {attribute}, {.record_type = EntityInstance::RecordType::kServerWallet});
   EXPECT_FALSE(entity.IsMaskedEntity());
   EXPECT_TRUE(entity.IsUnmaskedEntity());
+}
+
+TEST_F(AutofillEntityInstanceTest, CopyWithNewRecordTypeSetsWalletPayload) {
+  EntityInstance local_entity = test::GetPassportEntityInstance(
+      {.record_type = EntityInstance::RecordType::kLocal});
+
+  // Converting kLocal to kServerWallet initializes an empty
+  // WalletRecordTypePayload.
+  EntityInstance converted_wallet_entity = local_entity.CopyWithNewRecordType(
+      EntityInstance::RecordType::kServerWallet);
+  const EntityInstance::WalletRecordTypePayload* converted_payload =
+      std::get_if<EntityInstance::WalletRecordTypePayload>(
+          &converted_wallet_entity.record_type_data());
+  ASSERT_NE(converted_payload, nullptr);
+  EXPECT_EQ(converted_payload->management_url, "");
+}
+
+TEST_F(AutofillEntityInstanceTest,
+       CopyWithNewRecordTypeSameTypeCopiesThePayload) {
+  constexpr char kWalletUrl[] =
+      "https://wallet.google.com/synthetic_pass?id=fake123";
+  EntityInstance wallet_entity = test::GetPassportEntityInstance(
+      {.record_type = EntityInstance::WalletRecordTypePayload{.management_url =
+                                                                  kWalletUrl}});
+
+  EntityInstance converted_wallet_entity = wallet_entity.CopyWithNewRecordType(
+      EntityInstance::RecordType::kServerWallet);
+  const EntityInstance::WalletRecordTypePayload* converted_payload =
+      std::get_if<EntityInstance::WalletRecordTypePayload>(
+          &converted_wallet_entity.record_type_data());
+  ASSERT_NE(converted_payload, nullptr);
+  EXPECT_EQ(converted_payload->management_url, kWalletUrl);
 }
 
 TEST_F(AutofillEntityInstanceTest, Attributes) {
@@ -218,6 +276,12 @@ TEST_F(AutofillEntityInstanceTest, Attributes_IdentificationNumbers) {
   auto from_affix = [](std::u16string fs) {
     return AutofillFormatString(std::move(fs), FormatString_Type_AFFIX);
   };
+  auto from_date = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_DATE);
+  };
+  auto from_flight_number = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_FLIGHT_NUMBER);
+  };
 
   {
     AttributeInstance passport_number((AttributeType(kPassportNumber)));
@@ -234,6 +298,13 @@ TEST_F(AutofillEntityInstanceTest, Attributes_IdentificationNumbers) {
     EXPECT_EQ(GetInfo(passport_number, PASSPORT_NUMBER,
                       {.format_string = from_affix(u"-4")}),
               u"3456");
+    // Incompatible format strings must be ignored.
+    EXPECT_EQ(GetInfo(passport_number, PASSPORT_NUMBER,
+                      {.format_string = from_date(u"DD/MM/YYYY")}),
+              u"LR0123456");
+    EXPECT_EQ(GetInfo(passport_number, PASSPORT_NUMBER,
+                      {.format_string = from_flight_number(u"N")}),
+              u"LR0123456");
   }
 
   {
@@ -257,6 +328,15 @@ TEST_F(AutofillEntityInstanceTest, Attributes_Date) {
   auto from_date = [](std::u16string fs) {
     return AutofillFormatString(std::move(fs), FormatString_Type_DATE);
   };
+  auto from_affix = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_AFFIX);
+  };
+  auto from_flight_number = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_FLIGHT_NUMBER);
+  };
+  auto from_icu_date = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_ICU_DATE);
+  };
 
   AttributeInstance passport_name((AttributeType(kPassportIssueDate)));
   passport_name.SetInfo(PASSPORT_ISSUE_DATE, u"2001-02-03",
@@ -267,12 +347,29 @@ TEST_F(AutofillEntityInstanceTest, Attributes_Date) {
   EXPECT_EQ(GetInfo(passport_name, PASSPORT_ISSUE_DATE,
                     {.format_string = from_date(u"DD/MM/YYYY")}),
             u"03/02/2001");
+  EXPECT_EQ(GetInfo(passport_name, PASSPORT_ISSUE_DATE,
+                    {.app_locale = "en_US",
+                     .format_string = from_icu_date(u"MMM d")}),
+            u"Feb 3");
+  // Incompatible format strings must be ignored and fall back to YYYY-MM-DD.
+  EXPECT_EQ(GetInfo(passport_name, PASSPORT_ISSUE_DATE,
+                    {.format_string = from_affix(u"-4")}),
+            u"2001-02-03");
+  EXPECT_EQ(GetInfo(passport_name, PASSPORT_ISSUE_DATE,
+                    {.format_string = from_flight_number(u"N")}),
+            u"2001-02-03");
 }
 
 // Tests that formatting flight numbers works correctly.
 TEST_F(AutofillEntityInstanceTest, AttributesFlightFormat) {
   auto from_flight_number = [](std::u16string fs) {
     return AutofillFormatString(std::move(fs), FormatString_Type_FLIGHT_NUMBER);
+  };
+  auto from_affix = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_AFFIX);
+  };
+  auto from_date = [](std::u16string fs) {
+    return AutofillFormatString(std::move(fs), FormatString_Type_DATE);
   };
 
   {
@@ -291,6 +388,13 @@ TEST_F(AutofillEntityInstanceTest, AttributesFlightFormat) {
               u"89");
     EXPECT_EQ(GetInfo(flight_number, FLIGHT_RESERVATION_FLIGHT_NUMBER,
                       {.format_string = from_flight_number(u"F")}),
+              u"LH89");
+    // Incompatible format strings must be ignored.
+    EXPECT_EQ(GetInfo(flight_number, FLIGHT_RESERVATION_FLIGHT_NUMBER,
+                      {.format_string = from_affix(u"-4")}),
+              u"LH89");
+    EXPECT_EQ(GetInfo(flight_number, FLIGHT_RESERVATION_FLIGHT_NUMBER,
+                      {.format_string = from_date(u"DD/MM/YYYY")}),
               u"LH89");
   }
 
@@ -559,6 +663,47 @@ TEST_F(AutofillEntityInstanceTest, SetMetadata) {
   EXPECT_EQ(entity.metadata(), new_metadata);
 }
 
+// Tests that GetTypedValue() returns the country code for a country attribute.
+TEST_F(AutofillEntityInstanceTest, GetTypedValue_Country) {
+  AttributeType type(kPassportCountry);
+  AttributeInstance attribute(type);
+  attribute.SetInfo(PASSPORT_ISSUING_COUNTRY, u"United States",
+                    /*app_locale=*/"en_US",
+                    /*format_string=*/std::nullopt,
+                    VerificationStatus::kObserved);
+  personal_context::proto::TypedValue val = attribute.GetTypedValue();
+  EXPECT_TRUE(val.has_country_code());
+  EXPECT_EQ(val.country_code(), "US");
+}
+
+// Tests that GetTypedValue() returns the date proto for a date attribute.
+TEST_F(AutofillEntityInstanceTest, GetTypedValue_Date) {
+  AttributeType type(kFlightReservationDepartureDate);
+  AttributeInstance attribute(type);
+  attribute.SetInfo(FLIGHT_RESERVATION_DEPARTURE_DATE, u"2025-01-01",
+                    /*app_locale=*/"en_US",
+                    AutofillFormatString(u"YYYY-MM-DD", FormatString_Type_DATE),
+                    VerificationStatus::kObserved);
+  personal_context::proto::TypedValue val = attribute.GetTypedValue();
+  EXPECT_TRUE(val.has_date());
+  EXPECT_EQ(val.date().year(), 2025);
+  EXPECT_EQ(val.date().month(), 1);
+  EXPECT_EQ(val.date().day(), 1);
+}
+
+// Tests that GetTypedValue() returns an unset TypedValue for a string
+// attribute.
+TEST_F(AutofillEntityInstanceTest, GetTypedValue_Unset) {
+  AttributeType type(kPassportNumber);
+  AttributeInstance attribute(type);
+  attribute.SetInfo(PASSPORT_NUMBER, u"12345", /*app_locale=*/"en_US",
+                    /*format_string=*/std::nullopt,
+                    VerificationStatus::kObserved);
+  personal_context::proto::TypedValue val = attribute.GetTypedValue();
+  EXPECT_EQ(val.value_case(),
+            personal_context::proto::TypedValue::VALUE_NOT_SET);
+}
+
 // Tests that calling `set_metadata` with a different GUID causes a CHECK
 // failure.
 TEST_F(AutofillEntityInstanceTest, SetMetadata_DifferentGuid_CheckFails) {
@@ -685,13 +830,12 @@ TEST_F(AutofillEntityInstanceTest, GetWalletPassTypeExpectedTypes) {
   EXPECT_EQ(GetWalletPassType(EntityType(kVehicle),
                               EntityInstance::RecordType::kServerWallet),
             EntityInstance::WalletPassType::kPublic);
-
   EXPECT_EQ(GetWalletPassType(EntityType(kOrder),
                               EntityInstance::RecordType::kServerWallet),
-            EntityInstance::WalletPassType::kUnsupported);
+            EntityInstance::WalletPassType::kPublic);
   EXPECT_EQ(GetWalletPassType(EntityType(kShipment),
                               EntityInstance::RecordType::kServerWallet),
-            EntityInstance::WalletPassType::kUnsupported);
+            EntityInstance::WalletPassType::kPublic);
 }
 
 // Tests that personal context SPII types have at least one obfuscated
@@ -836,6 +980,11 @@ TEST_F(AutofillEntityInstanceTest, MatchesMergeConstraintsOf) {
 // not.
 TEST_P(AutofillEntityInstanceAmbientAutofillTest,
        MatchesMergeConstraintsOf_MixedMasking) {
+  // This test is run with AmbientAutofill enabled and disabled. Comparing
+  // suffixes for masked attributes is also controlled by the Wallet feature.
+  // Disable it to avoid it interfering with the expectations.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kAutofillAiWalletPrivatePasses);
   EntityInstance passport_masked =
       test::MaskEntityInstance(test::GetPassportEntityInstanceWithRandomGuid(
           {.number = u"1234567890",

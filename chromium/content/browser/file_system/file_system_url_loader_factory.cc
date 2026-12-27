@@ -99,7 +99,7 @@ scoped_refptr<net::HttpResponseHeaders> CreateHttpResponseHeaders(
 }
 
 bool GetMimeType(const FileSystemURL& url, std::string* mime_type) {
-  DCHECK(url.is_valid());
+  CHECK(url.is_valid(), base::NotFatalUntil::M159);
   return net::GetWellKnownMimeTypeFromFile(url.path(), mime_type);
 }
 
@@ -141,13 +141,16 @@ class FileSystemEntryURLLoader : public network::mojom::URLLoader {
     // necessary to avoid "no security state" failures when querying
     // ChildProcessSecurityPolicy.
     //
-    // If the requested URL is not committable in the current process, block the
-    // request.  This prevents one origin from fetching filesystem: resources
-    // belonging to another origin, see https://crbug.com/964245.
+    // If the current process is not allowed to access data for the storage
+    // key's origin, block the request. This prevents one origin from fetching
+    // filesystem: resources belonging to another origin (see
+    // https://crbug.com/964245), and prevents processes such as PDF renderer
+    // processes (which may commit an origin but must not access its storage
+    // data) from reading filesystem: resources.
     if (params_.render_process_host_id != ChildProcessHost::kInvalidUniqueID &&
         (!RenderProcessHost::FromID(params_.render_process_host_id) ||
-         !ChildProcessSecurityPolicyImpl::GetInstance()->CanCommitURL(
-             params_.render_process_host_id, request.url))) {
+         !ChildProcessSecurityPolicyImpl::GetInstance()->CanAccessDataForOrigin(
+             params_.render_process_host_id, params_.storage_key.origin()))) {
       DVLOG(1) << "Denied unauthorized request for "
                << request.url.possibly_invalid_spec();
       net_error = net::ERR_INVALID_URL;
@@ -292,7 +295,7 @@ class FileSystemDirectoryURLLoader final : public FileSystemEntryURLLoader {
       : FileSystemEntryURLLoader(params) {}
 
   void FileSystemIsMounted() override {
-    DCHECK(url_.is_valid());
+    CHECK(url_.is_valid(), base::NotFatalUntil::M159);
     if (!params_.file_system_context->CanServeURLRequest(url_)) {
       // In incognito mode the API is not usable and there should be no data.
       if (VirtualPath::IsRootPath(url_.virtual_path())) {
@@ -351,7 +354,7 @@ class FileSystemDirectoryURLLoader final : public FileSystemEntryURLLoader {
     const FileSystemURL entry_url =
         params_.file_system_context->CreateCrackedFileSystemURL(
             url_.storage_key(), url_.type(), url_.path().Append(entry.name));
-    DCHECK(entry_url.is_valid());
+    CHECK(entry_url.is_valid(), base::NotFatalUntil::M159);
     params_.file_system_context->operation_runner()->GetMetadata(
         entry_url,
         {storage::FileSystemOperation::GetMetadataField::kSize,
@@ -468,7 +471,7 @@ class FileSystemFileURLLoader final : public FileSystemEntryURLLoader {
         io_task_runner_(io_task_runner) {}
 
   void FileSystemIsMounted() override {
-    DCHECK(url_.is_valid());
+    CHECK(url_.is_valid(), base::NotFatalUntil::M159);
     if (!params_.file_system_context->CanServeURLRequest(url_)) {
       // In incognito mode the API is not usable and there should be no data.
       OnClientComplete(net::ERR_FILE_NOT_FOUND);
@@ -522,9 +525,9 @@ class FileSystemFileURLLoader final : public FileSystemEntryURLLoader {
 
     remaining_bytes_ = byte_range_.last_byte_position() -
                        byte_range_.first_byte_position() + 1;
-    DCHECK_GE(remaining_bytes_, 0);
+    CHECK_GE(remaining_bytes_, 0, base::NotFatalUntil::M159);
 
-    DCHECK(!reader_.get());
+    CHECK(!reader_.get(), base::NotFatalUntil::M159);
     reader_ = params_.file_system_context->CreateFileStreamReader(
         url_, byte_range_.first_byte_position(), remaining_bytes_, base::Time(),
         std::move(file_access_));
@@ -590,7 +593,7 @@ class FileSystemFileURLLoader final : public FileSystemEntryURLLoader {
     if (result == 0) {
       // If `remaining_bytes_` is 0, then we should've called OnFileWritten in
       // ReadMoreFileData.
-      DCHECK_NE(remaining_bytes_, 0);
+      CHECK_NE(remaining_bytes_, 0, base::NotFatalUntil::M159);
       OnFileWritten(net::ERR_REQUEST_RANGE_NOT_SATISFIABLE);
       return;
     }
@@ -611,7 +614,7 @@ class FileSystemFileURLLoader final : public FileSystemEntryURLLoader {
                                  std::nullopt);
     }
     remaining_bytes_ -= result;
-    DCHECK_GE(remaining_bytes_, 0);
+    CHECK_GE(remaining_bytes_, 0, base::NotFatalUntil::M159);
 
     WriteFileData(result);
   }

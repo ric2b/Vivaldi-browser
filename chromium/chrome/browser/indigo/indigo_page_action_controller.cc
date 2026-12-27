@@ -18,16 +18,19 @@
 #include "base/notimplemented.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/types/pass_key.h"
+#include "chrome/browser/contextual_cueing/features.h"
 //#include "chrome/browser/glic/host/glic.mojom.h"
-//#include "chrome/browser/glic/public/glic_invoke_options.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
-//#include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_invoke_options.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_side_panel_coordinator.h"
 //#include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
 #include "chrome/browser/indigo/api_client.h"
 #include "chrome/browser/indigo/indigo_agent_host.h"
 #include "chrome/browser/indigo/indigo_image_replacement.h"
 #include "chrome/browser/indigo/indigo_image_replacement_manager.h"
 #include "chrome/browser/indigo/indigo_menu_model.h"
+#include "chrome/browser/indigo/indigo_metrics.h"
 #include "chrome/browser/indigo/indigo_prefs.h"
 #include "chrome/browser/indigo/indigo_service.h"
 #include "chrome/browser/indigo/indigo_service_factory.h"
@@ -50,6 +53,7 @@
 #include "components/optimization_guide/core/hints/optimization_guide_decider.h"
 #include "components/optimization_guide/core/hints/optimization_guide_decision.h"
 #include "components/page_content_annotations/core/tracked_element_feature.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_metrics.h"
 #include "components/skills/public/skill.h"
 #include "components/skills/public/skills_service.h"
@@ -61,113 +65,25 @@
 #include "content/public/browser/storage_partition.h"
 #include "net/base/url_util.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
-#include "services/service_manager/public/cpp/interface_provider.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/views/view.h"
-#include "url/origin.h"
 
 namespace indigo {
 
-namespace {
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 const char kForceIndigoSwitch[] = "force-indigo";
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+namespace {
 const char kForceIndigoOnboardingSwitch[] = "force-indigo-onboarding";
 
 // The minimum width of the primary image frame in DIPs below which
 // the transformation will fail.
 constexpr int kMinPrimaryImageWidthDips = 170;
-
-void RecordTransformationResultCannotGenerateImage(
-    const CombinedEligibility& eligibility) {
-  DCHECK(!eligibility.CanGenerateImage());
-  IndigoTransformationResult result;
-
-  if (eligibility.local_eligibility != LocalEligibility::kEligible) {
-    switch (eligibility.local_eligibility) {
-      case LocalEligibility::kNotSignedIn:
-        result = IndigoTransformationResult::kNotSignedIn;
-        break;
-      case LocalEligibility::kRefreshTokenInPersistentErrorState:
-        result =
-            IndigoTransformationResult::kRefreshTokenInPersistentErrorState;
-        break;
-      case LocalEligibility::kMissingCapabilities:
-        result = IndigoTransformationResult::kMissingCapabilities;
-        break;
-      case LocalEligibility::kDisabledByPolicy:
-        result = IndigoTransformationResult::kDisabledByPolicy;
-        break;
-      case LocalEligibility::kMissingScript:
-        result = IndigoTransformationResult::kMissingScript;
-        break;
-      case LocalEligibility::kManagedDomain:
-        result = IndigoTransformationResult::kManagedDomain;
-        break;
-      case LocalEligibility::kGlicDisabledForProfile:
-        result = IndigoTransformationResult::kGlicDisabledForProfile;
-        break;
-      case LocalEligibility::kEnterpriseDisallowed:
-        result = IndigoTransformationResult::kEnterpriseDisallowed;
-        break;
-      case LocalEligibility::kEligible:
-        NOTREACHED();
-    }
-  } else if (!eligibility.remote_eligibility.has_value()) {
-    result = IndigoTransformationResult::kRemoteStatusMissing;
-  } else if (!eligibility.remote_eligibility
-                  ->is_service_supported_for_account) {
-    result = IndigoTransformationResult::kServiceNotSupported;
-  } else if (!eligibility.remote_eligibility->has_user_image) {
-    result = IndigoTransformationResult::kMissingUserImage;
-  } else if (!eligibility.has_onboarded_pref) {
-    result = IndigoTransformationResult::kNotOnboarded;
-  } else {
-    result = IndigoTransformationResult::kUnknown;
-  }
-
-  base::UmaHistogramEnumeration("Indigo.Transformation.Result", result);
-}
-
-void RecordInvokeEntryPointMetrics(
-    EntryPoint entry_point,
-    std::optional<page_actions::PageActionPriorityCategory>
-        last_anchored_message_priority) {
-  switch (entry_point) {
-    case EntryPoint::kSuggestionChip:
-      base::RecordAction(
-          base::UserMetricsAction("Indigo.PageAction.SuggestionChip.Click"));
-      base::UmaHistogramEnumeration(
-          "Indigo.PageAction.ClickedEntryPoint",
-          IndigoPageActionEntryPoint::kSuggestionChip);
-      break;
-    case EntryPoint::kAnchoredMessage:
-      base::RecordAction(
-          base::UserMetricsAction("Indigo.PageAction.AnchoredMessage.Click"));
-      if (last_anchored_message_priority ==
-          page_actions::PageActionPriorityCategory::kContextualCue) {
-        base::UmaHistogramEnumeration(
-            "Indigo.PageAction.ClickedEntryPoint",
-            IndigoPageActionEntryPoint::kProactiveAnchoredMessage);
-      } else if (last_anchored_message_priority ==
-                 page_actions::PageActionPriorityCategory::kUserInteraction) {
-        base::UmaHistogramEnumeration(
-            "Indigo.PageAction.ClickedEntryPoint",
-            IndigoPageActionEntryPoint::kReactiveAnchoredMessage);
-      }
-      break;
-    case EntryPoint::kErrorToast:
-      base::RecordAction(
-          base::UserMetricsAction("Indigo.ErrorToast.Retry.Click"));
-      base::UmaHistogramEnumeration("Indigo.PageAction.ClickedEntryPoint",
-                                    IndigoPageActionEntryPoint::kErrorToast);
-      break;
-  }
-}
 
 class Require1PSkillRefreshObserver : public skills::SkillsService::Observer {
  public:
@@ -194,7 +110,12 @@ IndigoPageActionController::IndigoPageActionController(
       indigo_service_(
           IndigoServiceFactory::GetForProfile(Profile::FromBrowserContext(
               tab_interface.GetContents()->GetBrowserContext()))),
-      scoped_unowned_user_data_(tab_interface.GetUnownedUserDataHost(), *this) {
+      scoped_unowned_user_data_(tab_interface.GetUnownedUserDataHost(), *this),
+      metadata_classifier_(
+          indigo_service_,
+          base::BindRepeating(
+              &IndigoPageActionController::UpdateEntryPointsState,
+              base::Unretained(this))) {
   CHECK(base::FeatureList::IsEnabled(features::kIndigo));
 
   RegisterAsPageActionObserver(page_action_controller);
@@ -253,7 +174,7 @@ IndigoPageActionController* IndigoPageActionController::From(
 }
 
 void IndigoPageActionController::InvokeAction(EntryPoint entry_point) {
-  RecordInvokeEntryPointMetrics(entry_point, last_anchored_message_priority_);
+  RecordClickedEntryPoint(entry_point, last_anchored_message_priority_);
 
   if (!indigo_service_) {
     return;
@@ -266,14 +187,16 @@ void IndigoPageActionController::InvokeAction(EntryPoint entry_point) {
     case EntryPoint::kAnchoredMessage:
       indigo_service_->GetCombinedEligibility(base::BindOnce(
           &IndigoPageActionController::CheckEligibilityForOnboarding,
-          invoke_weak_ptr_factory_.GetWeakPtr(), skip_glic_invoke));
+          invoke_weak_ptr_factory_.GetWeakPtr(), base::TimeTicks::Now(),
+          skip_glic_invoke));
       return;
     case EntryPoint::kSuggestionChip:
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
       if (glic::GlicSidePanelCoordinator::IsShowing(&tab())) {
         indigo_service_->GetCombinedEligibility(base::BindOnce(
             &IndigoPageActionController::CheckEligibilityForOnboarding,
-            invoke_weak_ptr_factory_.GetWeakPtr(), skip_glic_invoke));
+            invoke_weak_ptr_factory_.GetWeakPtr(), base::TimeTicks::Now(),
+            skip_glic_invoke));
         return;
       }
       ShowAnchoredMessage(
@@ -284,8 +207,11 @@ void IndigoPageActionController::InvokeAction(EntryPoint entry_point) {
 }
 
 void IndigoPageActionController::CheckEligibilityForOnboarding(
+    base::TimeTicks start_time,
     bool skip_glic_invoke,
     const CombinedEligibility& eligibility) {
+  base::UmaHistogramTimes("Indigo.Discovery.EligibilityCheck.Latency",
+                          base::TimeTicks::Now() - start_time);
   if (eligibility.local_eligibility ==
       LocalEligibility::kRefreshTokenInPersistentErrorState) {
     RecordTransformationResultCannotGenerateImage(eligibility);
@@ -336,8 +262,9 @@ void IndigoPageActionController::ContinueInvoke(
   const bool invoked_glic = !skip_glic_invoke && MaybeInvokeGlic();
   if (!invoked_glic) {
     // The glic invocation path will trigger the Indigo agent after the panel is opened.
-    // Otherwise, do so now.
-    TriggerIndigoAgent();
+    TriggerIndigoAgent(skip_glic_invoke
+                           ? IndigoTransformationTriggerSource::kErrorToastRetry
+                           : IndigoTransformationTriggerSource::kPageAction);
   }
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
@@ -346,15 +273,22 @@ bool IndigoPageActionController::MaybeInvokeGlic() {
   return false;
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (!base::FeatureList::IsEnabled(features::kIndigoOpenGlic)) {
+    base::UmaHistogramEnumeration(
+        kMaybeInvokeGlicResultHistogramName,
+        IndigoMaybeInvokeGlicResult::kFeatureDisabled);
     return false;
   }
 
   if (glic::GlicSidePanelCoordinator::IsShowing(&tab())) {
+    base::UmaHistogramEnumeration(kMaybeInvokeGlicResultHistogramName,
+                                  IndigoMaybeInvokeGlicResult::kAlreadyShowing);
     return false;
   }
 
   content::WebContents* web_contents = tab().GetContents();
   if (!web_contents) {
+    base::UmaHistogramEnumeration(kMaybeInvokeGlicResultHistogramName,
+                                  IndigoMaybeInvokeGlicResult::kNoWebContents);
     return false;
   }
 
@@ -362,17 +296,28 @@ bool IndigoPageActionController::MaybeInvokeGlic() {
       Profile::FromBrowserContext(web_contents->GetBrowserContext());
   auto* glic_keyed_service = glic::GlicKeyedService::Get(profile);
   if (!glic_keyed_service) {
+    base::UmaHistogramEnumeration(
+        kMaybeInvokeGlicResultHistogramName,
+        IndigoMaybeInvokeGlicResult::kNoGlicKeyedService);
     return false;
   }
 
   if (auto* instance = glic_keyed_service->GetInstanceForTab(&tab())) {
     if (instance->conversation_id().has_value()) {
+      base::UmaHistogramEnumeration(
+          kMaybeInvokeGlicResultHistogramName,
+          IndigoMaybeInvokeGlicResult::kExistingConversation);
       return false;
     }
   }
 
+  base::UmaHistogramBoolean(
+      "Indigo.PageAction.IsGlicOptedOutOnIndigoInvocation",
+      !glic::IsAnyEntryPointEnabled(profile));
+
   glic::GlicInvokeOptions options(
-      glic::Target(tab()), glic::mojom::InvocationSource::kIndigoPageAction);
+      glic::Target(tab(), glic::NewConversation()),
+      glic::mojom::InvocationSource::kIndigoPageAction);
 
   std::string skill_id = features::kIndigoGlicSkillId.Get();
   const skills::Skill* skill = nullptr;
@@ -402,6 +347,8 @@ bool IndigoPageActionController::MaybeInvokeGlic() {
   }
 
   if (prompt.empty()) {
+    base::UmaHistogramEnumeration(kMaybeInvokeGlicResultHistogramName,
+                                  IndigoMaybeInvokeGlicResult::kPromptEmpty);
     return false;
   }
 
@@ -412,34 +359,48 @@ bool IndigoPageActionController::MaybeInvokeGlic() {
   // image elements in the process.
   options.on_panel_opened =
       base::BindOnce(&IndigoPageActionController::TriggerIndigoAgentWithDelay,
-                     invoke_weak_ptr_factory_.GetWeakPtr());
+                     invoke_weak_ptr_factory_.GetWeakPtr(),
+                     IndigoTransformationTriggerSource::kPageAction);
 
   options.prompts.push_back(std::move(prompt));
-  glic_keyed_service->InvokeWithAutoSubmit(
+  auto instance = glic_keyed_service->InvokeWithAutoSubmit(
       glic::InvokeWithAutoSubmitPasskeyProvider::GetPassKey(),
       std::move(options));
+  if (!instance) {
+    base::UmaHistogramEnumeration(kMaybeInvokeGlicResultHistogramName,
+                                  IndigoMaybeInvokeGlicResult::kInvokeRejected);
+    return false;
+  }
+
+  base::UmaHistogramEnumeration(kMaybeInvokeGlicResultHistogramName,
+                                IndigoMaybeInvokeGlicResult::kInvoked);
   return true;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
-void IndigoPageActionController::TriggerIndigoAgent() {
+void IndigoPageActionController::TriggerIndigoAgent(
+    IndigoTransformationTriggerSource source) {
   content::WebContents* web_contents = tab().GetContents();
   if (!web_contents) {
     return;
   }
   if (IndigoAgentHost::GetOrCreateForPage(web_contents->GetPrimaryPage())
           ->Invoke()) {
-    base::RecordAction(
-        base::UserMetricsAction("Indigo.Transformation.Trigger"));
+    RecordTransformationTrigger(source);
   }
 }
 
-void IndigoPageActionController::TriggerIndigoAgentWithDelay() {
+void IndigoPageActionController::TriggerIndigoAgentWithDelay(
+    IndigoTransformationTriggerSource source) {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   CHECK(base::FeatureList::IsEnabled(features::kIndigoOpenGlic));
+  base::UmaHistogramBoolean(kPanelActuallyShowingOnCallbackHistogramName,
+                            glic::GlicSidePanelCoordinator::IsShowing(&tab()));
   delay_agent_invoke_timer_.Start(
       FROM_HERE, features::kIndigoGlicTriggerDelay.Get(),
       base::BindOnce(&IndigoPageActionController::TriggerIndigoAgent,
-                     invoke_weak_ptr_factory_.GetWeakPtr()));
+                     invoke_weak_ptr_factory_.GetWeakPtr(), source));
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
 void IndigoPageActionController::ShowOnboardingDialog(
@@ -524,7 +485,7 @@ void IndigoPageActionController::ShowToolbar() {
 void IndigoPageActionController::ShowInvocationErrorToast(
     IndigoTransformationResult result) {
   CHECK_NE(result, IndigoTransformationResult::kSuccess);
-  base::UmaHistogramEnumeration("Indigo.Transformation.Result", result);
+  RecordTransformationResult(result);
 
   ToastController* toast_controller =
       ToastController::MaybeGetForTabInterface(&tab());
@@ -574,17 +535,14 @@ void IndigoPageActionController::DidFinishNavigation(
 
   invoke_weak_ptr_factory_.InvalidateWeakPtrs();
 
-  ResetTriggeringState();
-
-  if (navigation_handle->IsSameDocument()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(
-            &IndigoPageActionController::TriggerMetadataClassification,
-            invoke_weak_ptr_factory_.GetWeakPtr()),
-        features::kIndigoMetadataKeywordHeuristicSameDocumentNavigationDelay
-            .Get());
-  }
+  last_evaluated_url_ = navigation_handle->GetURL();
+  optimization_guide_decision_ =
+      optimization_guide::OptimizationGuideDecision::kUnknown;
+  metadata_classifier_.OnNavigationCommitted(
+      tab().GetContents(), navigation_handle->IsSameDocument());
+  last_anchored_message_priority_ = std::nullopt;
+  last_trigger_source_ = std::nullopt;
+  UpdateEntryPointsState();
 
   if (optimization_guide_) {
     const GURL& url = navigation_handle->GetURL();
@@ -621,6 +579,11 @@ void IndigoPageActionController::OnClose(IndigoToolbar* toolbar) {
 }
 
 void IndigoPageActionController::OnRegenerate(IndigoToolbar* toolbar) {
+  TriggerRegeneration(IndigoTransformationTriggerSource::kRegenerate);
+}
+
+void IndigoPageActionController::TriggerRegeneration(
+    IndigoTransformationTriggerSource source) {
   content::WebContents* web_contents = tab().GetContents();
   if (!web_contents) {
     return;
@@ -631,6 +594,7 @@ void IndigoPageActionController::OnRegenerate(IndigoToolbar* toolbar) {
   auto* manager =
       IndigoImageReplacementManager::GetForPage(web_contents->GetPrimaryPage());
   if (manager && manager->RegenerateImage()) {
+    RecordTransformationTrigger(source);
     DestroyToolbar();
   }
 }
@@ -666,6 +630,9 @@ void IndigoPageActionController::OnDeleteOriginalPhotoComplete(
   if (result.has_value()) {
     base::RecordAction(
         base::UserMetricsAction("Indigo.DeleteOriginalPhoto.Complete"));
+    if (indigo_service_) {
+      indigo_service_->NotifyPhotoChanged();
+    }
     Reset(ResetType::kResetReplacementsAndContentScript);
     if (toast_controller) {
       toast_controller->MaybeShowToast(
@@ -680,32 +647,53 @@ void IndigoPageActionController::OnDeleteOriginalPhotoComplete(
   }
 }
 
-std::optional<IndigoTriggerSource>
-IndigoPageActionController::DetermineTriggerSource() const {
+IndigoPageActionController::TriggerEvaluation
+IndigoPageActionController::EvaluateTriggerState() const {
+  return {};
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   if (base::CommandLine::ForCurrentProcess()->HasSwitch(kForceIndigoSwitch)) {
-    return IndigoTriggerSource::kForced;
+    return {.is_pending = false,
+            .source = IndigoTriggerSource::kForced,
+            .holds_regardless_of_url = true};
   }
   if (!indigo_service_ || !indigo_service_->IsLocallyEligible()) {
-    return std::nullopt;
+    return {.is_pending = false,
+            .source = std::nullopt,
+            .holds_regardless_of_url = true};
   }
   if (optimization_guide_decision_ ==
       optimization_guide::OptimizationGuideDecision::kTrue) {
-    return IndigoTriggerSource::kOptimizationGuide;
+    return {.is_pending = false,
+            .source = IndigoTriggerSource::kOptimizationGuide};
   }
-  if (page_has_allowed_category_by_heuristic_) {
-    return IndigoTriggerSource::kLocalProductKeywordHeuristic;
+  if (metadata_classifier_.matches()) {
+    return {.is_pending = false,
+            .source = IndigoTriggerSource::kLocalProductKeywordHeuristic};
   }
+
+  if (optimization_guide_decision_ ==
+      optimization_guide::OptimizationGuideDecision::kUnknown) {
+    return {.is_pending = true, .source = std::nullopt};
+  }
+
+  CHECK_EQ(optimization_guide_decision_,
+           optimization_guide::OptimizationGuideDecision::kFalse);
+
+  if (base::FeatureList::IsEnabled(features::kIndigoMetadataKeywordHeuristic) &&
+      metadata_classifier_.is_pending()) {
+    return {.is_pending = true, .source = std::nullopt};
+  }
+
+  return {.is_pending = false, .source = std::nullopt};
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  return std::nullopt;
 }
 
 void IndigoPageActionController::ResetTriggeringState() {
   optimization_guide_decision_ =
       optimization_guide::OptimizationGuideDecision::kUnknown;
-  page_has_allowed_category_by_heuristic_ = false;
+  metadata_classifier_.Reset();
   last_anchored_message_priority_ = std::nullopt;
-  metadata_remote_.reset();
+  last_trigger_source_ = std::nullopt;
   UpdateEntryPointsState();
 }
 
@@ -717,8 +705,33 @@ void IndigoPageActionController::UpdateEntryPointsState() {
     return;
   }
 
-  std::optional<IndigoTriggerSource> trigger_source = DetermineTriggerSource();
-  const bool should_show = trigger_source.has_value();
+  TriggerEvaluation eval = EvaluateTriggerState();
+  last_trigger_source_ = eval.source;
+  const bool should_show = eval.source.has_value();
+
+  const bool delegate_to_contextual_cues =
+      base::FeatureList::IsEnabled(features::kIndigoContextualCueingV2) &&
+      base::FeatureList::IsEnabled(contextual_cueing::kContextualCueingV2);
+
+  if (should_show) {
+    ResolvePendingEligibilityCallbacks(/*eligible=*/true);
+    // For V2, we defer recording the trigger source until
+    // `IndigoCueTarget::GenerateContent` is called. This ensures we only record
+    // it when the cue is actually prepared to be shown, rather than just when
+    // eligibility is evaluated (which might be called multiple times or not
+    // lead to a shown cue).
+    if (!delegate_to_contextual_cues) {
+      base::UmaHistogramEnumeration("Indigo.PageAction.TriggerSource",
+                                    *eval.source);
+    }
+  } else if (!eval.is_pending) {
+    ResolvePendingEligibilityCallbacks(/*eligible=*/false);
+  }
+
+  if (delegate_to_contextual_cues) {
+    return;
+  }
+
   if (should_show == is_shown_) {
     return;
   }
@@ -732,28 +745,35 @@ void IndigoPageActionController::UpdateEntryPointsState() {
     } else {
       page_action_controller_->ShowSuggestionChip(kActionIndigo);
     }
-    base::UmaHistogramEnumeration("Indigo.PageAction.TriggerSource",
-                                  *trigger_source);
 
-    // Refresh discovery skills to make sure the latest skills are available for
-    // the user.
-    if (content::WebContents* web_contents = tab().GetContents()) {
-      if (Profile* profile =
-              Profile::FromBrowserContext(web_contents->GetBrowserContext())) {
-        if (skills::SkillsService* skills_service =
-                skills::SkillsServiceFactory::GetForProfile(profile)) {
-          Require1PSkillRefreshObserver observer;
-          skills_service->AddObserver(&observer);
-          skills_service->RefreshDiscoverySkills();
-          skills_service->RemoveObserver(&observer);
-        }
-      }
-    }
+    RefreshDiscoverySkills();
   } else {
     page_action_controller_->Hide(kActionIndigo);
   }
   is_shown_ = should_show;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+}
+
+void IndigoPageActionController::RefreshDiscoverySkills() {
+  if (content::WebContents* web_contents = tab().GetContents()) {
+    if (Profile* profile =
+            Profile::FromBrowserContext(web_contents->GetBrowserContext())) {
+      if (skills::SkillsService* skills_service =
+              skills::SkillsServiceFactory::GetForProfile(profile)) {
+        Require1PSkillRefreshObserver observer;
+        skills_service->AddObserver(&observer);
+        skills_service->RefreshDiscoverySkills();
+        skills_service->RemoveObserver(&observer);
+      }
+    }
+  }
+}
+
+void IndigoPageActionController::RecordTriggerSource() {
+  if (last_trigger_source_.has_value()) {
+    base::UmaHistogramEnumeration("Indigo.PageAction.TriggerSource",
+                                  *last_trigger_source_);
+  }
 }
 
 void IndigoPageActionController::OnOnboardingDialogClosed(
@@ -785,7 +805,8 @@ void IndigoPageActionController::OnOnboardingDialogClosed(
     }
 
     if (disposition == OnboardingDisposition::kReplacePhoto) {
-      OnRegenerate(toolbar_.get());
+      indigo_service_->NotifyPhotoChanged();
+      TriggerRegeneration(IndigoTransformationTriggerSource::kReplacePhoto);
     } else {
       indigo_service_->GetCombinedEligibility(base::BindOnce(
           &IndigoPageActionController::ContinueInvoke,
@@ -806,27 +827,17 @@ void IndigoPageActionController::OnPageActionAnchoredMessageShown(
   }
   if (last_anchored_message_priority_ ==
       page_actions::PageActionPriorityCategory::kUserInteraction) {
-    base::RecordAction(base::UserMetricsAction(
-        "Indigo.PageAction.AnchoredMessage.Reactive.Show"));
-    base::UmaHistogramEnumeration(
-        "Indigo.PageAction.ShownEntryPoint",
-        IndigoPageActionEntryPoint::kReactiveAnchoredMessage);
+    RecordShownEntryPoint(IndigoPageActionEntryPoint::kReactiveAnchoredMessage);
   } else if (last_anchored_message_priority_ ==
              page_actions::PageActionPriorityCategory::kContextualCue) {
-    base::RecordAction(base::UserMetricsAction(
-        "Indigo.PageAction.AnchoredMessage.Proactive.Show"));
-    base::UmaHistogramEnumeration(
-        "Indigo.PageAction.ShownEntryPoint",
+    RecordShownEntryPoint(
         IndigoPageActionEntryPoint::kProactiveAnchoredMessage);
   }
 }
 
 void IndigoPageActionController::OnPageActionChipShown(
     const page_actions::PageActionState& page_action) {
-  base::RecordAction(
-      base::UserMetricsAction("Indigo.PageAction.SuggestionChip.Show"));
-  base::UmaHistogramEnumeration("Indigo.PageAction.ShownEntryPoint",
-                                IndigoPageActionEntryPoint::kSuggestionChip);
+  RecordShownEntryPoint(IndigoPageActionEntryPoint::kSuggestionChip);
 }
 
 void IndigoPageActionController::OnOptimizationGuideDecision(
@@ -838,6 +849,12 @@ void IndigoPageActionController::OnOptimizationGuideDecision(
     return;
   }
   optimization_guide_decision_ = decision;
+  if (optimization_guide_decision_ ==
+      optimization_guide::OptimizationGuideDecision::kTrue) {
+    metadata_classifier_.CancelPendingClassification();
+  }
+  base::UmaHistogramEnumeration("Indigo.Discovery.OptimizationGuideDecision",
+                                optimization_guide_decision_);
   UpdateEntryPointsState();
 }
 
@@ -859,8 +876,8 @@ views::View* IndigoPageActionController::GetIndigoOverlayView() const {
 
 void IndigoPageActionController::ShowAnchoredMessage(
     page_actions::PageActionPriorityCategory priority) {
-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   last_anchored_message_priority_ = priority;
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   page_action_controller_->SetAnchoredMessageText(
       kActionIndigo,
       l10n_util::GetStringUTF16(IDS_INDIGO_ENTRYPOINT_ANCHORED_MESSAGE_TEXT));
@@ -978,6 +995,7 @@ void IndigoPageActionController::OnDiscardContents(
 
   RegisterObserverWithHost(nullptr);
   Reset(ResetType::kResetReplacementsAndContentScript);
+  last_evaluated_url_ = GURL();
   ResetTriggeringState();
 }
 
@@ -1035,68 +1053,66 @@ void IndigoPageActionController::ClearTrackedBoundsAndHideToolbar() {
   }
 }
 
+void IndigoPageActionController::DOMContentLoaded(
+    content::RenderFrameHost* render_frame_host) {
+  metadata_classifier_.OnDOMContentLoaded(render_frame_host);
+}
+
 void IndigoPageActionController::DocumentOnLoadCompletedInPrimaryMainFrame() {
-  TriggerMetadataClassification();
+  metadata_classifier_.OnDocumentOnLoadCompletedInPrimaryMainFrame();
 }
 
-void IndigoPageActionController::TriggerMetadataClassification() {
-  if (!base::FeatureList::IsEnabled(
-          features::kIndigoMetadataKeywordHeuristic)) {
-    return;
-  }
-  content::WebContents* web_contents = tab().GetContents();
-  if (!web_contents) {
-    return;
-  }
+void IndigoPageActionController::CheckEligibilityForCueing(
+    EligibilityCallback callback) {
+  TriggerEvaluation eval = EvaluateTriggerState();
 
-  const GURL& url = web_contents->GetLastCommittedURL();
-
-  if (!indigo_service_) {
-    return;
-  }
-
-  if (!indigo_service_->IsConfigLoaded()) {
-    return;
+  // Check if our state is for the current URL.
+  // This check is needed because Contextual Cueing can call CheckEligibility
+  // before IndigoPageActionController::DidFinishNavigation has had a chance to
+  // run and update the state. In this case, the decision might appear
+  // up-to-date but is actually for the previous page. We can't assert here
+  // because this race condition is expected in normal operation.
+  bool url_matches = false;
+  if (content::WebContents* web_contents = tab().GetContents()) {
+    url_matches = web_contents->GetLastCommittedURL().EqualsIgnoringRef(
+        last_evaluated_url_);
   }
 
-  url::Origin origin = url::Origin::Create(url);
-  if (!indigo_service_->IsOriginAllowed(origin)) {
-    return;
-  }
-
-  // If OptGuide already said YES, we don't need heuristic.
-  if (optimization_guide_decision_ ==
-      optimization_guide::OptimizationGuideDecision::kTrue) {
-    return;
-  }
-
-  content::RenderFrameHost* rfh = web_contents->GetPrimaryMainFrame();
-  if (!rfh || !rfh->IsRenderFrameLive()) {
+  if (eval.is_pending || (!eval.holds_regardless_of_url && !url_matches)) {
+    if (pending_eligibility_callback_) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(std::move(pending_eligibility_callback_), false));
+    }
+    pending_eligibility_callback_ = std::move(callback);
+    eligibility_timeout_timer_.Stop();
+    eligibility_timeout_timer_.Start(
+        FROM_HERE,
+        features::kIndigoMetadataKeywordHeuristicMaxWaitTime.Get() +
+            base::Milliseconds(500),
+        this, &IndigoPageActionController::OnEligibilityTimeout);
     return;
   }
 
-  metadata_remote_.reset();
-  rfh->GetRemoteInterfaces()->GetInterface(
-      metadata_remote_.BindNewPipeAndPassReceiver());
-
-  metadata_remote_->ClassifyProductDetails(
-      indigo_service_->GetAllowedKeywords(),
-      indigo_service_->GetBlockedKeywords(),
-      base::BindOnce(&IndigoPageActionController::OnProductClassified,
-                     invoke_weak_ptr_factory_.GetWeakPtr()));
+  const bool eligible = eval.source.has_value();
+  last_trigger_source_ = eval.source;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(std::move(callback), eligible));
 }
 
-void IndigoPageActionController::OnProductClassified(
-    blink::mojom::ProductClassificationResultPtr result) {
-  if (!result) {
-    // Product not found.
-    page_has_allowed_category_by_heuristic_ = false;
-  } else {
-    // Product found.
-    page_has_allowed_category_by_heuristic_ =
-        result->allowed_keyword_found && !result->blocked_keyword_found;
+void IndigoPageActionController::ResolvePendingEligibilityCallbacks(
+    bool eligible) {
+  eligibility_timeout_timer_.Stop();
+  if (pending_eligibility_callback_) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(std::move(pending_eligibility_callback_), eligible));
   }
-  UpdateEntryPointsState();
+}
+
+void IndigoPageActionController::OnEligibilityTimeout() {
+  TriggerEvaluation eval = EvaluateTriggerState();
+  ResolvePendingEligibilityCallbacks(eval.source.has_value());
 }
 
 }  // namespace indigo

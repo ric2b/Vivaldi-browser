@@ -19,6 +19,7 @@
 #include "chrome/browser/ash/multidevice_setup/multidevice_setup_client_factory.h"
 #include "chrome/browser/ash/phonehub/phone_hub_manager_factory.h"
 #include "chrome/browser/ash/printing/cups_printers_manager_factory.h"
+#include "chrome/browser/browser_process_platform_part.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/nearby_sharing/nearby_sharing_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
@@ -69,8 +70,7 @@ class OsSettingsManagerTest : public testing::Test {
     arc::SetArcAvailableCommandLineForTesting(
         base::CommandLine::ForCurrentProcess());
 
-    scoped_feature_list_.InitWithFeatures(
-        {ash::features::kPeripheralCustomization, arc::kPerAppLanguage}, {});
+    scoped_feature_list_.InitWithFeatures({arc::kPerAppLanguage}, {});
     ASSERT_TRUE(profile_manager_.SetUp());
 
     // Log in user to ensure ARC PlayStore can be enabled.
@@ -102,6 +102,13 @@ class OsSettingsManagerTest : public testing::Test {
     UserDataAuthClient::InitializeFake();
 
     manager_ = std::make_unique<OsSettingsManager>(
+        TestingBrowserProcess::GetGlobal()->local_state(),
+        TestingBrowserProcess::GetGlobal()
+            ->GetFeatures()
+            ->application_locale_storage(),
+        TestingBrowserProcess::GetGlobal()
+            ->platform_part()
+            ->browser_policy_connector_ash(),
         profile, local_search_service_proxy_.get(),
         multidevice_setup::MultiDeviceSetupClientFactory::GetForProfile(
             profile),

@@ -1,3 +1,10 @@
+// Copyright 2026 Google LLC
+//
+// Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
+//
+// This source code is licensed under the BSD-style license found in the
+// LICENSE file in the root directory of this source tree.
+
 #include "test/gemm-microkernel-tester.h"
 
 #include <gtest/gtest.h>
@@ -69,17 +76,22 @@ TEST_P(GemmTest, Test) {
             if (params.loop_bzp_.is_set) {
               tester.b_zero_point(bzp);
             }
-            for (size_t bl = params.loop_bl_.from;
-                 bl <= std::max<size_t>(tester.k() / 2, params.loop_bl_.from);
-                 bl = params.loop_bl_.next(bl)) {
-              if (params.loop_bl_.is_set) {
+            if (params.loop_bl_.is_set) {
+              for (size_t bl = params.loop_bl_.from;
+                   bl <= std::max<size_t>(tester.k() / 2, params.loop_bl_.from);
+                   bl = params.loop_bl_.next(bl)) {
                 // Require block size to divide (padded) column size.
                 if (round_up_po2(k, params.loop_bl_.step) % bl != 0) {
                   continue;
                 }
                 tester.bl(bl);
+                params.test_func(tester);
+                num_tests_invocations++;
+                if (HasFatalFailure()) {
+                  return;
+                }
               }
-
+            } else {
               // Call the test function.
               params.test_func(tester);
               num_tests_invocations++;
@@ -288,7 +300,7 @@ void GemmMicrokernelTester::Test(xnn_qd8_f16_qc8w_igemm_ukernel_fn igemm,
         quantization_params.data());
 
   const float tolerance =
-      compute_sum_tolerance(max_abs_product, ks() * k(),
+      compute_sum_tolerance(max_abs_product * k(), ks() * k(), 0.0f,
                             xnnpack::NumericLimits<xnn_float16>::epsilon()) *
       dynamic_quantization_ops;
   for (size_t i = 0; i < m(); i++) {
@@ -707,6 +719,117 @@ void GemmMicrokernelTester::Test(xnn_qu8_igemm_minmax_ukernel_fn igemm,
 }
 
 static int8_t sign_extend_int2(int8_t value) { return (value ^ 0x2) - 2; }
+
+void GemmMicrokernelTester::Test_QP8F32QC2W(
+    xnn_qp8_f32_qc2w_gemm_minmax_ukernel_fn gemm,
+    xnn_init_f32_minmax_params_fn init_minmax_params,
+    xnn_pack_weights_and_biases_fn pack,
+    xnn_packed_stride_weights_and_biases_fn packed_stride) {
+  ASSERT_LE(m(), mr());
+
+  xnnpack::ReplicableRandomDevice rng;
+  auto f32rng = std::bind(std::uniform_real_distribution<float>(-1.f, 1.f),
+                          std::ref(rng));
+  auto scalerng = std::bind(std::uniform_real_distribution<float>(0.5f, 2.f),
+                            std::ref(rng));
+  auto w8rng = std::bind(std::uniform_int_distribution<int32_t>(
+                             0, std::numeric_limits<uint8_t>::max()),
+                         std::ref(rng));
+  const float max_abs_product = 1.0f * 2.0f * 2.0f;
+
+  // The KleidiAI QSU2 packing and GEMM kernels require K to be a multiple of
+  // 32. Round generated test dimensions up so generic K-tail cases exercise
+  // the supported domain without calling the kernel with an invalid shape.
+  const size_t k32 = round_up_po2(k(), 32);
+
+  xnnpack::Buffer<float> input_f32(m() * k32);
+  xnnpack::Buffer<uint8_t> b(n() * k32 / 4);
+  xnnpack::Buffer<float> bias(n());
+  xnnpack::Buffer<float> kernel_scale(n());
+  xnnpack::Buffer<float> c((m() - 1) * cm_stride() + n());
+  xnnpack::Buffer<float> c_ref(m() * n(), 0.0f);
+
+  // Create a fake `gemm_config` for the packing functions.
+  struct xnn_gemm_config gemm_config = {};
+  gemm_config.mr = static_cast<uint8_t>(mr());
+  gemm_config.mr_packed = static_cast<uint8_t>(mr_packed());
+  gemm_config.nr = static_cast<uint8_t>(nr());
+  gemm_config.log2_kr =
+      static_cast<uint8_t>(31 - math_clz_nonzero_u32(kr()));
+  gemm_config.log2_sr =
+      static_cast<uint8_t>(31 - math_clz_nonzero_u32(sr()));
+  gemm_config.planes = 4;
+
+  const size_t packed_w_stride =
+      packed_stride(&gemm_config, k32, /*unused_block_size=*/0,
+                    /*k_stride=*/k32, /*extra_bytes=*/0);
+  const size_t packed_w_size = packed_w_stride * round_up(n(), nr());
+  xnnpack::Buffer<uint8_t, XNN_ALLOCATION_ALIGNMENT> packed_w(packed_w_size);
+
+  std::generate(input_f32.begin(), input_f32.end(), std::ref(f32rng));
+
+  // Quantize and pack the left-hand operand.
+  const size_t input_packed_size =
+      xnn_x8_packq_f32qp8_packed_size(m(), k32, mr_packed(), kr(), sr());
+  xnnpack::Buffer<int8_t> input_qp8(input_packed_size);
+  xnn_x8_packq_f32qp8_ukernel__scalar_u1(
+      m(), k32, mr_packed(), kr(), sr(), /*m_idx_start=*/0,
+      input_f32.data(), /*lhs_stride=*/k32 * sizeof(float), input_qp8.data());
+
+  std::generate(b.begin(), b.end(), std::ref(w8rng));
+  std::generate(bias.begin(), bias.end(), std::ref(f32rng));
+  std::generate(kernel_scale.begin(), kernel_scale.end(), std::ref(scalerng));
+
+  // Pack NxK signed two-bit weights. Each crumb is interpreted as two's
+  // complement: 0, 1, -2, -1.
+  pack(/*flags=*/0, &gemm_config, k32, n(), /*groups=*/1,
+       /*unused_block_size=*/0, /*k_stride=*/k32,
+       /*accumulator_init=*/bias.data(), /*weights=*/b.data(),
+       /*init_extra_data0_fn=*/nullptr, /*extra_data0=*/nullptr,
+       /*extra_data0_size=*/0,
+       /*init_extra_data1_fn=*/nullptr, /*extra_data1=*/kernel_scale.data(),
+       /*extra_data1_size=*/sizeof(float),
+       /*packed_weights_ptr=*/packed_w.data(), /*params=*/nullptr);
+
+  for (size_t m_index = 0; m_index < m(); m_index++) {
+    for (size_t n_index = 0; n_index < n(); n_index++) {
+      for (size_t k_index = 0; k_index < k32; k_index++) {
+        const size_t byte_index = (n_index * k32 + k_index) / 4;
+        const int8_t bv = sign_extend_int2(
+            static_cast<int8_t>((b[byte_index] >> (2 * (k_index & 3))) & 3));
+        c_ref[m_index * n() + n_index] +=
+            xnn_x8_packq_f32qp8_get_dequantized(
+                m_index, k_index, input_qp8.data(), k32, mr_packed(), kr(),
+                sr()) *
+            static_cast<float>(bv);
+      }
+      c_ref[m_index * n() + n_index] *= kernel_scale[n_index];
+      c_ref[m_index * n() + n_index] += bias[n_index];
+    }
+  }
+
+  struct xnn_f32_minmax_params minmax_params;
+  init_minmax_params(&minmax_params, min(), max());
+  for (float& value : c_ref) {
+    value = std::max(std::min(value, max()), min());
+  }
+
+  gemm(m(), n(), k32, input_qp8.data(), packed_w.data(), c.data(),
+       cm_stride() * sizeof(float), sizeof(float), &minmax_params);
+
+  const float tolerance = compute_sum_tolerance(
+      max_abs_product, k32, xnnpack::NumericLimits<float>::epsilon());
+  for (size_t i = 0; i < m(); i++) {
+    for (size_t j = 0; j < n(); j++) {
+      ASSERT_NEAR(c[i * cm_stride() + j], c_ref[i * n() + j], tolerance)
+          << "at " << i << ", " << j << ": reference = "
+          << c_ref[i * n() + j] << ", optimized = "
+          << c[i * cm_stride() + j] << ", Mr x Nr x Kr = " << mr() << " x "
+          << nr() << " x " << kr() << ", M x N x K = " << m() << " x "
+          << n() << " x " << k32 << ", cm_stride = " << cm_stride();
+    }
+  }
+}
 
 void GemmMicrokernelTester::Test(
     xnn_qs8_qc2w_gemm_minmax_ukernel_fn gemm,
@@ -1358,7 +1481,7 @@ void GemmMicrokernelTester::Test(xnn_qd8_f16_qc8w_gemm_ukernel_fn gemm,
        quantization_params.data());
 
   const float tolerance =
-      compute_sum_tolerance(max_abs_product, ks() * k(),
+      compute_sum_tolerance(max_abs_product * k(), ks() * k(), 0.0f,
                             xnnpack::NumericLimits<xnn_float16>::epsilon()) *
       dynamic_quantization_ops;
   for (size_t i = 0; i < m(); i++) {
@@ -1652,7 +1775,7 @@ void GemmMicrokernelTester::Test(xnn_qd8_f16_qc4w_gemm_ukernel_fn gemm,
        quantization_params.data());
 
   const float tolerance =
-      compute_sum_tolerance(max_abs_product, ks() * k(),
+      compute_sum_tolerance(max_abs_product * k(), ks() * k(), 0.0f,
                             xnnpack::NumericLimits<xnn_float16>::epsilon()) *
       dynamic_quantization_ops;
   for (size_t i = 0; i < m(); i++) {
@@ -1811,7 +1934,7 @@ void GemmMicrokernelTester::Test(xnn_qd8_f16_qb4w_gemm_ukernel_fn gemm,
        quantization_params.data());
 
   const float tolerance =
-      compute_sum_tolerance(max_abs_product, ks() * k(),
+      compute_sum_tolerance(max_abs_product * k(), ks() * k(), 0.0f,
                             xnnpack::NumericLimits<xnn_float16>::epsilon()) *
       dynamic_quantization_ops;
   for (size_t i = 0; i < m(); i++) {
@@ -1965,6 +2088,17 @@ void GemmMicrokernelTester::Test(xnn_qd8_bf16_qb4w_gemm_ukernel_fn gemm,
     }
   }
 
+  if (unsigned_inputs()) {
+    // Some architectures require that the input be unsigned.
+    // Adjust the zero point and flip the sign of the input to mimic adding
+    // 128 to the input with correct overflow behaviour.
+    for (int i = 0; i < quantization_params.size(); ++i) {
+      quantization_params[i].zero_point += 128;
+    }
+    for (int i = 0; i < a.size(); ++i) {
+      a[i] ^= 0x80;
+    }
+  }
   gemm(m(), n(), k2, a.data(), a_stride() * sizeof(int8_t),
        static_cast<const void*>(packed_w.data()), c.data(),
        cm_stride() * sizeof(xnn_bfloat16), nr() * sizeof(xnn_bfloat16), &params,
@@ -2350,7 +2484,7 @@ void GemmMicrokernelTester::Test(
        row_sum.data(), quantization_params.data());
 
   const float tolerance =
-      compute_sum_tolerance(max_abs_product, ks() * k(),
+      compute_sum_tolerance(max_abs_product * k(), ks() * k(), 0.0f,
                             xnnpack::NumericLimits<xnn_float16>::epsilon()) *
       dynamic_quantization_ops;
   for (size_t i = 0; i < m(); i++) {
@@ -2927,6 +3061,7 @@ void GemmMicrokernelTester::Test_QP8F32QC8W(
 void GemmMicrokernelTester::Test_PF32(
     xnn_pf32_gemm_minmax_ukernel_fn gemm,
     xnn_init_f32_minmax_params_fn init_minmax_params,
+    xnn_x32_pack_lh_ukernel_fn pack_lh_fn, xnn_pack_lh_size_fn pack_lh_size_fn,
     xnn_pack_weights_and_biases_fn pack,
     xnn_packed_stride_weights_and_biases_fn packed_stride) {
   ASSERT_LE(m(), mr());
@@ -2956,22 +3091,16 @@ void GemmMicrokernelTester::Test_PF32(
   const size_t packed_w_size = packed_w_stride * round_up(n(), nr());
   xnnpack::Buffer<float, XNN_ALLOCATION_ALIGNMENT> packed_w(packed_w_size);
 
-  // Get the LHS packing config.
-  const struct xnn_pack_lh_config* pack_lh_config =
-      xnn_init_x32_pack_lh_config();
-  ASSERT_NE(pack_lh_config, nullptr);
-
   // Loop over the iterations.
   std::generate(input_f32.begin(), input_f32.end(), std::ref(f32rng));
 
   // Pack the left-hand operand.
   const size_t input_packed_size =
-      pack_lh_config->size_fn(m(), k(), mr_packed(), kr(), sr());
+      pack_lh_size_fn(m(), k(), mr_packed(), kr(), sr());
   xnnpack::Buffer<int8_t> input_packed(input_packed_size);
-  pack_lh_config->pack_lh_fn(m(), k(), mr_packed(), kr(), sr(),
-                             /*m_idx_start=*/0, input_f32.data(),
-                             /*lhs_stride=*/k() * sizeof(float),
-                             input_packed.data());
+  pack_lh_fn(m(), k(), mr_packed(), kr(), sr(), /*m_idx_start=*/0,
+             input_f32.data(), /*lhs_stride=*/k() * sizeof(float),
+             input_packed.data());
 
   std::generate(weights.begin(), weights.end(), std::ref(f32rng));
   std::generate(bias.begin(), bias.end(), std::ref(f32rng));
@@ -3410,6 +3539,149 @@ void GemmMicrokernelTester::Test_PQS8(
           << ", Mr x Nr x Kr = " << mr() << " x " << nr() << " x " << kr()
           << ", M x N x K = " << m() << " x " << n() << " x " << k()
           << ", requantization scale = " << scale[j]
+          << ", output zero point = " << static_cast<int32_t>(c_zero_point);
+    }
+  }
+}
+
+void GemmMicrokernelTester::Test_PQS8QC4W(
+    xnn_pqs8_qc8w_gemm_minmax_ukernel_fn gemm,
+    xnn_init_qs8_qc8w_conv_minmax_params_fn init_minmax_params,
+    xnn_pack_weights_and_biases_fn pack,
+    xnn_packed_stride_weights_and_biases_fn packed_stride,
+    xnn_qs8_requantize_fn requantize) const {
+  ASSERT_LE(m(), mr());
+
+  xnnpack::ReplicableRandomDevice rng;
+  auto i32rng = std::bind(std::uniform_int_distribution<int32_t>(-10000, 10000),
+                          std::ref(rng));
+
+  const size_t k2 = round_up_po2(k(), 2);
+
+  xnnpack::Buffer<int8_t> a(m() * k2, xnnpack::XnnExtraBytes);
+  xnnpack::Buffer<uint8_t> b(n() * k2 / 2);
+  xnnpack::Buffer<int32_t> bias(n());
+  xnnpack::Buffer<int8_t> c((m() - 1) * cm_stride() + n());
+  xnnpack::Buffer<int32_t> acc(m() * n());
+  xnnpack::Buffer<int8_t> c_ref(m() * n());
+
+  // Create a fake `gemm_config` for the packing functions.
+  struct xnn_gemm_config gemm_config;
+  gemm_config.mr = static_cast<uint8_t>(mr());
+  gemm_config.mr_packed = static_cast<uint8_t>(mr_packed());
+  gemm_config.nr = static_cast<uint8_t>(nr());
+  gemm_config.log2_kr = static_cast<uint8_t>(31 - math_clz_nonzero_u32(kr()));
+  gemm_config.log2_sr = static_cast<uint8_t>(31 - math_clz_nonzero_u32(sr()));
+
+  const size_t packed_w_stride =
+      packed_stride(&gemm_config, k2, /*unused_block_size=*/0,
+                    /*k_stride=*/k2, /*extra_bytes=*/0);
+  const size_t packed_w_size = packed_w_stride * round_up(n(), nr());
+  xnnpack::Buffer<uint8_t, XNN_ALLOCATION_ALIGNMENT> packed_w(packed_w_size);
+
+  const struct xnn_pack_lh_config* pack_lh_config =
+      xnn_init_x8_pack_lh_config();
+  ASSERT_NE(pack_lh_config, nullptr);
+
+  xnnpack::fill_uniform_random_bits(a.data(), a.size(), rng);
+  xnnpack::fill_uniform_random_bits(b.data(), b.size(), rng);
+  std::generate(bias.begin(), bias.end(), std::ref(i32rng));
+
+  const size_t input_packed_size =
+      pack_lh_config->size_fn(m(), k2, mr_packed(), kr(), sr());
+  xnnpack::Buffer<int8_t> input_packed(input_packed_size);
+  pack_lh_config->pack_lh_fn(m(), k2, mr_packed(), kr(), sr(),
+                             /*m_idx_start=*/0, a.data(),
+                             /*lhs_stride=*/k2 * sizeof(int8_t),
+                             input_packed.data());
+
+  std::fill(acc.begin(), acc.end(), 0);
+  for (size_t m_index = 0; m_index < m(); m_index++) {
+    for (size_t n_index = 0; n_index < n(); n_index++) {
+      for (size_t k_index = 0; k_index < k2; k_index++) {
+        const size_t nb_index = (n_index * k2 + k_index) / 2;
+        int32_t bv = static_cast<int32_t>(
+            (k_index % 2 == 0) ? (b[nb_index] & UINT8_C(0xF))
+                               : (b[nb_index] >> 4));
+        if (b_zero_point() == 0) {
+          bv = (bv ^ 8) - 8;
+        } else {
+          bv -= b_zero_point();
+        }
+        acc[m_index * n() + n_index] +=
+            (static_cast<int32_t>(a[m_index * k2 + k_index]) -
+             static_cast<int32_t>(a_zero_point() - 0x80)) *
+            bv;
+      }
+      acc[m_index * n() + n_index] += bias[n_index];
+    }
+  }
+
+  int32_t accumulated_min = acc[0];
+  int32_t accumulated_max = acc[0];
+  for (size_t i = 0; i < acc.size(); i++) {
+    accumulated_min = std::min(accumulated_min, acc[i]);
+    accumulated_max = std::max(accumulated_max, acc[i]);
+  }
+  const uint32_t accumulated_range =
+      static_cast<uint32_t>(accumulated_max - accumulated_min);
+  const float c_scale = accumulated_range >= 256
+                            ? static_cast<double>(accumulated_range) / 255.0
+                            : 256.0 / 255;
+  const float requantization_scale = 1.0f / c_scale;
+  const xnnpack::Buffer<float> requantization_scale_buffer(
+      n(), requantization_scale);
+
+  struct xnn_qs8_qc4w_packing_params params;
+  params.input_zero_point = static_cast<int8_t>(a_zero_point() - 0x80);
+  params.kernel_zero_point = b_zero_point();
+  pack(/*flags=*/0, &gemm_config, k2, n(),
+       /*groups=*/1, /*unused_block_size=*/0,
+       /*k_stride=*/k2,
+       /*accumulator_init=*/bias.data(),
+       /*weights=*/b.data(),
+       /*int_extra_data0_fn=*/nullptr,
+       /*extra_data0=*/requantization_scale_buffer.data(),
+       /*extra_data0_size=*/sizeof(float),
+       /*init_extra_data1_fn=*/nullptr,
+       /*extra_data1=*/nullptr,
+       /*extra_data1_size=*/0,
+       /*packed_weights_ptr=*/packed_w.data(), &params);
+
+  const int8_t c_zero_point = -1;
+  union xnn_qs8_qc8w_conv_minmax_params minmax_params;
+  init_minmax_params(&minmax_params, c_zero_point,
+                     static_cast<int8_t>(qmin() - 0x80),
+                     static_cast<int8_t>(qmax() - 0x80));
+
+  gemm(m(), n(), k2, input_packed.data(), packed_w.data(), c.data(),
+       cm_stride() * sizeof(int8_t), sizeof(int8_t), &minmax_params);
+
+  for (size_t m_index = 0; m_index < m(); m_index++) {
+    for (size_t n_index = 0; n_index < n(); n_index++) {
+      c_ref[m_index * n() + n_index] = requantize(
+          acc[m_index * n() + n_index], requantization_scale, c_zero_point,
+          static_cast<int8_t>(qmin() - 0x80),
+          static_cast<int8_t>(qmax() - 0x80));
+    }
+  }
+
+  for (size_t i = 0; i < m(); i++) {
+    for (size_t j = 0; j < n(); j++) {
+      const size_t idx = i * cm_stride() + j;
+      ASSERT_LE(static_cast<int32_t>(c[idx]),
+                static_cast<int32_t>(qmax()) - 0x80);
+      ASSERT_GE(static_cast<int32_t>(c[idx]),
+                static_cast<int32_t>(qmin()) - 0x80);
+      ASSERT_EQ(static_cast<int32_t>(c[idx]),
+                static_cast<int32_t>(c_ref[i * n() + j]))
+          << "at " << i << ", " << j
+          << ": reference = " << static_cast<int32_t>(c_ref[i * n() + j])
+          << " (accumulator = " << acc[i * n() + j]
+          << "), optimized = " << static_cast<int32_t>(c[idx])
+          << ", Mr x Nr x Kr = " << mr() << " x " << nr() << " x " << kr()
+          << ", M x N x K = " << m() << " x " << n() << " x " << k2
+          << ", requantization scale = " << requantization_scale
           << ", output zero point = " << static_cast<int32_t>(c_zero_point);
     }
   }

@@ -44,7 +44,12 @@ class TabModelObserverJniBridge {
 
   // The following functions are called by JNI.
 
-  void DidSelectTab(JNIEnv* env, TabAndroid* tab, int type, int last_id);
+  void DidSelectTab(JNIEnv* env, TabAndroid* tab);
+
+  void WillCloseTabs(JNIEnv* env,
+                     const std::vector<TabAndroid*>& tabs,
+                     bool is_all_tabs,
+                     bool allow_undo);
 
   void WillCloseTab(JNIEnv* env, TabAndroid* tab);
 
@@ -56,7 +61,11 @@ class TabModelObserverJniBridge {
                                      const std::vector<TabAndroid*>& tabs,
                                      bool can_restore);
 
-  void WillAddTab(JNIEnv* env, TabAndroid* tab, int type);
+  void OnTabCloseCommitted(JNIEnv* env,
+                           const std::vector<TabAndroid*>& tabs,
+                           bool is_all_tabs,
+                           bool can_restore,
+                           int source);
 
   void DidAddTab(JNIEnv* env, TabAndroid* tab, int type, int index);
 
@@ -86,9 +95,12 @@ class TabModelObserverJniBridge {
 
   void OnTabGroupRemoving(JNIEnv* env, base::Token group_id);
 
-  void OnTabGroupMoved(JNIEnv* env, base::Token group_id, int old_index);
+  void OnTabGroupMoved(JNIEnv* env, base::Token group_id);
 
   void OnTabGroupVisualsChanged(JNIEnv* env, base::Token group_id);
+
+  void OnWillActiveStateChange(JNIEnv* env, TabModel* tab_model, bool active);
+  void OnDidActiveStateChange(JNIEnv* env, TabModel* tab_model, bool active);
 
   void AddObserver(TabModelObserver* observer);
   void AddTabListInterfaceObserver(TabListInterfaceObserver* observer);

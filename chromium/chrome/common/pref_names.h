@@ -138,6 +138,9 @@ inline constexpr char kImportantSitesDialogHistory[] = "important_sites_dialog";
 // This is the profile creation time.
 inline constexpr char kProfileCreationTime[] = "profile.creation_time";
 
+// Preference which stores randomly generated profile ID for LOM.
+inline constexpr char kLomProfileId[] = "private_metrics.lom.profile_id";
+
 #if BUILDFLAG(IS_WIN)
 // This is a timestamp of the last time this profile was reset by a third party
 // tool. On Windows, a third party tool may set a registry value that will be
@@ -744,6 +747,11 @@ inline constexpr char kPinExtensionsMenuButton[] =
 // extension + named command pair.
 inline constexpr char kExtensionCommands[] = "extensions.commands";
 
+// Boolean pref indicating whether native UI extension review prompts are
+// allowed by enterprise policy.
+inline constexpr char kExtensionReviewPromptsAllowed[] =
+    "extensions.review_prompts_allowed";
+
 // Whether Chrome should use its internal PDF viewer or not.
 inline constexpr char kPluginsAlwaysOpenPdfExternally[] =
     "plugins.always_open_pdf_externally";
@@ -1098,15 +1106,6 @@ inline constexpr char kGCMProductCategoryForSubtypes[] =
 // Whether a user is allowed to use Easy Unlock.
 inline constexpr char kEasyUnlockAllowed[] = "easy_unlock.allowed";
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
-// Used to indicate whether or not the toolbar redesign bubble has been shown
-// and acknowledged, and the last time the bubble was shown.
-inline constexpr char kToolbarIconSurfacingBubbleAcknowledged[] =
-    "toolbar_icon_surfacing_bubble_acknowledged";
-inline constexpr char kToolbarIconSurfacingBubbleLastShowTime[] =
-    "toolbar_icon_surfacing_bubble_show_time";
-#endif
-
 // Define the IP handling policy override that WebRTC should follow. When not
 // set, it defaults to "default".
 inline constexpr char kWebRTCIPHandlingPolicy[] = "webrtc.ip_handling_policy";
@@ -1183,6 +1182,15 @@ inline constexpr char kDataUrlInSvgUseEnabled[] =
 inline constexpr char kPartitionedBlobUrlUsage[] =
     "profile.content_settings.partitioned_blob_url_usage";
 
+// Boolean indicating that the user dismissed the XSLT deprecation warning
+// banner with the "don't show this again" checkbox checked.
+// TODO(crbug.com/560233256): This pref is temporary, and is only required
+// before XSLT is disabled by default in M158. It can be removed in M158, or
+// whenever XSLT is disabled by default (other than for origin trials and
+// enterprise policy).
+inline constexpr char kXSLTDeprecationBannerSuppressed[] =
+    "profile.xslt_deprecation_banner_suppressed";
+
 // Boolean value indicating if the Reduce Accept-Language feature should be
 // enabled. Defaults to network::features::kReduceAcceptLanguage field trial.
 inline constexpr char kReduceAcceptLanguageEnabled[] =
@@ -1240,12 +1248,10 @@ inline constexpr char kProjectsPanelPinnedToTabstrip[] =
 inline constexpr char kEverythingMenuPinnedToTabstrip[] =
     "everything_menu.pinned_to_tabstrip";
 
-// Boolean indicating whether the one-time migration for
-// kEverythingMenuPinnedToTabstrip has been completed. This sets the pinned
-// state for the button to true for users who have used vertical tab strip
-// before the migration happened.
-inline constexpr char kEverythingMenuPinnedToTabstripMigrationComplete[] =
-    "everything_menu.pinned_to_tabstrip_migration_complete";
+// Boolean determining whether the tab scroll buttons are pinned to the tab
+// strip.
+inline constexpr char kTabScrollButtonsPinnedToTabstrip[] =
+    "tab_scroll_buttons.pinned_to_tabstrip";
 
 // Boolean determining whether vertical tabs are enabled.
 inline constexpr char kVerticalTabsEnabled[] = "vertical_tabs.enabled";
@@ -1561,6 +1567,13 @@ inline constexpr char kRestartLastSessionOnShutdown[] =
 inline constexpr char kRestartInBackgroundOnShutdown[] =
     "restart.in.background.on.shutdown";
 
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// Timestamp of when the scheduled restart nudge dialog was last shown
+// to the user, used for nudge cooldown calculations.
+inline constexpr char kScheduledRestartLastNudgeTime[] =
+    "restart.scheduled_restart_last_nudge_time";
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
 #if !BUILDFLAG(IS_ANDROID)
 #if !BUILDFLAG(IS_CHROMEOS)
 // Boolean that specifies whether or not to show security warnings for some
@@ -1617,6 +1630,10 @@ inline constexpr char kNtpAndroidCustomBackgroundDict[] =
 // Boolean pref for whether the custom background is local to device.
 inline constexpr char kNtpAndroidCustomBackgroundLocalToDevice[] =
     "ntp.android_custom_background_local_to_device";
+
+// Dictionary pref for the selected Chrome color information.
+inline constexpr char kNtpAndroidChromeColorDict[] =
+    "ntp.android_chrome_color_dict";
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Keeps track of which sessions are collapsed in the Other Devices menu.
@@ -1681,9 +1698,6 @@ inline constexpr char kNtpCustomizeChromeIPHAutoOpened[] =
     "NewTabPage.CustomizeChromeIPHAutoOpened";
 // List keeping track of modules not allowed to show on New Tab Page.
 inline constexpr char kNtpHiddenModules[] = "NewTabPage.HiddenModules";
-// Time the Microsoft files module was last dismissed.
-inline constexpr char kNtpMicrosoftFilesModuleLastDismissedTime[] =
-    "NewTabPage.MicrosoftFilesModuleLastDismissedTime";
 // The next time file suggestions can be requested after hitting a throttling
 // error.
 inline constexpr char kNtpMicrosoftFilesModuleRetryAfterTime[] =
@@ -1708,8 +1722,6 @@ inline constexpr char kNtpOutlookCalendarLastAttachmentRequestSuccess[] =
 inline constexpr char kNtpOutlookCalendarLastAttachmentRequestTime[] =
     "NewTabPage.OutlookCalendar.LastAttachmentRequestTime";
 // Time the Outlook Calendar module was last dismissed.
-inline constexpr char kNtpOutlookCalendarLastDismissedTime[] =
-    "NewTabPage.OutlookCalendar.LastDismissedTime";
 // The next time a user's Outlook calendar data can be requested after hitting a
 // throttling error.
 inline constexpr char kNtpOutlookCalendarRetryAfterTime[] =
@@ -1717,10 +1729,6 @@ inline constexpr char kNtpOutlookCalendarRetryAfterTime[] =
 // Whether NTP Outlook Calendar module is visible.
 inline constexpr char kNtpOutlookModuleVisible[] =
     "NewTabPage.OutlookModuleVisible";
-// List of promos that the user has dismissed while on the NTP.
-inline constexpr char kNtpPromoBlocklist[] = "ntp.promo_blocklist";
-// Whether the promo is visible.
-inline constexpr char kNtpPromoVisible[] = "ntp.promo_visible";
 // Whether NTP Sharepoint module is visible.
 inline constexpr char kNtpSharepointModuleVisible[] =
     "NewTabPage.SharepointModuleVisible";
@@ -2075,6 +2083,11 @@ inline constexpr char kIsolatedWebAppInstallForceList[] =
 inline constexpr char kIsolatedWebAppUserInstallationEnabled[] =
     "profile.isolated_web_app.install.user_install_enabled";
 
+// Dictionary pref storing policy metadata for Kiosk Isolated Web Apps (IWAs) in
+// bundle cache.
+inline constexpr char kKioskIwaCachePolicyState[] =
+    "kiosk.isolated_web_app_cache_policy_state";
+
 // An integer pref that remembers how many force install initializations are
 // pending. If more than `kIsolatedWebAppForceInstallMaxRetryTreshold`
 // initializations are pending, the initialization is delayed for
@@ -2094,17 +2107,6 @@ inline constexpr char kAuthNegotiateDelegateByKdcPolicy[] =
 // Boolean that specifies whether NTLMv2 is enabled.
 inline constexpr char kNtlmV2Enabled[] = "auth.ntlm_v2_enabled";
 #endif  // BUILDFLAG(IS_POSIX)
-
-#if BUILDFLAG(IS_CHROMEOS)
-
-// Holds URL patterns that specify origins that will be allowed to call
-// `subApps.{add|remove|list}())` without prior user gesture and that will skip
-// the user dialog authorization.
-inline constexpr char
-    kSubAppsAPIsAllowedWithoutGestureAndAuthorizationForOrigins[] =
-        "profile.isolated_web_app.sub_apps_allowed_without_user_gesture_and_"
-        "authorization";
-#endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_WIN)
 // The integer value of the CloudAPAuthEnabled policy.
@@ -2482,6 +2484,11 @@ inline constexpr char kAppShortcutsVersion[] = "apps.shortcuts_version";
 // re-created.
 inline constexpr char kAppShortcutsArch[] = "apps.shortcuts_arch";
 
+// A string indicating the OS version under which app shortcuts have been
+// created. If this changes (e.g., due to updating macOS version), then all
+// app shortcuts will be re-created.
+inline constexpr char kAppShortcutsOsVersion[] = "apps.shortcuts_os_version";
+
 // This references a default content setting value which we expose through the
 // preferences extensions API and also used for migration of the old
 // |kEnableDRM| preference.
@@ -2557,11 +2564,6 @@ inline constexpr char kEchoCheckedOffers[] = "EchoCheckedOffers";
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 // Policy that indicates how to handle animated images.
 inline constexpr char kAnimationPolicy[] = "settings.a11y.animation_policy";
-
-// Boolean pref indicating whether extension DOM activity logging is enabled
-// for enterprise telemetry.
-inline constexpr char kExtensionDOMActivityLoggingEnabled[] =
-    "enterprise_reporting.extension_dom_activity_logging_enabled";
 
 // A list of URLs (for U2F) or domains (for webauthn) that automatically permit
 // direct attestation of a Security Key.
@@ -3265,6 +3267,11 @@ inline constexpr char kNonMilestoneUpdateToastVersion[] =
 // history entry that is donated to AppSearch.
 inline constexpr char kAuxiliarySearchLastDonatedHistoryEntryVisitTime[] =
     "auxiliary_search.last_donated_history_entry_visit_time";
+
+// Boolean pref indicating whether sharing browsing data with on-device
+// intelligence features is enabled.
+inline constexpr char kAuxiliarySearchBrowsingDataDonationEnabled[] =
+    "auxiliary_search.browsing_data_donation_enabled";
 
 // Boolean pref indicating whether the app rating prompt has been shown.
 inline constexpr char kAppRatingPromptShown[] = "app_rating_prompt_shown";

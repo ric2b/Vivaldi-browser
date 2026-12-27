@@ -10,9 +10,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/check_op.h"
+#include "base/containers/extend.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
 #include "base/feature_list.h"
@@ -53,6 +56,7 @@
 #include "ui/gfx/geometry/vector2d.h"
 #include "ui/gfx/geometry/vector2d_f.h"
 #include "ui/gfx/range/range.h"
+#include "url/gurl.h"
 
 #if BUILDFLAG(ENABLE_SCREEN_AI_SERVICE)
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -74,6 +78,8 @@ constexpr float k360DegreesInRadians = base::DegToRad(360.0f);
 
 constexpr float kPointsToPixels = static_cast<float>(printing::kPixelsPerInch) /
                                   static_cast<float>(printing::kPointsPerInch);
+
+constexpr float kFontSizeMinimumFactor = 3.0f;
 
 gfx::SizeF GetPageSizeInPoints(FPDF_PAGE page) {
   return gfx::SizeF(FPDF_GetPageWidthF(page), FPDF_GetPageHeightF(page));
@@ -220,25 +226,29 @@ bool FloatAtLeastHalf(float f1, float f2) {
   return ratio >= 0.5f;
 }
 
-bool IsRadioButtonOrCheckBox(int button_type) {
-  return button_type == FPDF_FORMFIELD_CHECKBOX ||
-         button_type == FPDF_FORMFIELD_RADIOBUTTON;
-}
-
 template <typename T>
 bool CompareTextRuns(const T& a, const T& b) {
   return a.text_range.index < b.text_range.index;
 }
 
-// Set text run style information based on the `text_object` associated with a
-// character of the text run.
-AccessibilityTextStyleInfo CalculateTextRunStyleInfo(
-    FPDF_PAGEOBJECT text_object) {
+// Set text run style information based on the text_object associated with the
+// given `text_page` at the given `char_index` of the text run.
+AccessibilityTextStyleInfo CalculateTextRunStyleInfo(FPDF_TEXTPAGE text_page,
+                                                     int char_index) {
   AccessibilityTextStyleInfo style_info;
-
   float font_size;
+  FPDF_PAGEOBJECT text_object = FPDFText_GetTextObject(text_page, char_index);
   if (FPDFTextObj_GetFontSize(text_object, &font_size)) {
-    style_info.font_size = font_size;
+    FS_MATRIX matrix;
+    if (::features::IsPdfAccessibilityHeuristicEnhancementsEnabled() &&
+        FPDFText_GetMatrix(text_page, char_index, &matrix)) {
+      // Scale the font size with the font matrix to get a more accurate size.
+      // Font size is based only on the vertical height, which corresponds to
+      // c & d in the matrix.
+      style_info.font_size = font_size * std::hypot(matrix.c, matrix.d);
+    } else {
+      style_info.font_size = font_size;
+    }
   }
 
   FPDF_FONT font = FPDFTextObj_GetFont(text_object);
@@ -259,12 +269,9 @@ AccessibilityTextStyleInfo CalculateTextRunStyleInfo(
     style_info.is_italic = (font_flags & kFlagItalic);
   }
 
-  // Bold text is considered bold when greater than or equal to 700.
-  constexpr int kStandardBoldValue = 700;
   int font_weight = FPDFFont_GetWeight(font);
   if (font_weight != -1) {
     style_info.font_weight = font_weight;
-    style_info.is_bold = style_info.font_weight >= kStandardBoldValue;
   }
 
   unsigned int fill_r;
@@ -299,14 +306,15 @@ AccessibilityTextStyleInfo CalculateTextRunStyleInfo(
   return style_info;
 }
 
-// Returns true if the `text_object` associated with a given character has the
-// same text style as the text run. `is_searchified` indicates that the text
-// and style are from searchify.
-bool AreTextStyleEqual(FPDF_PAGEOBJECT text_object,
+// Returns true if the text_object on the given `text_page` at the given
+// `char_index` has the same text style as the text run. `is_searchified`
+// indicates that the text and style are from searchify.
+bool AreTextStyleEqual(FPDF_TEXTPAGE text_page,
+                       int char_index,
                        const AccessibilityTextStyleInfo& style,
                        bool is_searchified) {
   AccessibilityTextStyleInfo char_style =
-      CalculateTextRunStyleInfo(text_object);
+      CalculateTextRunStyleInfo(text_page, char_index);
 
   // Font size of the searchify text is set based on the height of the bounding
   // box around each word. Therefore the font size depends on whether that word
@@ -324,8 +332,7 @@ bool AreTextStyleEqual(FPDF_PAGEOBJECT text_object,
          char_style.render_mode == style.render_mode &&
          char_style.fill_color == style.fill_color &&
          char_style.stroke_color == style.stroke_color &&
-         char_style.is_italic == style.is_italic &&
-         char_style.is_bold == style.is_bold;
+         char_style.is_italic == style.is_italic;
 }
 
 gfx::RectF GetRotatedRectF(PageRotation rotation,
@@ -427,6 +434,17 @@ std::vector<UnassociatedTextRunRange> FindUnassociatedTextRunRanges(
   return ranges;
 }
 
+// Returns the range of page text that a link covers, given the link's
+// `start_char_index` and `char_count`. Returns an empty range if the link is
+// not over any text. A link that is over text always covers at least one
+// character, so the returned range is never empty in that case.
+gfx::Range GetLinkTextRange(int32_t start_char_index, int32_t char_count) {
+  if (start_char_index < 0 || char_count <= 0) {
+    return gfx::Range();
+  }
+  return gfx::Range(start_char_index, start_char_index + char_count);
+}
+
 }  // namespace
 
 PDFiumPage::LinkTarget::LinkTarget() : page(-1) {}
@@ -437,8 +455,6 @@ PDFiumPage::LinkTarget::~LinkTarget() = default;
 
 PDFiumPage::PDFiumPage(PDFiumEngine* engine, uint32_t i)
     : engine_(engine), index_(i) {}
-
-PDFiumPage::PDFiumPage(PDFiumPage&& that) = default;
 
 PDFiumPage::~PDFiumPage() {
   DCHECK_EQ(0, preventing_page_unload_count_);
@@ -496,6 +512,18 @@ FPDF_TEXTPAGE PDFiumPage::GetTextPage() {
 void PDFiumPage::ReloadTextPage() {
   CHECK_EQ(preventing_text_page_unload_count_, 0);
   text_page_.reset();
+
+  // Reset cached state that depends on `text_page_`.
+  calculated_text_runs_ = false;
+  text_runs_.clear();
+  marked_content_id_to_text_runs_map_.clear();
+  associated_text_run_indices_.clear();
+  calculated_links_ = false;
+  links_.clear();
+  calculated_annotations_ = false;
+  highlights_.clear();
+  calculated_page_object_text_run_breaks_ = false;
+  page_object_text_run_breaks_.clear();
   GetTextPage();
 }
 
@@ -870,8 +898,13 @@ std::optional<AccessibilityTextRunInfo> PDFiumPage::GetTextRunInfoAt(
   // start index of 0 and char index bounds have already been checked.
   CHECK(it != text_runs_.begin());
 
-  // The previous text run will include `char_index`.
-  return *std::prev(it);
+  // The previous text run will include `char_index`. Verify that `char_index`
+  // is within the text run's range, which would fail if `text_runs_` is out of
+  // sync with `text_page_`.
+  auto prev_it = std::prev(it);
+  CHECK_LT(static_cast<uint32_t>(char_index),
+           prev_it->start_index + prev_it->len);
+  return *prev_it;
 }
 
 std::vector<AccessibilityLinkInfo> PDFiumPage::GetLinkInfo() {
@@ -994,35 +1027,6 @@ std::vector<AccessibilityHighlightInfo> PDFiumPage::GetHighlightInfo() {
   std::sort(highlight_info.begin(), highlight_info.end(),
             CompareTextRuns<AccessibilityHighlightInfo>);
   return highlight_info;
-}
-
-std::vector<AccessibilityTextFieldInfo> PDFiumPage::GetTextFieldInfo() {
-  std::vector<AccessibilityTextFieldInfo> text_field_info;
-  if (!available_)
-    return text_field_info;
-
-  CalculateTextRuns();
-  PopulateAnnotations();
-
-  text_field_info.reserve(text_fields_.size());
-  for (size_t i = 0; i < text_fields_.size(); ++i) {
-    const TextField& text_field = text_fields_[i];
-    AccessibilityTextFieldInfo cur_info;
-    cur_info.name = text_field.name;
-    cur_info.value = text_field.value;
-    cur_info.index_in_page = i;
-    cur_info.is_read_only = !!(text_field.flags & FPDF_FORMFLAG_READONLY);
-    cur_info.is_required = !!(text_field.flags & FPDF_FORMFLAG_REQUIRED);
-    cur_info.is_password = !!(text_field.flags & FPDF_FORMFLAG_TEXT_PASSWORD);
-    // TODO(crbug.com/40661774): Update text run index to nearest text run to
-    // text field bounds.
-    cur_info.text_run_index = text_runs_.size();
-    cur_info.bounds = gfx::RectF(
-        text_field.bounding_rect.x(), text_field.bounding_rect.y(),
-        text_field.bounding_rect.width(), text_field.bounding_rect.height());
-    text_field_info.push_back(std::move(cur_info));
-  }
-  return text_field_info;
 }
 
 PDFiumPage::Area PDFiumPage::GetLinkTargetAtIndex(int link_index,
@@ -1322,9 +1326,7 @@ AccessibilityTextRunInfo PDFiumPage::CalculateTextRunInfoAt(
 
   uint32_t char_index = actual_start_char_index;
 
-  // Set text run's style info from the first character of the text run.
-  FPDF_PAGEOBJECT text_object = FPDFText_GetTextObject(text_page, char_index);
-  info.style = CalculateTextRunStyleInfo(text_object);
+  info.style = CalculateTextRunStyleInfo(text_page, char_index);
 
   gfx::RectF start_char_rect =
       GetFloatCharRectInPixels(page, text_page, char_index);
@@ -1335,12 +1337,7 @@ AccessibilityTextRunInfo PDFiumPage::CalculateTextRunInfoAt(
   // Without it, if a text run starts with a '.', its small bounding box could
   // lead to a break in the text run after only one space. Ex: ". Hello World"
   // would be split in two runs: "." and "Hello World".
-  float font_size_minimum;
-  if (FPDFTextObj_GetFontSize(text_object, &font_size_minimum)) {
-    font_size_minimum /= 3.0f;
-  } else {
-    font_size_minimum = 0.0f;
-  }
+  float font_size_minimum = info.style.font_size / kFontSizeMinimumFactor;
   gfx::SizeF avg_char_size(font_size_minimum, font_size_minimum);
   int non_whitespace_chars_count = 1;
   AddCharSizeToAverageCharSize(start_char_rect.size(), &avg_char_size,
@@ -1376,6 +1373,9 @@ AccessibilityTextRunInfo PDFiumPage::CalculateTextRunInfoAt(
   float character_distance_break_threshold_ratio =
       info.is_searchified ? 5.0f : 2.5f;
 
+  FPDF_PAGEOBJECT text_object =
+      FPDFText_GetTextObject(text_page, actual_start_char_index);
+
   // Continue adding characters until heuristics indicate we should end the text
   // run.
   while (char_index < chars_count) {
@@ -1397,7 +1397,7 @@ AccessibilityTextRunInfo PDFiumPage::CalculateTextRunInfoAt(
       FPDF_PAGEOBJECT current_text_object =
           FPDFText_GetTextObject(text_page, char_index);
       if (current_text_object != text_object &&
-          !AreTextStyleEqual(current_text_object, info.style,
+          !AreTextStyleEqual(text_page, char_index, info.style,
                              info.is_searchified)) {
         break;
       }
@@ -1576,12 +1576,14 @@ void PDFiumPage::PopulateAnnotationLinks() {
   int start_pos = 0;
   FPDF_LINK link_annot;
   FPDF_PAGE page = GetPage();
+  // Make sure `page` stays valid for the duration of the loop.
+  ScopedPageUnloadPreventer scoped_unload_preventer(this);
+  // Collect the annotation links separately, since a single annotation link
+  // may wrap across multiple lines and thus be enumerated as several links
+  // with the same URL. Appending them to `links_` only after all the
+  // deletions below prevents one of them from erasing another.
+  std::vector<Link> annotation_links;
   while (FPDFLink_Enumerate(page, &start_pos, &link_annot)) {
-    Link link;
-    Area area = GetLinkTarget(link_annot, &link.target);
-    if (area == NONSELECTABLE_AREA)
-      continue;
-
     PdfRect link_rect;
     if (!FPDFLink_GetAnnotRect(link_annot, &FsRectFFromPdfRect(link_rect))) {
       continue;
@@ -1591,6 +1593,7 @@ void PDFiumPage::PopulateAnnotationLinks() {
     // flipped. Swap the coordinates before further processing.
     link_rect.Normalize();
 
+    Link link;
     int quad_point_count = FPDFLink_CountQuadPoints(link_annot);
     // Calculate the bounds of link using the quad points data.
     // If quad points for link is not present then use
@@ -1611,13 +1614,54 @@ void PDFiumPage::PopulateAnnotationLinks() {
                                                  PageOrientation::kOriginal));
     }
 
+    // WARNING: Do not use `link_annot` after this call. It may have been
+    // invalidated.
+    Area area = GetLinkTarget(link_annot, &link.target);
+    if (area == NONSELECTABLE_AREA) {
+      // It is unfortunate that all the work above may get thrown away due to
+      // how `link_annot` access have to be arranged to be safe.
+      continue;
+    }
+
     // Calculate underlying text range of link.
     GetUnderlyingTextRangeForRect(
         gfx::RectF(link_rect.left(), link_rect.bottom(), link_rect.width(),
                    link_rect.height()),
         &link.start_char_index, &link.char_count);
-    links_.emplace_back(link);
+
+    // Remove web links that this annotation link already covers, so the same
+    // URL does not appear twice. Compare the character ranges with an overlap
+    // test rather than for equality, since the annotation range is derived
+    // geometrically from the annotation rect and need not match the range the
+    // text scanner produced for the web link.
+    if (::features::IsPdfAccessibilityHeuristicEnhancementsEnabled() &&
+        !link.target.url.empty()) {
+      const gfx::Range annot_text_range =
+          GetLinkTextRange(link.start_char_index, link.char_count);
+      if (!annot_text_range.is_empty()) {
+        // Compare the URLs as GURLs, not as strings, so that two spellings of
+        // the same destination still count as duplicates. The web link's URL
+        // comes from the page text, while the annotation's URL comes from its
+        // /URI entry, and the two don't always agree character for character.
+        // e.g. text that reads "http://example.com" paired with an annotation
+        // pointing at "http://example.com/".
+        const GURL annot_url(link.target.url);
+        auto is_duplicate_web_link = [&annot_text_range,
+                                      &annot_url](const Link& web_link) {
+          const gfx::Range web_text_range =
+              GetLinkTextRange(web_link.start_char_index, web_link.char_count);
+          return !web_text_range.is_empty() &&
+                 web_text_range.Intersects(annot_text_range) &&
+                 GURL(web_link.target.url) == annot_url;
+        };
+        std::erase_if(links_, is_duplicate_web_link);
+      }
+    }
+
+    annotation_links.emplace_back(std::move(link));
   }
+
+  base::Extend(links_, std::move(annotation_links));
 }
 
 void PDFiumPage::CalculateImages() {
@@ -1742,10 +1786,6 @@ void PDFiumPage::PopulateAnnotations() {
         PopulateHighlight(annot.get());
         break;
       }
-      case FPDF_ANNOT_WIDGET: {
-        PopulateFormField(annot.get());
-        break;
-      }
       default:
         break;
     }
@@ -1797,122 +1837,6 @@ void PDFiumPage::PopulateHighlight(FPDF_ANNOTATION annot) {
       /*check_expected_size=*/true));
 
   highlights_.push_back(std::move(highlight));
-}
-
-void PDFiumPage::PopulateTextField(FPDF_ANNOTATION annot) {
-  DCHECK(annot);
-  FPDF_FORMHANDLE form_handle = engine_->form();
-  DCHECK_EQ(FPDFAnnot_GetFormFieldType(form_handle, annot),
-            FPDF_FORMFIELD_TEXTFIELD);
-
-  TextField text_field;
-  if (!PopulateFormFieldProperties(annot, &text_field))
-    return;
-
-  text_field.value = base::UTF16ToUTF8(CallPDFiumWideStringBufferApi(
-      base::BindRepeating(&FPDFAnnot_GetFormFieldValue, form_handle, annot),
-      /*check_expected_size=*/true));
-  text_fields_.push_back(std::move(text_field));
-}
-
-void PDFiumPage::PopulateChoiceField(FPDF_ANNOTATION annot) {
-  DCHECK(annot);
-  FPDF_FORMHANDLE form_handle = engine_->form();
-  int form_field_type = FPDFAnnot_GetFormFieldType(form_handle, annot);
-  DCHECK(form_field_type == FPDF_FORMFIELD_LISTBOX ||
-         form_field_type == FPDF_FORMFIELD_COMBOBOX);
-
-  ChoiceField choice_field;
-  if (!PopulateFormFieldProperties(annot, &choice_field))
-    return;
-
-  int options_count = FPDFAnnot_GetOptionCount(form_handle, annot);
-  if (options_count < 0)
-    return;
-
-  choice_field.options.resize(options_count);
-  for (int i = 0; i < options_count; ++i) {
-    choice_field.options[i].name =
-        base::UTF16ToUTF8(CallPDFiumWideStringBufferApi(
-            base::BindRepeating(&FPDFAnnot_GetOptionLabel, form_handle, annot,
-                                i),
-            /*check_expected_size=*/true));
-    choice_field.options[i].is_selected =
-        FPDFAnnot_IsOptionSelected(form_handle, annot, i);
-  }
-  choice_fields_.push_back(std::move(choice_field));
-}
-
-void PDFiumPage::PopulateButton(FPDF_ANNOTATION annot) {
-  DCHECK(annot);
-  FPDF_FORMHANDLE form_handle = engine_->form();
-  int button_type = FPDFAnnot_GetFormFieldType(form_handle, annot);
-  DCHECK(button_type == FPDF_FORMFIELD_PUSHBUTTON ||
-         IsRadioButtonOrCheckBox(button_type));
-
-  Button button;
-  if (!PopulateFormFieldProperties(annot, &button))
-    return;
-
-  button.type = button_type;
-  if (IsRadioButtonOrCheckBox(button_type)) {
-    button.control_count = FPDFAnnot_GetFormControlCount(form_handle, annot);
-    if (button.control_count <= 0)
-      return;
-
-    button.control_index = FPDFAnnot_GetFormControlIndex(form_handle, annot);
-    button.value = base::UTF16ToUTF8(CallPDFiumWideStringBufferApi(
-        base::BindRepeating(&FPDFAnnot_GetFormFieldExportValue, form_handle,
-                            annot),
-        /*check_expected_size=*/true));
-    button.is_checked = FPDFAnnot_IsChecked(form_handle, annot);
-  }
-  buttons_.push_back(std::move(button));
-}
-
-void PDFiumPage::PopulateFormField(FPDF_ANNOTATION annot) {
-  DCHECK_EQ(FPDFAnnot_GetSubtype(annot), FPDF_ANNOT_WIDGET);
-  int form_field_type = FPDFAnnot_GetFormFieldType(engine_->form(), annot);
-
-  // TODO(crbug.com/40661774): Populate other types of form fields too.
-  switch (form_field_type) {
-    case FPDF_FORMFIELD_PUSHBUTTON:
-    case FPDF_FORMFIELD_CHECKBOX:
-    case FPDF_FORMFIELD_RADIOBUTTON: {
-      PopulateButton(annot);
-      break;
-    }
-    case FPDF_FORMFIELD_COMBOBOX:
-    case FPDF_FORMFIELD_LISTBOX: {
-      PopulateChoiceField(annot);
-      break;
-    }
-    case FPDF_FORMFIELD_TEXTFIELD: {
-      PopulateTextField(annot);
-      break;
-    }
-    default:
-      break;
-  }
-}
-
-bool PDFiumPage::PopulateFormFieldProperties(FPDF_ANNOTATION annot,
-                                             FormField* form_field) {
-  DCHECK(annot);
-  const std::optional<PdfRect> maybe_rect = GetAnnotRect(annot);
-  if (!maybe_rect.has_value()) {
-    return false;
-  }
-
-  // We use the bounding box of the form field as the bounding rect.
-  form_field->bounding_rect = PageToScreen(
-      gfx::Point(), 1.0, maybe_rect.value(), PageOrientation::kOriginal);
-  FPDF_FORMHANDLE form_handle = engine_->form();
-  form_field->name = base::UTF16ToUTF8(CallPDFiumWideStringBufferApi(
-      base::BindRepeating(&FPDFAnnot_GetFormFieldName, form_handle, annot),
-      /*check_expected_size=*/true));
-  form_field->flags = FPDFAnnot_GetFormFieldFlags(form_handle, annot);
-  return true;
 }
 
 bool PDFiumPage::GetUnderlyingTextRangeForRect(const gfx::RectF& rect,
@@ -2156,36 +2080,5 @@ PDFiumPage::Highlight::Highlight() = default;
 PDFiumPage::Highlight::Highlight(const Highlight& that) = default;
 
 PDFiumPage::Highlight::~Highlight() = default;
-
-PDFiumPage::FormField::FormField() = default;
-
-PDFiumPage::FormField::FormField(const FormField& that) = default;
-
-PDFiumPage::FormField::~FormField() = default;
-
-PDFiumPage::TextField::TextField() = default;
-
-PDFiumPage::TextField::TextField(const TextField& that) = default;
-
-PDFiumPage::TextField::~TextField() = default;
-
-PDFiumPage::ChoiceFieldOption::ChoiceFieldOption() = default;
-
-PDFiumPage::ChoiceFieldOption::ChoiceFieldOption(
-    const ChoiceFieldOption& that) = default;
-
-PDFiumPage::ChoiceFieldOption::~ChoiceFieldOption() = default;
-
-PDFiumPage::ChoiceField::ChoiceField() = default;
-
-PDFiumPage::ChoiceField::ChoiceField(const ChoiceField& that) = default;
-
-PDFiumPage::ChoiceField::~ChoiceField() = default;
-
-PDFiumPage::Button::Button() = default;
-
-PDFiumPage::Button::Button(const Button& that) = default;
-
-PDFiumPage::Button::~Button() = default;
 
 }  // namespace chrome_pdf

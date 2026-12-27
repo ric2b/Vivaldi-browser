@@ -29,6 +29,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.test.espresso.Espresso;
+import androidx.test.espresso.NoMatchingViewException;
 import androidx.test.filters.SmallTest;
 
 import org.junit.After;
@@ -68,7 +69,10 @@ import java.util.concurrent.atomic.AtomicReference;
 // TODO(crbug.com/447076444): Enable Keyboard Accessory revamp flag
 @RunWith(ChromeJUnit4ClassRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
-@DisableFeatures({ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_KEYBOARD_ACCESSORY_REVAMP})
+@DisableFeatures({
+    ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_KEYBOARD_ACCESSORY_REVAMP,
+    ChromeFeatureList.AUTOFILL_ANDROID_DESKTOP_SUPPRESS_ACCESSORY_ON_EMPTY
+})
 @Batch(Batch.PER_CLASS)
 public class ManualFillingIntegrationTest {
     @Rule
@@ -212,10 +216,7 @@ public class ManualFillingIntegrationTest {
                                         R.string.password_accessory_sheet_toggle)));
         mHelper.waitForKeyboardToDisappear();
         whenDisplayed(withChild(withId(R.id.keyboard_accessory_sheet_frame)))
-                .check(
-                        (view, e) -> {
-                            accessorySheetView.set(view);
-                        });
+                .check((View view, NoMatchingViewException _) -> accessorySheetView.set(view));
 
         mHelper.focusPasswordField();
         mHelper.waitForKeyboardAccessoryToBeShown();
@@ -342,9 +343,7 @@ public class ManualFillingIntegrationTest {
 
         // Simulate backgrounding the main activity.
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mActivityTestRule.getActivity().onPauseWithNative();
-                });
+                () -> mActivityTestRule.getActivity().onPauseWithNative());
 
         // This should completely dismiss any input method.
         mHelper.waitForKeyboardToDisappear();
@@ -353,9 +352,7 @@ public class ManualFillingIntegrationTest {
 
         // Simulate foregrounding the main activity.
         ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    mActivityTestRule.getActivity().onResumeWithNative();
-                });
+                () -> mActivityTestRule.getActivity().onResumeWithNative());
 
         // Clicking the field should bring the accessory back up.
         mHelper.focusPasswordField();

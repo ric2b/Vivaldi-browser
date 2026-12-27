@@ -27,12 +27,12 @@ const UIStrings = {
    * @description Text shown to the user in Settings. ‘This setting' refers
    * to a checkbox that is disabled.
    */
-  syncDisabled: 'To turn this setting on, you must enable Chrome sync.',
+  syncDisabled: 'To turn this setting on, you must enable Chrome sync',
   /**
    * @description Text shown to the user in Settings. Explains why the checkbox
    * for saving DevTools settings to the user's Google account is inactive.
    */
-  preferencesSyncDisabled: 'You need to first enable saving `Chrome` settings in your `Google` account.',
+  preferencesSyncDisabled: 'You need to first enable saving `Chrome` settings in your `Google` account',
   /**
    * @description Label for the account email address. Shown in DevTools Settings in
    * front of the email address currently used for Chrome Sync.
@@ -42,7 +42,7 @@ const UIStrings = {
    * @description Label for the account settings. Shown in DevTools Settings when
    * the user is not logged in to Chrome.
    */
-  notSignedIn: 'You’re not signed in to Chrome.',
+  notSignedIn: 'You’re not signed in to Chrome',
   /**
    * @description Label for the Google Developer Program profile status that corresponds to
    * the standard plan (no subscription).
@@ -123,7 +123,7 @@ const DEFAULT_VIEW = (input: ViewInput, output: ViewOutput, target: HTMLElement)
     return html`
       <div class="setting-checkbox-container">
         <setting-checkbox class="setting-checkbox"
-          .data=${{ setting: input.syncSetting } as SettingsComponents.SettingCheckbox.SettingCheckboxData}>
+          .data=${{ setting: input.syncSetting, disabled: input.checkboxDisabled } as SettingsComponents.SettingCheckbox.SettingCheckboxData}>
         </setting-checkbox>
         ${input.warningType ? html`
           <devtools-button
@@ -253,6 +253,7 @@ export interface SyncSectionData {
 export interface ViewInput {
   syncInfo: Host.InspectorFrontendHostAPI.SyncInformation;
   syncSetting: Common.Settings.Setting<boolean>;
+  checkboxDisabled: boolean;
   receiveBadgesSetting?: Common.Settings.Setting<boolean>;
   isEligibleToCreateGdpProfile: boolean;
   gdpProfile?: Host.GdpClient.Profile;
@@ -277,7 +278,7 @@ export class SyncSection extends UI.Widget.Widget {
   constructor(element?: HTMLElement, view: View = DEFAULT_VIEW) {
     super(element);
     this.#view = view;
-    this.#receiveBadgesSetting = Common.Settings.Settings.instance().moduleSetting('receive-gdp-badges');
+    this.#receiveBadgesSetting = Common.Settings.Settings.instance().resolve(Badges.receiveGdpBadgesSettingDescriptor);
     this.#syncSetting =
         Common.Settings.Settings.instance().moduleSetting('sync-preferences') as Common.Settings.Setting<boolean>;
   }
@@ -304,10 +305,7 @@ export class SyncSection extends UI.Widget.Widget {
   }
 
   override performUpdate(): void {
-    // TODO: this should not probably happen in render, instead, the setting
-    // should be disabled.
     const checkboxDisabled = !this.#syncInfo.isSyncActive || !this.#syncInfo.arePreferencesSynced;
-    this.#syncSetting?.setDisabled(checkboxDisabled);
 
     let warningType: WarningType|undefined;
     if (!this.#syncInfo.isSyncActive) {
@@ -319,6 +317,7 @@ export class SyncSection extends UI.Widget.Widget {
     const viewInput: ViewInput = {
       syncInfo: this.#syncInfo,
       syncSetting: this.#syncSetting,
+      checkboxDisabled,
       receiveBadgesSetting: this.#receiveBadgesSetting,
       gdpProfile: this.#gdpProfile,
       isEligibleToCreateGdpProfile: Host.GdpClient.isGdpProfilesAvailable() && this.#isEligibleToCreateGdpProfile,

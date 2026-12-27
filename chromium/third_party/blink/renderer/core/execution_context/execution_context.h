@@ -30,6 +30,7 @@
 
 #include <memory>
 
+#include "base/memory/raw_ptr.h"
 #include "base/notreached.h"
 #include "net/storage_access_api/status.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
@@ -173,8 +174,6 @@ class CORE_EXPORT ExecutionContext : public Supplementable<ExecutionContext>,
 
   virtual bool IsContextThread() const { return true; }
 
-  virtual bool ShouldInstallV8Extensions() const { return false; }
-
   virtual void MaybeRecordNetworkRequestUrlForPushEvents(const KURL& url) {}
   virtual void MaybeRecordFetchError(int net_error_code,
                                      const FetchRequestData* request_data) {}
@@ -315,6 +314,16 @@ class CORE_EXPORT ExecutionContext : public Supplementable<ExecutionContext>,
   }
   void SetPolicyContainer(std::unique_ptr<PolicyContainer> container);
   std::unique_ptr<PolicyContainer> TakePolicyContainer();
+
+  // Called when the `policy_container_`'s PolicyContainerPolicies change. The
+  // `initiator_state_token` passed to this function is the same passed to the
+  // `policy_container_` policy update functions (which will send it to the
+  // browser process). Execution contexts that may start navigations (i.e.
+  // LocalFrameWindow) should update their `initiator_state_token` to the
+  // updated version, so that navigations they start afterwards are associated
+  // with the right state of PolicyContainerPolicies.
+  virtual void SetInitiatorStateToken(
+      const InitiatorStateToken& initiator_state_token) {}
 
   virtual CoreProbeSink* GetProbeSink() { return nullptr; }
 
@@ -521,7 +530,7 @@ class CORE_EXPORT ExecutionContext : public Supplementable<ExecutionContext>,
   void AddConsoleMessageImpl(ConsoleMessage*,
                              bool discard_duplicates) override = 0;
 
-  v8::Isolate* const isolate_;
+  const raw_ptr<v8::Isolate, UnprotectedInRelease | DanglingUntriaged> isolate_;
 
   SecurityContext security_context_;
 

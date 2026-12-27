@@ -6,9 +6,9 @@ import 'chrome://new-tab-page/new_tab_page.js';
 
 import {SearchboxBrowserProxy} from 'chrome://new-tab-page/new_tab_page.js';
 import type {SearchboxMatchElement} from 'chrome://new-tab-page/new_tab_page.js';
-import {createAutocompleteMatch, createKeywordModelForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
+import {createAutocompleteMatch, createMatchKeywordModelForTesting} from 'chrome://resources/cr_components/searchbox/searchbox_browser_proxy.js';
 import {NavigationPredictor} from 'chrome://resources/mojo/components/omnibox/browser/omnibox.mojom-webui.js';
-import {SelectionLineState} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
+import {KeywordType, SelectionLineState} from 'chrome://resources/mojo/components/omnibox/browser/searchbox.mojom-webui.js';
 import {assertArrayEquals, assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {eventToPromise, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
@@ -155,7 +155,8 @@ suite('CrComponentsRealboxMatchTest', () => {
   test('UpdateSelectionUpdatesClasses', async () => {
     // Add keyword chip and 2 actions.
     const match = createAutocompleteMatch();
-    match.keywordModel = createKeywordModelForTesting({chipHint: 'keyword'});
+    match.keywordModel =
+        createMatchKeywordModelForTesting({chipHint: 'keyword'});
     match.actions.push({
       hint: 'hint',
       suggestionContents: 'suggestionContents',
@@ -301,23 +302,6 @@ suite('CrComponentsRealboxMatchTest', () => {
         contentsEl.innerHTML);
   });
 
-  test('EscapesAnswerDescription', async () => {
-    const match = createAutocompleteMatch();
-    match.answer = {
-      firstLine: 'test@example.com',
-      secondLine: '<email>Contact Info</email>',
-    };
-    matchEl.match = match;
-    await microtasksFinished();
-
-    const descriptionEl = matchEl.shadowRoot.querySelector('#description');
-    assertTrue(!!descriptionEl);
-    // `<email>` XHTML tag is escaped. Answer description is rendered unstyled.
-    assertEquals(
-        '<span>&lt;email&gt;Contact Info&lt;/email&gt;</span>',
-        descriptionEl.innerHTML);
-    assertEquals(0, descriptionEl.querySelectorAll('email').length);
-  });
 
   test('EscapesContentsAndDescription', async () => {
     const match = createAutocompleteMatch();
@@ -350,7 +334,7 @@ suite('CrComponentsRealboxMatchTest', () => {
     const match = createAutocompleteMatch();
     match.a11yLabel = 'Search Google';
     match.description = 'Google';
-    match.keywordModel = createKeywordModelForTesting(
+    match.keywordModel = createMatchKeywordModelForTesting(
         {chipA11y: 'Search Google in Keyword Mode'});
     match.actions = [
       {
@@ -373,7 +357,7 @@ suite('CrComponentsRealboxMatchTest', () => {
       actionIndex: 0,
     };
     await microtasksFinished();
-    assertEquals('Search Google, Google', matchEl.ariaLabel);
+    assertEquals('Search Google', matchEl.ariaLabel);
 
     // 2. Keyword Mode chip selection
     matchEl.selection = {
@@ -409,6 +393,87 @@ suite('CrComponentsRealboxMatchTest', () => {
       actionIndex: 0,
     };
     await microtasksFinished();
-    assertEquals('Search Google, Google', matchEl.ariaLabel);
+    assertEquals('Search Google', matchEl.ariaLabel);
+  });
+
+  test('VirtualFocusSelectionDoesNotAnnounce', async () => {
+    // The hosting searchbox's input narrates virtual focus selection changes,
+    // so matches must not compete with it.
+    matchEl.virtualFocusEnabled = true;
+    const match = createAutocompleteMatch();
+    match.a11yLabel = 'Search Google';
+    matchEl.match = match;
+    matchEl.matchIndex = 0;
+    await microtasksFinished();
+
+    let notified = false;
+    matchEl.ariaNotify = () => {
+      notified = true;
+    };
+
+    matchEl.selection = {
+      line: 0,
+      state: SelectionLineState.kNormal,
+      actionIndex: 0,
+    };
+    await microtasksFinished();
+    assertEquals('Search Google', matchEl.ariaLabel);
+    assertFalse(notified);
+  });
+
+  test('InstantKeywordMatchClickFiresKeywordClickAndRefocuses', async () => {
+    matchEl.match = createAutocompleteMatch({
+      destinationUrl: 'http://bookmarks',
+      keywordModel: createMatchKeywordModelForTesting({
+        type: KeywordType.kInstant,
+        keyword: '@bookmarks',
+        chipHint: 'Bookmarks',
+      }),
+    });
+    matchEl.matchIndex = 1;
+    await microtasksFinished();
+
+    // Mousedown on instant keyword match prevents default (avoiding focus
+    // loss).
+    const mousedownEvent = new MouseEvent('mousedown', {
+      button: 0,
+      cancelable: true,
+    });
+    matchEl.dispatchEvent(mousedownEvent);
+    assertTrue(mousedownEvent.defaultPrevented);
+
+    const keywordClickPromise = eventToPromise('keyword-click', matchEl);
+    const clickEvent = new MouseEvent('click', {
+      button: 0,
+      cancelable: true,
+    });
+    matchEl.dispatchEvent(clickEvent);
+
+    const event = await keywordClickPromise as CustomEvent;
+    assertEquals(matchEl.match, event.detail.match);
+    assertEquals(1, event.detail.matchIndex);
+
+    assertEquals(1, testProxy.handler.getCallCount('activateKeyword'));
+    assertEquals(0, testProxy.handler.getCallCount('openAutocompleteMatch'));
+  });
+
+  test('DescriptionWithClassifications', async () => {
+    matchEl.match = createAutocompleteMatch({
+      description: 'MIA Basketball',
+      descriptionClass: [
+        {offset: 0, style: 2 | 4},  // MATCH | DIM
+        {offset: 4, style: 4},      // DIM
+      ],
+    });
+    await microtasksFinished();
+
+    const spans = matchEl.$.description.querySelectorAll('span');
+    assertEquals(2, spans.length);
+    assertEquals('MIA ', spans[0]!.textContent);
+    assertTrue(spans[0]!.classList.contains('match'));
+    assertTrue(spans[0]!.classList.contains('dim'));
+    assertEquals('Basketball', spans[1]!.textContent);
+    assertFalse(spans[1]!.classList.contains('match'));
+    assertTrue(spans[1]!.classList.contains('dim'));
   });
 });

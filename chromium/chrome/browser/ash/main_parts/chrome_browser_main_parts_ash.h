@@ -60,6 +60,7 @@ namespace ash {
 
 class AccessibilityEventRewriterDelegateImpl;
 class ApnMigrator;
+class AshWebUIConfigManager;
 class AudioSurveyHandler;
 class AuthEventsRecorder;
 class BluetoothLogController;
@@ -75,7 +76,17 @@ class EventRewriterDelegateImpl;
 class FastTransitionObserver;
 class FwupdDownloadClientImpl;
 class GnubbyNotification;
-class HatsBluetoothRevampTriggerImpl;
+class ConsentAuditorProvider;
+class DeskSyncServiceProvider;
+class FaviconServiceProvider;
+class FeatureEngagementTrackerProvider;
+class HistoryServiceProvider;
+class IdentityManagerProvider;
+class SupervisedUserServiceProvider;
+class SyncServiceProvider;
+class TemplateURLServiceProvider;
+class TrustedVaultServiceProvider;
+class WifiConfigurationSyncServiceProvider;
 class IdleActionWarningObserver;
 class KioskController;
 class LoginScreenExtensionsStorageCleaner;
@@ -88,6 +99,8 @@ class NetworkThrottlingObserver;
 class PowerMetricsReporter;
 class RendererFreezer;
 class ReportControllerInitializer;
+class ScreenLockerController;
+class ServicesCustomizationDocument;
 class SessionTerminationManager;
 class ShortcutMappingPrefService;
 class ShutdownPolicyForwarder;
@@ -187,8 +200,6 @@ class ChromeBrowserMainPartsAsh : public ChromeBrowserMainPartsLinux {
   std::unique_ptr<NetworkChangeManagerClient> network_change_manager_client_;
   std::unique_ptr<LobsterClientFactoryImpl> lobster_client_factory_;
   std::unique_ptr<DebugdNotificationHandler> debugd_notification_handler_;
-  std::unique_ptr<HatsBluetoothRevampTriggerImpl>
-      hats_bluetooth_revamp_trigger_;
 
   std::unique_ptr<internal::DBusServices> dbus_services_;
 
@@ -216,6 +227,20 @@ class ChromeBrowserMainPartsAsh : public ChromeBrowserMainPartsLinux {
       doze_mode_power_status_scheduler_;
 
   std::unique_ptr<apps::AppServiceRegistry> app_service_registry_;
+  std::unique_ptr<ConsentAuditorProvider> consent_auditor_provider_;
+  std::unique_ptr<DeskSyncServiceProvider> desk_sync_service_provider_;
+  std::unique_ptr<FaviconServiceProvider> favicon_service_provider_;
+  std::unique_ptr<FeatureEngagementTrackerProvider>
+      feature_engagement_tracker_provider_;
+  std::unique_ptr<HistoryServiceProvider> history_service_provider_;
+  std::unique_ptr<IdentityManagerProvider> identity_manager_provider_;
+  std::unique_ptr<SupervisedUserServiceProvider>
+      supervised_user_service_provider_;
+  std::unique_ptr<SyncServiceProvider> sync_service_provider_;
+  std::unique_ptr<TemplateURLServiceProvider> template_url_service_provider_;
+  std::unique_ptr<TrustedVaultServiceProvider> trusted_vault_service_provider_;
+  std::unique_ptr<WifiConfigurationSyncServiceProvider>
+      wifi_configuration_sync_service_provider_;
 
   std::unique_ptr<arc::ArcServiceLauncher> arc_service_launcher_;
   std::unique_ptr<arc::ArcPlatformSupportImpl> arc_platform_support_;
@@ -320,6 +345,13 @@ class ChromeBrowserMainPartsAsh : public ChromeBrowserMainPartsLinux {
 #if BUILDFLAG(USE_CUPS)
   std::unique_ptr<ash::LocalPrinter> local_printer_;
 #endif
+
+  std::unique_ptr<ScreenLockerController> screen_locker_controller_;
+
+  std::unique_ptr<ServicesCustomizationDocument>
+      services_customization_document_;
+
+  std::unique_ptr<AshWebUIConfigManager> ash_web_ui_config_manager_;
 
   base::WeakPtrFactory<ChromeBrowserMainPartsAsh> weak_ptr_factory_{this};
 };

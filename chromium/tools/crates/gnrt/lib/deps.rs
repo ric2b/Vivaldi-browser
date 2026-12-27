@@ -11,11 +11,11 @@ use crate::{
 
 use anyhow::{bail, Context, Result};
 use guppy::{
-    graph::cargo::{CargoOptions, CargoSet},
+    graph::cargo::{CargoLinkContext, CargoOptions, CargoResolverVersion, CargoSet},
     graph::feature::{FeatureSet, StandardFeatures},
     graph::{
         BuildTargetId, BuildTargetKind, DependencyDirection, PackageGraph, PackageLink,
-        PackageMetadata, PackageQuery, PackageSet,
+        PackageMetadata, PackageSet,
     },
     platform::PlatformStatus,
 };
@@ -75,7 +75,7 @@ impl Package {
 
 impl Display for Package {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "`{}-{}`", &self.package_name, &self.version)
+        write!(f, "`{}-{}`", self.package_name, self.version)
     }
 }
 
@@ -220,7 +220,8 @@ impl LibType {
 
         // All the other
         // [crate types](https://doc.rust-lang.org/nightly/cargo/reference/cargo-targets.html#the-crate-type-field)
-        // should be either handled earlier by `get_build_targets` or unsupported:
+        // should be either handled earlier by `get_build_targets` or
+        // unsupported:
         // - `bin` - handled via `BuildTargetKind::Binary` and
         //   `BuildTargetId::Binary(_)`
         // - `dylib` - currently not supported by `cargo_crate.gni`
@@ -259,13 +260,25 @@ pub fn collect_dependencies(
     // Ask `guppy` to run Cargo feature/dependency resolution.
     let mut memoization_tables = MemoizationTables::new();
     let cargo_set = {
-        let cargo_options = CargoOptions::new();
+        let mut cargo_options = CargoOptions::new();
+
+        // Match the feature resolver that `cargo` uses for the root manifests
+        // that `gnrt` works with:
+        // * `third_party/rust/chromium_crates_io/Cargo.toml`
+        // * `build/rust/std/fake_root/Cargo.toml.template`
+        // Both use `edition = "2021"`, which implies the version 2 resolver.
+        //
+        // This is set explicitly (rather than relying on `guppy`'s default)
+        // so that `guppy` upgrades cannot silently change how Chromium's
+        // dependencies are resolved.
+        cargo_options.set_resolver(CargoResolverVersion::V2);
+
         let initials = resolve_root_package_set(graph, root_package_name)?
             .to_feature_set(StandardFeatures::Default);
         let no_extra_features = graph.resolve_none().to_feature_set(StandardFeatures::Default);
-        let resolver =
-            PackageResolver { extra_config, memoization_tables: &mut memoization_tables };
-        CargoSet::with_package_resolver(initials, no_extra_features, resolver, &cargo_options)?
+        let visitor =
+            ChromiumLinkVisitor { extra_config, memoization_tables: &mut memoization_tables };
+        CargoSet::with_cargo_link_visitor(initials, no_extra_features, visitor, &cargo_options)?
     };
     let cargo_set_links = cargo_set
         .build_dep_links()
@@ -367,9 +380,9 @@ fn resolve_root_package_set<'g>(
     }
 }
 
-/// Graph traversal resolver that rejects dependency links that would have been
+/// Graph traversal visitor that rejects dependency links that would have been
 /// `Condition::is_always_false` on Chromium platforms.
-struct PackageResolver<'a> {
+struct ChromiumLinkVisitor<'a> {
     extra_config: &'a BuildConfig,
     memoization_tables: &'a mut MemoizationTables,
 }
@@ -437,8 +450,8 @@ impl MemoizationTables {
     }
 }
 
-impl<'g> guppy::graph::PackageResolver<'g> for PackageResolver<'_> {
-    fn accept(&mut self, _query: &PackageQuery<'g>, link: PackageLink<'g>) -> bool {
+impl<'g> guppy::graph::cargo::CargoLinkVisitor<'g> for ChromiumLinkVisitor<'_> {
+    fn visit_link(&mut self, _cx: &CargoLinkContext<'_, 'g>, link: PackageLink<'g>) -> bool {
         // Remove dependency links rejected by `gnrt_config.toml`.
         if self.extra_config.resolve.remove_crates.contains(link.to().name()) {
             return false;
@@ -480,7 +493,8 @@ fn adjust_reverse_condition_if_crossing_target_to_host(
     };
     let link_applies_to_chromium = !condition.is_always_false();
     if link_applies_to_chromium && link_is_present && link_crosses_from_target_to_host {
-        // Reverse condition for `link.to()` needs to support it on all host platforms.
+        // Reverse condition for `link.to()` needs to support it on all host
+        // platforms.
         condition = Condition::always_true();
     }
 
@@ -933,7 +947,8 @@ mod tests {
 
         assert_eq!(dependencies[i].package_name, "time");
         assert_eq!(dependencies[i].version, Version::new(0, 3, 14));
-        // `time` is a dependency of `foo`, so should also get classified as `Test`:
+        // `time` is a dependency of `foo`, so should also get classified as
+        // `Test`:
         assert_eq!(dependencies[i].group, Group::Test);
         assert_eq!(
             dependencies[i].dependency_kinds.get(&DependencyKind::Normal).unwrap().features,
@@ -1195,10 +1210,10 @@ mod tests {
             Some("current_cpu == \"arm64\"".to_string()),
         );
 
-        // We can cross-compile for arm64 **target** when building on x86 **host**.
-        // Therefore the arm64 condition should *not* propagate 1) into when
-        // `prost` is enabled via its reverse dependencies, nor 2) into transitive
-        // dependnecies of `prost`.
+        // We can cross-compile for arm64 **target** when building on x86
+        // **host**. Therefore the arm64 condition should *not*
+        // propagate 1) into when `prost` is enabled via its reverse
+        // dependencies, nor 2) into transitive dependnecies of `prost`.
         let prost = &dependencies["prost-derive"];
         assert_eq!(prost.dependencies.len(), 5);
         assert_eq!(prost.dependencies[0].package_name, "anyhow");
@@ -1210,4 +1225,28 @@ mod tests {
     // `gnrt/sample_package4` directory.  See the `Cargo.toml` for more
     // information.
     static SAMPLE_CARGO_METADATA4: &str = include_str!("test_metadata4.json");
+
+    #[test]
+    fn collect_dependencies_on_sample_output5() {
+        let config = BuildConfig::default();
+        let metadata = PackageGraph::from_json(SAMPLE_CARGO_METADATA5).unwrap();
+        let dependencies = collect_dependencies(&metadata, "sample_package5", &config).unwrap();
+        let dependencies = dependencies
+            .into_iter()
+            .map(|package| (package.package_name.to_string(), package))
+            .collect::<HashMap<_, _>>();
+
+        // The version 2 resolver (implied by `edition = "2021"`) does not
+        // unify features across normal and build dependencies.  Therefore
+        // `target_only` should only be enabled for the normal dependency.
+        let shared = &dependencies["shared"];
+        assert_eq!(shared.dependency_kinds[&DependencyKind::Normal].features, &["target_only"]);
+        let empty_str_slice: &'static [&'static str] = &[];
+        assert_eq!(shared.dependency_kinds[&DependencyKind::Build].features, empty_str_slice);
+    }
+
+    // `test_metadata5.json` contains the output of `cargo metadata` run in
+    // `gnrt/sample_package5` directory.  See the `Cargo.toml` for more
+    // information.
+    static SAMPLE_CARGO_METADATA5: &str = include_str!("test_metadata5.json");
 }

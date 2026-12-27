@@ -8,7 +8,7 @@ import("../../scripts/build/ninja/devtools_module.gni")
 devtools_foundation_module("foundation") {
   sources = [ "Universe.ts" ]
 
-  deps = [
+  ts_deps = [
     "../core/common:bundle",
     "../core/host:bundle",
     "../core/root:bundle",
@@ -18,6 +18,8 @@ devtools_foundation_module("foundation") {
     "../models/badges:bundle",
     "../models/bindings:bundle",
     "../models/breakpoints:bundle",
+    "../models/change_tracker:bundle",
+    "../models/comment_manager:bundle",
     "../models/crux-manager:bundle",
     "../models/emulation:bundle",
     "../models/issues_manager:bundle",
@@ -26,6 +28,7 @@ devtools_foundation_module("foundation") {
     "../models/logs:bundle",
     "../models/persistence:bundle",
     "../models/project_settings:bundle",
+    "../models/source_map_scopes:bundle",
     "../models/workspace:bundle",
     "../models/workspace_diff:bundle",
   ]
@@ -34,7 +37,7 @@ devtools_foundation_module("foundation") {
 devtools_entrypoint("bundle") {
   entrypoint = "foundation.ts"
 
-  deps = [ ":foundation" ]
+  ts_deps = [ ":foundation" ]
 
   # IMPORTANT: core/ or models/ must not be added here.
   visibility = [
@@ -51,12 +54,9 @@ devtools_entrypoint("bundle") {
 devtools_api_test_module("api_tests") {
   sources = [ "Universe.test.api.ts" ]
 
-  deps = [
-    ":bundle",
-    "../core/common:bundle",
+  ts_deps = [
     "../core/root:bundle",
-    "../generated:protocol",
-    "../testing",
+    "../core/sdk:bundle",
   ]
 }
 
@@ -65,11 +65,13 @@ devtools_foundation_module("unittests") {
 
   sources = [ "Universe.test.ts" ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../core/common:bundle",
+    "../core/host:bundle",
     "../core/root:bundle",
-    "../generated:protocol",
+    "../core/sdk:bundle",
+    "../generated",
     "../testing",
   ]
 }

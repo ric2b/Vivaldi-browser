@@ -28,11 +28,9 @@ import java.util.Objects;
 
 // Vivaldi
 import org.chromium.build.BuildConfig;
-import org.chromium.chrome.browser.ChromeApplicationImpl;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.url.GURL;
-import org.vivaldi.browser.bookmarks.VivaldiBookmarkUtils;
-import org.vivaldi.browser.common.DirectMatchBridge;
+import org.vivaldi.browser.bookmarks.VivaldiBookmarksHost;
 // End Vivaldi
 
 /** Business logic for the improved bookmark row. */
@@ -44,9 +42,9 @@ public class ImprovedBookmarkRowCoordinator {
     private final BookmarkUiPrefs mBookmarkUiPrefs;
     private final ShoppingService mShoppingService;
     private int mImageSize;
+    private int mImageCornerRadius;
 
     // Vivaldi
-    private final DirectMatchBridge mDirectMatchBridge;
 
     /**
      * @param context The calling context.
@@ -68,11 +66,12 @@ public class ImprovedBookmarkRowCoordinator {
         mShoppingService = shoppingService;
         onBookmarkRowDisplayPrefChanged(mBookmarkUiPrefs.getBookmarkRowDisplayPref());
         // Vivaldi
-        mDirectMatchBridge = new DirectMatchBridge(ProfileManager.getLastUsedRegularProfile());
     }
 
     private void onBookmarkRowDisplayPrefChanged(@BookmarkRowDisplayPref int displayPref) {
         mImageSize = BookmarkViewUtils.getImageIconSize(mContext.getResources(), displayPref);
+        mImageCornerRadius =
+                BookmarkViewUtils.getImageIconCornerRadius(mContext.getResources(), displayPref);
     }
 
     /** Sets the given bookmark id. */
@@ -82,10 +81,14 @@ public class ImprovedBookmarkRowCoordinator {
         PowerBookmarkMeta meta = mBookmarkModel.getPowerBookmarkMeta(bookmarkId);
         final @BookmarkRowDisplayPref int displayPref =
                 mBookmarkUiPrefs.getBookmarkRowDisplayPref();
+        onBookmarkRowDisplayPrefChanged(displayPref);
 
         propertyModel.set(BookmarkManagerProperties.BOOKMARK_ID, bookmarkId);
+        propertyModel.set(ImprovedBookmarkRowProperties.START_IMAGE_SIZE, mImageSize);
+        propertyModel.set(
+                ImprovedBookmarkRowProperties.START_IMAGE_CORNER_RADIUS, mImageCornerRadius);
 
-        if (!ChromeApplicationImpl.isVivaldi())
+        if (!BuildConfig.IS_VIVALDI)
         // Title.
         if (displayPref == BookmarkRowDisplayPref.COMPACT && bookmarkItem.isFolder()) {
             propertyModel.set(
@@ -112,7 +115,7 @@ public class ImprovedBookmarkRowCoordinator {
         else
         propertyModel.set(ImprovedBookmarkRowProperties.DESCRIPTION_VISIBLE, !isFolder);
         // Vivaldi - We show description with bookmark count in second line for folders.
-        if (ChromeApplicationImpl.isVivaldi() && isFolder) {
+        if (BuildConfig.IS_VIVALDI && isFolder) {
             String description = BookmarkViewUtils.getFolderDescriptionText(
                     bookmarkId, mBookmarkModel, mContext.getResources());
             propertyModel.set(
@@ -206,12 +209,13 @@ public class ImprovedBookmarkRowCoordinator {
                     public void doSet() {
                         if (item.isFolder()) {
                            // Vivaldi
-                           if (ChromeApplicationImpl.isVivaldi()) {
+                           if (BuildConfig.IS_VIVALDI) {
                                Drawable drawable = null;
                                 if (item.getId().equals(mBookmarkModel.getTrashFolderId())) {
-                                    drawable = VivaldiBookmarkUtils.getTrashFolderIcon(mContext);
+                                    drawable = VivaldiBookmarksHost.get()
+                                            .getTrashFolderIcon(mContext);
                                 } else {
-                                    drawable = VivaldiBookmarkUtils.getFolderIcon(mContext,
+                                    drawable = VivaldiBookmarksHost.get().getFolderIcon(mContext,
                                             item);
                                 }
                                set(drawable);
@@ -307,13 +311,8 @@ public class ImprovedBookmarkRowCoordinator {
 
     // Vivaldi
     private @Nullable String getFaviconItemPath(BookmarkItem item)  {
-        List<DirectMatchBridge.DirectMatchItem> items = mDirectMatchBridge.getPopularSites(0);
-        for (DirectMatchBridge.DirectMatchItem matchItem : items) {
-            if (matchItem.mRedirectUrl.equals(item.getUrl().getSpec())) {
-                return matchItem.mImagePath;
-            }
-        }
-        return null;
+        return VivaldiBookmarksHost.get().getDirectMatchImagePath(
+                ProfileManager.getLastUsedRegularProfile(), item.getUrl().getSpec());
     }
     // End Vivaldi
 }

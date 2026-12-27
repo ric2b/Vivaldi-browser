@@ -2,7 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import("//base/win/embedded_i18n/generate_embedded_i18n.gni")
+import("//base/i18n/win/embedded_i18n/generate_embedded_i18n.gni")
 import("//build/config/chrome_build.gni")
 
 import("//testing/test.gni")
@@ -120,10 +120,6 @@ static_library("with_no_strings") {
     "//components/variations",
     "//third_party/abseil-cpp:absl",
   ]
-
-  # The constants target checks the Chrome distribution from this target. Both
-  # targets have to be linked together in practice.
-  allow_circular_includes_from = [ "//chrome/common:constants" ]
 
   if (is_win) {
     sources += [
@@ -265,10 +261,7 @@ source_set("constants") {
       "util_constants.h",
     ]
 
-    sources += [
-      "google_update_constants.cc",
-      "util_constants.cc",
-    ]
+    sources += [ "google_update_constants.cc" ]
 
     public_deps = [ "//base" ]
   }

@@ -107,6 +107,8 @@ if (is_win) {
       "update_active_setup_version_work_item.h",
       "user_hive_visitor.cc",
       "user_hive_visitor.h",
+      "wof_compression.cc",
+      "wof_compression.h",
     ]
 
     public_deps = [

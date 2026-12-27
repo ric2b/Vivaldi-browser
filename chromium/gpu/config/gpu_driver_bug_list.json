@@ -1923,18 +1923,6 @@
       ]
     },
     {
-      "id": 329,
-      "cr_bugs": [1012464],
-      "description": "Limit D3D11VideoDecoder to 11.0 due to crashes on AMD",
-      "os": {
-        "type": "win"
-      },
-      "vendor_id": "0x1002",
-      "features": [
-        "limit_d3d11_video_decoder_to_11_0"
-      ]
-    },
-    {
       "id": 331,
       "cr_bugs": [1046462],
       "description": "GL and Vulkan interop doesn't work with AMD GPU properly",
@@ -2904,22 +2892,6 @@
       ]
     },
     {
-      "id": 417,
-      "description": "Limit D3D11VideoDecoder to 11.0 due to failures on QC chipsets.",
-      "comment": [
-        "On QC chipsets calling ID3D11VideoContext1::SubmitDecoderBuffer1 with ",
-        "non-protected content can result in an E_INVALIDARG result and playback ",
-        "failure. Force the use of 11.0 to create an ID3D11VideoContext instead."
-      ],
-      "os": {
-        "type": "win"
-      },
-      "vendor_id": "0x4d4f4351",
-      "features": [
-        "limit_d3d11_video_decoder_to_11_0"
-      ]
-    },
-    {
       "id": 420,
       "cr_bugs": [1475546],
       "description": "GPU process crash when decoding HEVC on Intel with specific drivers.",
@@ -3218,24 +3190,12 @@
     {
       "id": 437,
       "cr_bugs": [ 372358970 ],
-      "description": "AV1 RTC decoding may crash driver on some of the Intel devices",
+      "description": "AV1 RTC decoding may crash driver on some of the Intel devices with old drivers",
       "os": {
         "type": "win"
       },
       "vendor_id": "0x8086",
       "multi_gpu_category": "any",
-      "intel_gpu_series": [
-        "tigerlake",
-        "rocketlake",
-        "dg1",
-        "alderlake",
-        "alchemist",
-        "raptorlake",
-        "meteorlake",
-        "arrowlake",
-        "lunarlake",
-        "battlemage"
-      ],
       "features": [
         "use_first_valid_ref_for_av1_invalid_ref"
       ],
@@ -3806,14 +3766,14 @@
     },
     {
       "id": 483,
-      "cr_bugs": [528131939],
-      "description": "Reset texture base level before calling glCompressedTexSubImage2D for ASTC textures to work around PowerVR driver bug.",
+      "cr_bugs": [551708184],
+      "description": "Reset texture base level before calling glCompressedTexImage2D or glCompressedTexSubImage2D for ASTC textures to work around PowerVR driver bug.",
       "os": {
         "type": "android"
       },
       "gl_vendor": "Imagination.*",
       "features": [
-        "reset_base_level_for_astc_sub_image"
+        "reset_base_level_for_astc_image"
       ]
     },
     {
@@ -3870,6 +3830,182 @@
       "gl_vendor": "ARM.*",
       "features": [
         "flush_queries_before_deleting_or_unbinding_fbo"
+      ]
+    },
+    {
+      "id": 489,
+      "cr_bugs": [530045332],
+      "description": "Lose context when 3D texture depth increases on Qualcomm GPUs",
+      "gl_vendor": "Qualcomm.*",
+      "features": [
+        "lose_gl_context_when_increase_texture_3d_depth"
+      ]
+    },
+    {
+      "id": 490,
+      "cr_bugs": [551573368],
+      "description": "Reset texture base level before calling glTexStorage2D to work around PowerVR driver bug.",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "Imagination.*",
+      "features": [
+        "reset_tex_storage_base_level"
+      ]
+    },
+    {
+      "id": 491,
+      "cr_bugs": [548085797],
+      "description": "Limit max texture image units to 13 on PowerVR GPUs.",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "Imagination.*",
+      "features": [
+        "max_texture_image_units_13"
+      ]
+    },
+    {
+      "id": 492,
+      "cr_bugs": [548127218],
+      "description": "Upload oversized nonzero mip levels via unpack buffer on PowerVR GPUs",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "Imagination.*",
+      "features": [
+        "upload_oversized_mip_levels_via_unpack_buffer"
+      ]
+    },
+    {
+      "id": 493,
+      "cr_bugs": [546252753],
+      "description": "Issue a glFinish before calling glBlitFramebuffer if the draw framebuffer has multiple color attachments or any color attachment's texture has base_level > 0.",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "ARM.*",
+      "gl_renderer": "Mali-G.*",
+      "features": [
+        "finish_before_blit_framebuffer_multi_attachment"
+      ]
+    },
+    {
+      "id": 494,
+      "cr_bugs": [553172761],
+      "description": "Upload non-power-of-two textures via TexSubImage2D instead of TexImage2D when uploading client-side data.",
+      "gl_vendor": "Imagination.*",
+      "features": [
+        "use_tex_sub_image_for_client_data_npot_uploads"
+      ]
+    },
+    {
+      "id": 495,
+      "cr_bugs": [41489840],
+      "description": "D3D12 device creation crashes in legacy Intel drivers during DX12 info collection.",
+      "os": {
+        "type": "win"
+      },
+      "vendor_id": "0x8086",
+      "multi_gpu_category": "primary",
+      "driver_version": {
+        "op": "<",
+        "value": "20.20.1.1"
+      },
+      "features": [
+        "disable_dx12_info_collection"
+      ]
+    },
+    {
+      "id": 496,
+      "cr_bugs": [556870863],
+      "description": "Program binary cache entries can collide in Imagination's GLES driver",
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "Imagination.*",
+      "gl_type": "angle_gles",
+      "features": [
+        "disable_program_cache"
+      ]
+    },
+    {
+      "id": 497,
+      "cr_bugs": [556956704],
+      "description": "NVIDIA video processor can succeed while zeroing YUV copies tagged BT.2020 PQ (G2084) or G22 left chroma siting. Identity copies retag both processor color spaces to BT.2020 G22 top-left.",
+      "os": {
+        "type": "win"
+      },
+      "vendor_id": "0x10de",
+      "driver_version": {
+        "schema": "nvidia_driver",
+        "op": ">",
+        "value": "591.86"
+      },
+      "features": [
+        "use_g22_topleft_color_space_for_yuv_vp"
+      ]
+    },
+    {
+      "id": 498,
+      "cr_bugs": [
+        551065272
+      ],
+      "description": "Recreate mipmap levels before calling glGenerateMipmap on Mali GPUs",
+      "gl_vendor": "ARM.*",
+      "features": [
+        "recreate_mipmap_levels_before_generate"
+      ]
+    },
+    {
+      "id": 499,
+      "description": "adjust src/dst region if blitting pixels outside framebuffer on Android Mali",
+      "cr_bugs": [546630009],
+      "os": {
+        "type": "android"
+      },
+      "gl_vendor": "ARM.*",
+      "features": [
+        "adjust_src_dst_region_for_blitframebuffer"
+      ]
+    },
+    {
+      "id": 500,
+      "cr_bugs": [556576976],
+      "description": "Older intel iHD drivers allocate too few tiles for AV1 decode, leading to potential memory corruption.",
+      "os": {
+        "type": "linux"
+      },
+      "vendor_id": "0x8086",
+      "driver_version": {
+        "op": "<",
+        "value": "23.2.4"
+      },
+      "features": [
+        "disable_accelerated_av1_decode"
+      ]
+    },
+    {
+      "id": 501,
+      "description": "Older PowerVR drivers mishandle large 3D NPOT sizes in texStorage3D",
+      "cr_bugs": [551673541],
+      "gl_vendor": "Imagination.*",
+      "gl_renderer": "PowerVR.*",
+      "features": [
+        "round_up_3d_texture_size_to_pot_for_limit"
+      ]
+    },
+    {
+      "id": 502,
+      "cr_bugs": [40275246],
+      "description": "Intel drivers ask for D3D12 encoder recon pictures with an internal layout larger than the coded picture for packed 4:2:2/4:4:4 YUV input formats.",
+      "os": {
+        "type": "win"
+      },
+      "vendor_id": "0x8086",
+      "multi_gpu_category": "active",
+      "features": [
+        "d3d12_encode_packed_format_dpb_sizing"
       ]
     }
   ]

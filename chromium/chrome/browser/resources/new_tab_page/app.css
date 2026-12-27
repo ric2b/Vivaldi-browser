@@ -37,6 +37,13 @@
   --ntp-scrim-opacity_: 1;
   --threads-rail-width: 76px;
   --threads-rail-focus-outline-color: var(--color-new-tab-page-focus-ring);
+
+<if expr="is_android">
+  /* Use Google Sans Text for the NTP realbox on Android. The @font-face
+   * rules in text_defaults_md.css register the font names, and
+   * AndroidFontLookupImpl downloads them from GMSCore. */
+  font-family: 'Google Sans Text', 'Google Sans', Arial, sans-serif;
+</if>
 }
 
 /**
@@ -44,8 +51,6 @@
  * so they are not tabbable.
  */
 :host([show-composebox_]:not([ntp-realbox-next-enabled_])) cr-most-visited,
-:host([show-composebox_]:not([ntp-realbox-next-enabled_]))
-  ntp-middle-slot-promo,
 :host([show-composebox_]:not([ntp-realbox-next-enabled_])) ntp-modules,
 :host([show-composebox_]:not([ntp-realbox-next-enabled_]))
   #backgroundImageAttribution,
@@ -57,6 +62,7 @@
 }
 
 :host([ntp-realbox-next-enabled_]) {
+  --cr-searchbox-height: 56px;
   --ntp-scrim-opacity_: 0.5;
 }
 
@@ -95,6 +101,9 @@ cr-most-visited {
   );
   --add-shortcut-foreground-color: var(
     --color-new-tab-page-add-shortcut-foreground
+  );
+  --tile-hover-color: var(
+    --color-new-tab-page-add-shortcut-background-hovered
   );
   --cr-menu-shadow: var(--ntp-menu-shadow);
   --most-visited-focus-shadow: var(--ntp-focus-shadow);
@@ -213,22 +222,12 @@ cr-most-visited {
   }
 }
 
-ntp-middle-slot-promo {
-  max-width: var(--ntp-search-box-width);
-}
-
 ntp-searchbox {
   visibility: hidden;
 }
 
 ntp-searchbox[shown] {
   visibility: visible;
-}
-
-/* ~ because the dom-if results in a template between the middle-slot-promo
-   and ntp-modules. */
-ntp-middle-slot-promo:not([hidden]) ~ #modules {
-  margin-top: 16px;
 }
 
 #themeAttribution {
@@ -271,7 +270,7 @@ ntp-middle-slot-promo:not([hidden]) ~ #modules {
 }
 
 #linkIcon {
-  -webkit-mask-image: url(icons/link.svg);
+  -webkit-mask-image: url(icons/link_old.svg);
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-size: 100%;
   background-color: var(--color-new-tab-page-attribution-foreground);
@@ -318,15 +317,12 @@ svg {
   position: fixed;
 }
 
-:host([energy-effect-enabled_]) #composebox {
-  --cr-composebox-expanded-border-radius: 28px;
-}
-
 #composebox {
   --color-composebox-submit-button-background: var(
     --color-new-tab-page-composebox-submit-button-background);
 
   --cr-composebox-background-color: var(--color-composebox-background);
+  --cr-composebox-expanded-border-radius: 28px;
   --cr-composebox-submit-border-radius: 100px;
   --cr-composebox-submit-height: 36px;
   --cr-composebox-submit-icon-size: 24px;
@@ -418,6 +414,7 @@ ntp-lens-upload-dialog {
   --cr-composebox-submit-icon-offset: 0;
   --cr-composebox-submit-icon-size: 24px;
   --cr-composebox-submit-width: 48px;
+  --voice-search-wave-top: 49px;
   background: var(--color-composebox-background);
   border: none;
   border-radius: 28px;
@@ -432,13 +429,52 @@ ntp-lens-upload-dialog {
   position: absolute;
   position-anchor: --dialog-anchor;
   top: anchor(top);
+  transition: height 200ms ease-in-out, min-height 200ms ease-in-out;
   width: var(--ntp-search-box-width);
 }
 
-#voiceSearchDialog:has(#voiceSearch[live-transcript-enabled]) {
+#voiceSearchDialog:has(
+    #voiceSearch[live-transcript-enabled]:not([audio-wave-enabled])) {
   height: auto;
   max-height: 254px;
   min-height: 128px;
+}
+
+#voiceSearchDialog:has(#voiceSearch[audio-wave-enabled]) {
+  --voice-search-wave-top: 49px;
+  height: 168px;
+  min-height: 168px;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='2']) {
+  --transcript-lines: 2;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='3']) {
+  --transcript-lines: 3;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='4']) {
+  --transcript-lines: 4;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='5']) {
+  --transcript-lines: 5;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='6']) {
+  --transcript-lines: 6;
+}
+
+#voiceSearchDialog:has(#voiceSearch[transcript-lines='7']) {
+  --transcript-lines: 7;
+}
+
+#voiceSearchDialog:has(#voiceSearch[has-multiline-transcript]) {
+  --voice-search-wave-top: min(
+      198px, calc(30px + var(--transcript-lines, 2) * 24px));
+  height: min(310px, calc(142px + var(--transcript-lines, 2) * 24px));
+  min-height: min(310px, calc(142px + var(--transcript-lines, 2) * 24px));
 }
 
 /* Disable default scrim and use custom scrim instead. */
@@ -452,9 +488,15 @@ ntp-lens-upload-dialog {
   width: 100%;
 }
 
-#voiceSearchDialog:has(#voiceSearch[live-transcript-enabled])
+#voiceSearchDialog:has(
+    #voiceSearch[live-transcript-enabled]:not([audio-wave-enabled]))
     #voiceSearchCardContainer {
   height: auto;
+}
+
+#voiceSearchDialog:has(#voiceSearch[audio-wave-enabled])
+    #voiceSearchCardContainer {
+  height: 100%;
 }
 
 #voiceSearch {
@@ -471,10 +513,20 @@ ntp-lens-upload-dialog {
   --voice-search-minimum-height: 128px;
 }
 
-#voiceSearch[live-transcript-enabled] {
+#voiceSearch[live-transcript-enabled]:not([audio-wave-enabled]) {
   height: auto;
   inset: auto;
   position: static;
+}
+
+/* In audio-wave mode, overlay #voiceSearch directly over #voiceSearchGlow. */
+#voiceSearch[audio-wave-enabled] {
+  --voice-bottom-actions-bottom: 16px;
+  --voice-bottom-actions-inset-inline-end: 16px;
+  --voice-search-minimum-height: 168px;
+  height: 100%;
+  inset: 0;
+  position: absolute;
 }
 
 #voiceSearch::part(voice-stop-button) {
@@ -491,8 +543,22 @@ ntp-lens-upload-dialog {
   position: absolute;
 }
 
-#voiceSearch:not([live-transcript-enabled])
-    ~ #voiceSearchGlow::part(full-container-overlay) {
+#voiceSearchGlow::part(full-container-overlay) {
   min-block-size: 0;
   position: absolute;
+}
+
+#voiceSearchDialog:has(#voiceSearch[audio-wave-enabled])
+    #voiceSearchGlow::part(full-container-overlay) {
+  height: 48px;
+  inset-inline: 0;
+  padding: 0;
+  top: var(--voice-search-wave-top);
+  transition: top 200ms ease-in-out;
+}
+
+:host-context([webui-rounded-icons]) {
+  #linkIcon {
+    -webkit-mask-image: url(icons/link.svg);
+  }
 }

@@ -37,6 +37,7 @@ import org.chromium.chrome.modules.readaloud.PlaybackArgs.PlaybackModeSelectionE
 import org.chromium.chrome.modules.readaloud.PlaybackListener;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
+import org.chromium.components.browser_ui.bottomsheet.BottomSheetType;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.widget.Toast;
 
@@ -45,6 +46,13 @@ import java.util.List;
 
 @NullMarked
 public class ExpandedPlayerSheetContent implements BottomSheetContent {
+    private static final BottomSheetType BOTTOM_SHEET_TYPE =
+            new BottomSheetType.Builder()
+                    .setUserInitiated(true)
+                    .setModal(false)
+                    .setPersistent(true)
+                    .build();
+
     private static final String TAG = "RAPlayerSheet";
     // Note: if these times need to change, the "back 10" and "forward 10" icons
     // should also be changed.
@@ -559,6 +567,11 @@ public class ExpandedPlayerSheetContent implements BottomSheetContent {
     public void destroy() {}
 
     @Override
+    public BottomSheetType getSheetType() {
+        return BOTTOM_SHEET_TYPE;
+    }
+
+    @Override
     @ContentPriority
     public int getPriority() {
         // The player is persistent. If another bottom sheet wants to show, this one
@@ -659,7 +672,7 @@ public class ExpandedPlayerSheetContent implements BottomSheetContent {
         if (orientation == Configuration.ORIENTATION_PORTRAIT) {
             errorParams.height =
                     mContext.getResources()
-                            .getDimensionPixelSize(R.dimen.error_layour_portrait_height);
+                            .getDimensionPixelSize(R.dimen.error_layout_portrait_height);
             bottomPadding =
                     mContext.getResources()
                             .getDimensionPixelSize(R.dimen.readaloud_controls_portrait_padding);
@@ -671,7 +684,7 @@ public class ExpandedPlayerSheetContent implements BottomSheetContent {
 
             errorParams.height =
                     mContext.getResources()
-                            .getDimensionPixelSize(R.dimen.error_layour_landscape_height);
+                            .getDimensionPixelSize(R.dimen.error_layout_landscape_height);
             topMargin =
                     mContext.getResources()
                             .getDimensionPixelSize(R.dimen.readaloud_now_playing_spacing_landscape);

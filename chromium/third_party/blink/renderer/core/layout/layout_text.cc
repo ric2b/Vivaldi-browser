@@ -185,10 +185,10 @@ void LayoutText::Trace(Visitor* visitor) const {
   LayoutObject::Trace(visitor);
 }
 
-LayoutText* LayoutText::CreateEmptyAnonymous(Document& doc,
-                                             const ComputedStyle* style) {
+LayoutText* LayoutText::CreateEmptyAnonymous(Document& document,
+                                             const ComputedStyle& style) {
   auto* text = MakeGarbageCollected<LayoutText>(nullptr, StringImpl::empty_);
-  text->SetDocumentForAnonymous(&doc);
+  text->SetDocumentForAnonymous(document);
   text->SetStyle(style);
   return text;
 }
@@ -201,6 +201,7 @@ bool LayoutText::IsWordBreak() const {
 void LayoutText::StyleDidChange(
     StyleDifference diff,
     const ComputedStyle* old_style,
+    const ComputedStyle& new_style,
     const StyleChangeContext& style_change_context) {
   NOT_DESTROYED();
   // There is no need to ever schedule paint invalidations from a style change
@@ -211,8 +212,6 @@ void LayoutText::StyleDidChange(
     SetNeedsLayoutAndIntrinsicWidthsRecalc(
         layout_invalidation_reason::kStyleChange);
   }
-
-  const ComputedStyle& new_style = StyleRef();
   ETextTransform old_transform =
       old_style ? old_style->TextTransform() : ETextTransform::kNone;
   ETextSecurity old_security =
@@ -242,7 +241,7 @@ void LayoutText::StyleDidChange(
     }
   }
 
-  SetHorizontalWritingMode(new_style.IsHorizontalWritingMode());
+  SetIsHorizontalWritingMode(new_style.IsHorizontalWritingMode());
 }
 
 void LayoutText::RemoveAndDestroyTextBoxes() {
@@ -256,7 +255,7 @@ void LayoutText::RemoveAndDestroyTextBoxes() {
   DeleteTextBoxes();
 }
 
-void LayoutText::WillBeDestroyed() {
+void LayoutText::WillBeDestroyed(const ComputedStyle* style) {
   NOT_DESTROYED();
 
   if (SecureTextTimer* timer = GetSecureTextTimers().Take(this))
@@ -501,7 +500,8 @@ void LayoutText::CollectLineBoxRects(const PhysicalRectCollector& yield,
 
 void LayoutText::QuadsInAncestorInternal(Vector<gfx::QuadF>& quads,
                                          const LayoutBoxModelObject* ancestor,
-                                         MapCoordinatesFlags mode) const {
+                                         MapCoordinatesFlags mode,
+                                         BoxQuadType) const {
   NOT_DESTROYED();
   CollectLineBoxRects([this, &quads, ancestor, mode](const PhysicalRect& r) {
     quads.push_back(LocalRectToAncestorQuad(r, ancestor, mode));
@@ -677,8 +677,9 @@ PositionWithAffinity LayoutText::PositionForPoint(
     DCHECK(containing_block_flow);
     PhysicalOffset point_in_contents = point;
     if (containing_block_flow->IsScrollContainer()) {
-      point_in_contents += PhysicalOffset(
-          containing_block_flow->PixelSnappedScrolledContentOffset());
+      point_in_contents +=
+          PhysicalOffset(containing_block_flow->GetScrollableArea()
+                             ->PixelSnappedScrollOffset());
     }
     const auto* const text_combine = DynamicTo<LayoutTextCombine>(Parent());
     const PhysicalBoxFragment* container_fragment = nullptr;
@@ -854,7 +855,7 @@ static inline bool IsInlineFlowOrEmptyText(const LayoutObject* o) {
   return To<LayoutText>(o)->HasEmptyText();
 }
 
-UChar LayoutText::PreviousCharacter() const {
+UChar32 LayoutText::PreviousCharacter() const {
   NOT_DESTROYED();
   // find previous text layoutObject if one exists
   const LayoutObject* previous_text = PreviousInPreOrder();
@@ -866,11 +867,19 @@ UChar LayoutText::PreviousCharacter() const {
       break;
     }
   }
-  UChar prev = uchar::kSpace;
+  UChar32 prev = uchar::kSpace;
   if (previous_text && previous_text->IsText()) {
     if (const String& previous_string =
             To<LayoutText>(previous_text)->TransformedText()) {
-      prev = previous_string[previous_string.length() - 1];
+      if (RuntimeEnabledFeatures::
+              CapitalizeAfterSupplementaryCharacterFixEnabled()) {
+        if (!previous_string.empty()) {
+          wtf_size_t offset = previous_string.length();
+          prev = previous_string.CodePointAtAndPrevious(0, offset);
+        }
+      } else {
+        prev = previous_string[previous_string.length() - 1];
+      }
     }
   }
   return prev;
@@ -888,35 +897,34 @@ void LayoutText::SetTextInternal(String text) {
 String LayoutText::TransformAndSecureText(const String& original,
                                           TextOffsetMap& offset_map) const {
   NOT_DESTROYED();
-  if (const ComputedStyle* style = Style()) {
-    String transformed =
-        style->ApplyTextTransform(original, PreviousCharacter(), &offset_map);
 
-    UChar mask = 0;
-    // We use the same characters here as for list markers.
-    // See CollectUACounterStyleRules() in ua_counter_style_map.cc.
-    switch (style->TextSecurity()) {
-      case ETextSecurity::kNone:
-        return transformed;
-      case ETextSecurity::kCircle:
-        mask = uchar::kWhiteBullet;
-        break;
-      case ETextSecurity::kDisc:
-        mask = uchar::kBullet;
-        break;
-      case ETextSecurity::kSquare:
-        mask = uchar::kBlackSquare;
-        break;
-    }
-    auto [masked, secure_map] = SecureText(transformed, mask);
-    if (!secure_map.IsEmpty()) {
-      offset_map =
-          TextOffsetMap(original.length(), offset_map, transformed.length(),
-                        secure_map, masked.length());
-    }
-    return masked;
+  const ComputedStyle& style = StyleRef();
+  String transformed =
+      style.ApplyTextTransform(original, PreviousCharacter(), &offset_map);
+
+  UChar mask = 0;
+  // We use the same characters here as for list markers.
+  // See CollectUACounterStyleRules() in ua_counter_style_map.cc.
+  switch (style.TextSecurity()) {
+    case ETextSecurity::kNone:
+      return transformed;
+    case ETextSecurity::kCircle:
+      mask = uchar::kWhiteBullet;
+      break;
+    case ETextSecurity::kDisc:
+      mask = uchar::kBullet;
+      break;
+    case ETextSecurity::kSquare:
+      mask = uchar::kBlackSquare;
+      break;
   }
-  return original;
+  auto [masked, secure_map] = SecureText(transformed, mask);
+  if (!secure_map.IsEmpty()) {
+    offset_map =
+        TextOffsetMap(original.length(), offset_map, transformed.length(),
+                      secure_map, masked.length());
+  }
+  return masked;
 }
 
 std::pair<String, TextOffsetMap> LayoutText::SecureText(const String& plain,

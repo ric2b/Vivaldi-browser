@@ -6,9 +6,9 @@ import * as Mocha from 'mocha';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import {generateExactTestId} from '../../front_end/testing/TestIdGeneration.js';
+import {formatFailedTestsSummary, generateExactTestId} from '../../front_end/testing/TestIdGeneration.js';
 import * as DiffUtils from '../conductor/diff-utils.js';
-import {GEN_DIR} from '../conductor/paths.js';
+import {GEN_DIR, SOURCE_ROOT} from '../conductor/paths.js';
 import * as ResultsDb from '../conductor/resultsdb.js';
 import {
   ScreenshotError,
@@ -48,15 +48,16 @@ interface HookWithParent {
   parent: Record<string, any>;
 }
 
-class ResultsDbReporter extends Mocha.reporters.Base {
+export class ResultsDbReporter extends Mocha.reporters.Base {
   private suitePrefix?: string;
   private n = 0;
   private expectedFailuresCount = 0;
   private unexpectedPassesCount = 0;
+  private failedTestIds = new Set<string>();
   htmlResult: fs.WriteStream|undefined;
 
-  localResultsPath() {
-    return !ResultsDb.available() && this.suitePrefix ? path.join(__dirname, '..', this.suitePrefix, 'results.html') :
+  localResultsPath(): string|undefined {
+    return !ResultsDb.available() && this.suitePrefix ? path.join(GEN_DIR, 'test', this.suitePrefix, 'results.html') :
                                                         undefined;
   }
 
@@ -69,6 +70,7 @@ class ResultsDbReporter extends Mocha.reporters.Base {
     const localResults = this.localResultsPath();
 
     if (localResults) {
+      fs.mkdirSync(path.dirname(localResults), {recursive: true});
       this.htmlResult = fs.createWriteStream(localResults, {});
     }
 
@@ -81,7 +83,8 @@ class ResultsDbReporter extends Mocha.reporters.Base {
   }
 
   private onTestPass(test: Mocha.Test) {
-    const {exactTestId} = generateExactTestId(GEN_DIR, test.file!, test.titlePath());
+    const {exactTestId} = generateExactTestId(GEN_DIR, test.file!, test.titlePath(), SOURCE_ROOT);
+    this.failedTestIds.delete(exactTestId);
     const isExpected = isExpectedResult({exactTestId, success: true, skipped: false});
     if (!isExpected) {
       this.unexpectedPassesCount++;
@@ -114,11 +117,13 @@ class ResultsDbReporter extends Mocha.reporters.Base {
       targetTest = test as Mocha.Test;
     }
 
-    const {exactTestId} = generateExactTestId(GEN_DIR, targetTest.file!, targetTest.titlePath());
+    const {exactTestId} = generateExactTestId(GEN_DIR, targetTest.file!, targetTest.titlePath(), SOURCE_ROOT);
     const isExpected = isExpectedResult({exactTestId, success: false, skipped: false});
     if (isExpected) {
       this.expectedFailuresCount++;
       process.stdout.write(`\n[TestExpectations] Expected failure: ${exactTestId}\n`);
+    } else {
+      this.failedTestIds.add(exactTestId);
     }
 
     if (!TestConfig.isAiAgent) {
@@ -167,10 +172,11 @@ class ResultsDbReporter extends Mocha.reporters.Base {
 
   private onTestSkip(test: Mocha.Test) {
     if (!TestConfig.isAiAgent) {
-      process.stdout.write(`[SKIP] ${generateExactTestId(GEN_DIR, test.file!, test.titlePath()).exactTestId}\n`);
+      process.stdout.write(
+          `[SKIP] ${generateExactTestId(GEN_DIR, test.file!, test.titlePath(), SOURCE_ROOT).exactTestId}\n`);
     }
     const testResult = this.buildDefaultTestResultFrom(test);
-    const {exactTestId} = generateExactTestId(GEN_DIR, test.file!, test.titlePath());
+    const {exactTestId} = generateExactTestId(GEN_DIR, test.file!, test.titlePath(), SOURCE_ROOT);
     testResult.status = 'SKIP';
     testResult.expected = isExpectedResult({exactTestId, success: false, skipped: true});
     ResultsDb.sendTestResult(testResult);
@@ -178,7 +184,8 @@ class ResultsDbReporter extends Mocha.reporters.Base {
 
   private buildDefaultTestResultFrom(test: Mocha.Test): ResultsDb.TestResult {
     const testRetry = ((test as unknown) as TestRetry);
-    const {exactTestId, coarseName, fineName, caseName} = generateExactTestId(GEN_DIR, test.file!, test.titlePath());
+    const {exactTestId, coarseName, fineName, caseName} =
+        generateExactTestId(GEN_DIR, test.file!, test.titlePath(), SOURCE_ROOT);
     const result = {
       duration: `${((test.duration || 1) * .001).toFixed(3)}s`,
       tags: [{key: 'run', value: String(testRetry.currentRetry() + 1)}],
@@ -191,8 +198,13 @@ class ResultsDbReporter extends Mocha.reporters.Base {
     return result;
   }
 
-  override epilogue() {
+  override epilogue(): void {
     super.epilogue();
+
+    const summary = formatFailedTestsSummary(this.failedTestIds);
+    if (summary) {
+      process.stdout.write(summary);
+    }
 
     const unexpectedFailures = this.failures.length - this.expectedFailuresCount;
     if (this.failures.length > 0 && unexpectedFailures === 0) {
@@ -212,5 +224,3 @@ class ResultsDbReporter extends Mocha.reporters.Base {
     }
   }
 }
-
-exports = module.exports = ResultsDbReporter;

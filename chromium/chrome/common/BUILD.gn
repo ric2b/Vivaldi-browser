@@ -34,8 +34,14 @@ fuzzer_test("ini_parser_fuzzer") {
   # Large ini files can cause test cases to timeout
   libfuzzer_options = [ "max_len=100000" ]
 }
+
 grit("resources") {
   source = "common_resources.grd"
+  inputs = [
+    "apps/platform_apps/api/_api_features.json",
+    "controlled_frame/api/_api_features.json",
+    "extensions/api/_api_features.json",
+  ]
   defines = chrome_grit_defines
   output_dir = "$root_gen_dir/chrome"
   output_name = "common_resources"
@@ -57,10 +63,19 @@ buildflag_header("buildflags") {
     "ENABLE_DOWNGRADE_PROCESSING=$enable_downgrade_processing",
     "ENABLE_HANGOUT_SERVICES_EXTENSION=$enable_hangout_services_extension",
     "ENABLE_PDF_SAVE_TO_DRIVE=$enable_pdf_save_to_drive",
+    "ENABLE_SEPARATE_RENDERER_BINARY=$enable_separate_renderer_binary",
     "ENABLE_SERVICE_DISCOVERY=$enable_service_discovery",
     "ENABLE_SESSION_SERVICE=$enable_session_service",
     "ENABLE_WEBUI_CERTIFICATE_VIEWER=$enable_webui_certificate_viewer",
     "OPTIMIZE_WEBUI=$optimize_webui",
+  ]
+}
+
+source_set("readaloud_constants") {
+  sources = [ "readaloud/read_aloud_constants.h" ]
+  public_deps = [
+    "//base",
+    "//media",
   ]
 }
 
@@ -125,8 +140,6 @@ static_library("common_lib") {
     "actor/action_result.cc",
     "actor/action_result.h",
     "actor/actor_constants.h",
-    "actor/page_stability_metrics_common.cc",
-    "actor/page_stability_metrics_common.h",
     "chrome_content_client.cc",
     "chrome_content_client.h",
     "chrome_content_client_constants.cc",
@@ -150,6 +163,7 @@ static_library("common_lib") {
     "pdf_util.h",
     "pref_names_util.cc",
     "pref_names_util.h",
+    "readaloud/read_aloud_constants.h",
     "ref_counted_util.h",
     "search/instant_mojom_traits.h",
     "search/instant_types.cc",
@@ -291,8 +305,8 @@ static_library("common_lib") {
       # platforms that don't support it (e.g. Android).
       "controlled_frame/controlled_frame.cc",
       "controlled_frame/controlled_frame.h",
-      "initialize_extensions_client.cc",
-      "initialize_extensions_client.h",
+      "scoped_chrome_extensions_client.cc",
+      "scoped_chrome_extensions_client.h",
     ]
 
     # Add controlled frame dependencies on platforms that support it.
@@ -310,6 +324,10 @@ static_library("common_lib") {
         "//extensions/strings",
         "//services/device/public/cpp/usb",
       ]
+    }
+    if (is_chromeos) {
+      assert(enable_extensions)
+      deps += [ "//chromeos/ash/experiences/extensions/common" ]
     }
   }
 
@@ -351,7 +369,6 @@ static_library("common_lib") {
     # Non-Android.
     public_deps += [ "//chrome/common/importer" ]
     sources += [
-      "media_galleries/metadata_types.h",
       "password_manager/remote_actor_credential_sharing_policy.cc",
       "password_manager/remote_actor_credential_sharing_policy.h",
       "read_anything/read_anything_util.cc",
@@ -450,7 +467,6 @@ static_library("non_code_constants") {
   sources = [
     "chrome_constants.cc",
     "chrome_constants.h",
-    "chrome_switches.cc",
     "chrome_switches.h",
     "env_vars.h",
   ]
@@ -472,6 +488,10 @@ static_library("non_code_constants") {
 
   if (is_win) {
     sources += [ "chrome_icon_resources_win.h" ]
+  }
+
+  if (is_chromeos) {
+    deps += [ "//ash/constants" ]
   }
 }
 
@@ -667,8 +687,6 @@ if (is_mac) {
 }
 
 mojom("mojo_bindings") {
-  disable_variants = true
-
   sources = [
     "actor.mojom",
     "chrome_render_frame.mojom",
@@ -682,6 +700,7 @@ mojom("mojo_bindings") {
     "plugin.mojom",
     "readaloud/read_aloud.mojom",
     "renderer_configuration.mojom",
+    "tab_context_decryption_token_extension.mojom",
     "trusted_vault_encryption_keys_extension.mojom",
   ]
 
@@ -736,6 +755,7 @@ mojom("mojo_bindings") {
     "//sandbox/policy/mojom",
     "//third_party/blink/public/mojom:mojom_core",
     "//third_party/blink/public/mojom:mojom_platform",
+    "//ui/accessibility:ax_features_mojo",
     "//ui/gfx/geometry/mojom",
     "//ui/gfx/image/mojom",
     "//url/mojom:url_mojom_gurl",
@@ -788,8 +808,6 @@ mojom("mojo_bindings") {
 }
 
 mojom("glic_enums_mojom") {
-  disable_variants = true
-
   sources = [ "glic_enums.mojom" ]
 
   webui_module_path = "/"
@@ -800,8 +818,6 @@ mojom("glic_enums_mojom") {
 }
 
 mojom("actor_webui_mojom") {
-  disable_variants = true
-
   sources = [ "actor_webui.mojom" ]
 
   webui_module_path = "/"

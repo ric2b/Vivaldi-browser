@@ -82,7 +82,6 @@ static_library("signin") {
     "//chrome/browser/ash/login/lock/online_reauth",
     "//chrome/browser/ash/login/session",
     "//chrome/browser/ash/profiles",
-    "//chrome/browser/notifications",
     "//chrome/browser/signin",
     "//chrome/browser/supervised_user",
     "//chrome/browser/sync",
@@ -106,6 +105,7 @@ static_library("signin") {
     "//services/network/public/cpp",
     "//ui/base",
     "//ui/base/idle",
+    "//ui/message_center",
     "//ui/message_center/public/cpp",
     "//url",
   ]
@@ -141,6 +141,7 @@ source_set("browser_tests") {
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/signin",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:scoped_tabbed_browser_displayer",
     "//chrome/browser/ui/ash/login",
     "//chrome/browser/ui/webui/ash/login",
     "//chrome/common:constants",
@@ -180,6 +181,7 @@ source_set("unit_tests") {
 
   deps = [
     ":signin",
+    "//ash/public/cpp",
     "//base",
     "//base/test:test_support",
     "//chrome/app:generated_resources",
@@ -192,6 +194,8 @@ source_set("unit_tests") {
     "//chrome/browser/ui/webui/signin/ash",
     "//chrome/common:constants",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
+    "//chromeos/ash/components/browser_context_helper",
     "//components/pref_registry",
     "//components/prefs",
     "//components/prefs:test_support",
@@ -206,6 +210,7 @@ source_set("unit_tests") {
     "//google_apis:test_support",
     "//testing/gtest",
     "//ui/base",
+    "//ui/message_center",
     "//ui/message_center/public/cpp",
   ]
 }

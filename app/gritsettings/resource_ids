@@ -150,4 +150,8 @@
   "app/resources/android_tab_ui/vivaldi_android_tab_ui_strings.grd": {
     "messages": [94000],
   },
+  "app/resources/theme/webui_vivaldi_theme.grd": {
+    "structures": [94100],
+  },
+
 }

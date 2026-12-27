@@ -6,14 +6,15 @@
 
 #include "base/check.h"
 #include "base/check_deref.h"
+#include "base/check_is_test.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "build/branding_buildflags.h"
 #include "chrome/browser/browser_process.h"
-//#include "chrome/browser/glic/public/glic_enabling.h"
-//#include "chrome/browser/glic/public/glic_keyed_service.h"
+#include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
 #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
@@ -102,7 +103,6 @@ void AddGeminiStepResources(content::WebUIDataSource* source, bool is_managed) {
 
   source->AddString("geminiDisclosure1", disclosure.first_paragraph);
   source->AddString("geminiDisclosure2", disclosure.second_paragraph);
-  source->AddString("geminiDisclosure3", disclosure.third_paragraph);
 
   source->AddLocalizedStrings({
       {"geminiTitle", IDS_FEATURE_SHOWCASE_GEMINI_TITLE},
@@ -186,6 +186,14 @@ FeatureShowcaseUI::FeatureShowcaseUI(content::WebUI* web_ui)
 
   source->AddLocalizedString("stepperA11yLabel",
                              IDS_FEATURE_SHOWCASE_STEPPER_A11Y_LABEL);
+
+  if (base::FeatureList::IsEnabled(
+          switches::kDisableFirstRunAnimationsForTesting)) {
+    CHECK_IS_TEST();
+    source->AddBoolean("disableAnimations", true);
+  } else {
+    source->AddBoolean("disableAnimations", false);
+  }
 
   AddDefaultBrowserStepResources(source);
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
@@ -312,7 +320,7 @@ void FeatureShowcaseUI::CreateGeminiPageHandler(
   gemini_handler_ = std::make_unique<GeminiHandler>(
       std::move(handler),
       glic::GlicKeyedService::Get(Profile::FromWebUI(web_ui())));
-#endif // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
 void FeatureShowcaseUI::CreateGoogleLensPageHandler(

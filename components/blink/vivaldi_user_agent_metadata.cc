@@ -85,6 +85,6 @@ std::optional<UserAgentMetadata> UserAgentOverride::GetUaMetaDataOverrideCommon(
 void UserAgentOverride::AddGetUaMetaDataOverride(
     const std::string& domainname,
     const UserAgentMetadata& metadata) {
-  main_domain_ua_metadata_override.get()->emplace(domainname, metadata);
+  main_domain_ua_metadata_override.get()->insert_or_assign(domainname, metadata);
 }
 }  // namespace blink

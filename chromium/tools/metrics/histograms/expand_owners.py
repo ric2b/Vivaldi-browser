@@ -1,7 +1,6 @@
 # Copyright 2019 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-
 """Functions for extracting emails and components from OWNERS files."""
 
 import json
@@ -9,12 +8,12 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 import setup_modules  # pylint: disable=unused-import
 
-from chromium_src.tools.metrics.common.path_util import CHROMIUM_SRC_PATH
+from chromium_src.tools.metrics.common import path_util
 import chromium_src.tools.metrics.common.xml_utils as xml_utils
+import xml.etree.ElementTree as ET
 
 _EMAIL_PATTERN = r'^[\w\-\+\%\.]+\@[\w\-\+\%\.]+$'
 _OWNERS = 'OWNERS'
@@ -29,18 +28,6 @@ class Error(Exception):
   pass
 
 
-def _AddTextNodeWithNewLineAndIndent(histogram, node_to_insert_before):
-  """Creates and adds a DOM Text Node before the given node in the histogram.
-
-  Args:
-    histogram: The histogram node in which to insert a text node.
-    node_to_insert_before: A node before which to add the text node.
-  """
-  histogram.insertBefore(
-      histogram.ownerDocument.createTextNode('\n  '),
-      node_to_insert_before)
-
-
 def _IsValidPrimaryOwnerEmail(owner_tag_text):
   """Returns true if |owner_tag_text| is a valid primary owner.
 
@@ -53,8 +40,9 @@ def _IsValidPrimaryOwnerEmail(owner_tag_text):
   if '-' in owner_tag_text:  # Check whether it's a team email address.
     return False
 
-  return (owner_tag_text.endswith('@chromium.org')
-          or owner_tag_text.endswith('@google.com'))
+  return owner_tag_text.endswith('@chromium.org') or owner_tag_text.endswith(
+    '@google.com'
+  )
 
 
 def _IsEmail(is_first_owner, owner_tag_text, histogram_name):
@@ -78,10 +66,12 @@ def _IsEmail(is_first_owner, owner_tag_text, histogram_name):
 
   if should_check_owner_email and not _IsValidPrimaryOwnerEmail(owner_tag_text):
     raise Error(
-        'The histogram {} must have a valid primary owner, i.e. a Googler '
-        'with an @google.com or @chromium.org email address. Please '
-        'manually update the histogram with a valid primary owner.'.format(
-            histogram_name))
+      'The histogram {} must have a valid primary owner, i.e. a Googler '
+      'with an @google.com or @chromium.org email address. Please '
+      'manually update the histogram with a valid primary owner.'.format(
+        histogram_name
+      )
+    )
 
   return is_email
 
@@ -112,7 +102,7 @@ def _GetHigherLevelOwnersFilePath(path):
   # The highest directory that is searched for component information is one
   # directory lower than the directory above tools. Depending on the machine
   # running this code, the directory above tools may or may not be src.
-  path_to_limiting_dir = str(CHROMIUM_SRC_PATH)
+  path_to_limiting_dir = str(path_util.CHROMIUM_SRC_PATH)
   limiting_dir = path_to_limiting_dir.split(os.sep)[-1]
   owners_file_limit = (os.sep).join([limiting_dir, _OWNERS])
   if path.endswith(owners_file_limit):
@@ -121,8 +111,9 @@ def _GetHigherLevelOwnersFilePath(path):
   parent_directory = os.path.dirname(os.path.dirname(path))
   parent_owners_file_path = os.path.join(parent_directory, _OWNERS)
 
-  if (os.path.exists(parent_owners_file_path) and
-    os.path.isfile(parent_owners_file_path)):
+  if os.path.exists(parent_owners_file_path) and os.path.isfile(
+    parent_owners_file_path
+  ):
     return parent_owners_file_path
   return _GetHigherLevelOwnersFilePath(parent_owners_file_path)
 
@@ -139,13 +130,14 @@ def _GetOwnersFilePath(path):
   if _IsWellFormattedFilePath(path):
     # _SRC is removed because the file system on the machine running the code
     # may not have a(n) src directory.
-    path_without_src = path[len(SRC):]
+    path_without_src = path[len(SRC) :]
 
-    return os.path.abspath(CHROMIUM_SRC_PATH / path_without_src)
+    return os.path.abspath(path_util.CHROMIUM_SRC_PATH / path_without_src)
 
   raise Error(
-      'The given path {} is not well-formatted. Well-formatted paths begin '
-      'with "src/" and end with "OWNERS"'.format(path))
+    'The given path {} is not well-formatted. Well-formatted paths begin '
+    'with "src/" and end with "OWNERS"'.format(path)
+  )
 
 
 def _ExtractEmailAddressesFromOWNERS(path, depth=0):
@@ -165,17 +157,20 @@ def _ExtractEmailAddressesFromOWNERS(path, depth=0):
   # It is unlikely that any chain of OWNERS files will exceed 10 redirections
   # via file:// directives.
   limit = 10
-  if (depth > limit):
-    raise Error('_ExtractEmailAddressesFromOWNERS has been called {} times. The'
-                ' path {} may be part of an OWNERS loop.'.format(limit, path))
+  if depth > limit:
+    raise Error(
+      '_ExtractEmailAddressesFromOWNERS has been called {} times. The'
+      ' path {} may be part of an OWNERS loop.'.format(limit, path)
+    )
 
   directive = 'file://'
   email_pattern = re.compile(_EMAIL_PATTERN)
   extracted_emails = []
 
   with open(path, 'r') as owners_file:
-    for line in [line.lstrip()
-                 for line in owners_file.read().splitlines() if line]:
+    for line in [
+      line.lstrip() for line in owners_file.read().splitlines() if line
+    ]:
       index = line.find(' ')
       first_word = line[:index] if index != -1 else line
 
@@ -184,14 +179,19 @@ def _ExtractEmailAddressesFromOWNERS(path, depth=0):
 
       elif first_word.startswith(directive):
         next_path = _GetOwnersFilePath(
-            os.path.join(SRC, first_word[len(directive):]))
+          os.path.join(SRC, first_word[len(directive) :])
+        )
 
         if os.path.exists(next_path) and os.path.isfile(next_path):
           extracted_emails.extend(
-              _ExtractEmailAddressesFromOWNERS(next_path, depth + 1))
+            _ExtractEmailAddressesFromOWNERS(next_path, depth + 1)
+          )
         else:
-          raise Error('The path derived from {} does not exist. '
-                      'Derived path: {}'.format(first_word, next_path))
+          raise Error(
+            'The path derived from {} does not exist. Derived path: {}'.format(
+              first_word, next_path
+            )
+          )
 
   return extracted_emails
 
@@ -205,9 +205,12 @@ def _ComponentFromDirmd(json_data, subpath):
     json_data: json object output from dirmd.
     subpath: The subpath for the directory being queried, e.g. src/storage'.
   """
-  return json_data.get('dirs', {}).get(subpath,
-                                       {}).get('buganizerPublic',
-                                               {}).get('componentId', '')
+  return (
+    json_data.get('dirs', {})
+    .get(subpath, {})
+    .get('buganizerPublic', {})
+    .get('componentId', '')
+  )
 
 
 # Memoize decorator from: https://stackoverflow.com/a/1988826
@@ -223,11 +226,11 @@ class Memoize:
     return self.memo[args]
 
 
-def _MakeOwners(document, path, emails_with_dom_elements):
-  """Makes DOM Elements for owners and returns the elements.
+def _MakeOwners(path, emails_with_et_elements):
+  """Makes ElementTree Elements for owners and returns the elements.
 
   The owners are extracted from the OWNERS file with the given path and
-  deduped using the given set emails_with_dom_elements. This set has email
+  deduped using the given set emails_with_et_elements. This set has email
   addresses that were explicitly listed as histogram owners, e.g.
   <owner>liz@chromium.org</owner>. If a histogram has multiple OWNERS file
   paths, e.g. <owner>src/cc/OWNERS</owner> and <owner>src/ui/OWNERS</owner>,
@@ -235,19 +238,17 @@ def _MakeOwners(document, path, emails_with_dom_elements):
   extracted from OWNERS files.
 
   New owners that are extracted from the given file are also added to
-  emails_with_dom_elements.
+  emails_with_et_elements.
 
   Args:
-    document: The Document to which the new owners elements will belong.
     path: The absolute path to an OWNERS file.
-    emails_with_dom_elements: The set of email addresses that already have
-      corresponding DOM Elements.
+    emails_with_et_elements: The set of email addresses that already have
+      corresponding ET Elements.
 
   Returns:
-    A collection of DOM Elements made from owners in the given OWNERS file.
+    A collection of ET Elements made from owners in the given OWNERS file.
   """
   owner_elements = []
-  # TODO(crbug.com/41472818): An OWNERS file API would be ideal.
   emails_from_owners_file = _ExtractEmailAddressesFromOWNERS(path)
   if not emails_from_owners_file:
     raise Error('No emails could be derived from {}.'.format(path))
@@ -255,13 +256,13 @@ def _MakeOwners(document, path, emails_with_dom_elements):
   # A list is used to respect the order of email addresses in the OWNERS file.
   deduped_emails_from_owners_file = []
   for email in emails_from_owners_file:
-    if email not in emails_with_dom_elements:
+    if email not in emails_with_et_elements:
       deduped_emails_from_owners_file.append(email)
-      emails_with_dom_elements.add(email)
+      emails_with_et_elements.add(email)
 
   for email in deduped_emails_from_owners_file:
-    owner_element = document.createElement('owner')
-    owner_element.appendChild(document.createTextNode(email))
+    owner_element = ET.Element('owner')
+    owner_element.text = email
     owner_elements.append(owner_element)
   return owner_elements
 
@@ -270,22 +271,17 @@ def _UpdateHistogramOwners(histogram, owner_to_replace, owners_to_add):
   """Replaces |owner_to_replace| with |owners_to_add| for the given histogram.
 
   Args:
-    histogram: The DOM Element to update.
-    owner: The DOM Element to be replaced. This is a child node of histogram,
-      and its text is a file path to an OWNERS file, e.g. 'src/mojo/OWNERS'
-    owners_to_add: A collection of DOM Elements with which to replace
+    histogram: The ET Element to update.
+    owner_to_replace: The ET Element to be replaced. This is a child node of
+      histogram, and its text is a file path to an OWNERS file, e.g.
+      'src/mojo/OWNERS'.
+    owners_to_add: A collection of ET Elements with which to replace
       owner_to_replace.
   """
-  node_after_owners_file = owner_to_replace.nextSibling
-  replacement_done = False
-
-  for owner_to_add in owners_to_add:
-    if not replacement_done:
-      histogram.replaceChild(owner_to_add, owner_to_replace)
-      replacement_done = True
-    else:
-      _AddTextNodeWithNewLineAndIndent(histogram, node_after_owners_file)
-      histogram.insertBefore(owner_to_add, node_after_owners_file)
+  idx = list(histogram).index(owner_to_replace)
+  histogram.remove(owner_to_replace)
+  for owner_to_add in reversed(owners_to_add):
+    histogram.insert(idx, owner_to_add)
 
 
 @Memoize
@@ -304,24 +300,30 @@ def ExtractComponentViaDirmd(path):
   """
   # Verify that the paths are absolute and the root is a parent of the
   # passed in path.
-  root_path = str(CHROMIUM_SRC_PATH)
+  root_path = str(path_util.CHROMIUM_SRC_PATH)
   path = os.path.abspath(path)
   if not path.startswith(root_path):
-    raise Error('Path {} is not a subpath of the root path {}.'.format(
-        path, root_path))
-  subpath = path[len(root_path) + 1:] or '.'  # E.g. content/public.
+    raise Error(
+      'Path {} is not a subpath of the root path {}.'.format(path, root_path)
+    )
+  subpath = path[len(root_path) + 1 :] or '.'  # E.g. content/public.
   dirmd_exe = 'dirmd'
   if sys.platform == 'win32':
     dirmd_exe = 'dirmd.bat'
-  dirmd_path = str(CHROMIUM_SRC_PATH / 'third_party' / 'depot_tools' /
-                   dirmd_exe)
+  dirmd_path = str(
+    path_util.CHROMIUM_SRC_PATH / 'third_party' / 'depot_tools' / dirmd_exe
+  )
   dirmd_command = [dirmd_path, 'read', '-form', 'sparse', root_path, path]
-  dirmd = subprocess.Popen(dirmd_command,
-                           stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE)
+  dirmd = subprocess.Popen(
+    dirmd_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+  )
   if dirmd.wait() != 0:
-    raise Error('dirmd failed: "' + ' '.join(dirmd_command) + '": ' +
-                dirmd.stderr.read().decode('utf-8'))
+    raise Error(
+      'dirmd failed: "'
+      + ' '.join(dirmd_command)
+      + '": '
+      + dirmd.stderr.read().decode('utf-8')
+    )
   json_out = json.load(dirmd.stdout)
   # On Windows, dirmd output still uses Unix path separators.
   if sys.platform == 'win32':
@@ -330,23 +332,19 @@ def ExtractComponentViaDirmd(path):
 
 
 def AddHistogramComponent(histogram, component):
-  """Makes a DOM Element for the component and adds it to the given histogram.
+  """Makes an ET Element for the component and adds it to the given histogram.
 
   Args:
-    histogram: The DOM Element to update.
+    histogram: The ET Element to update.
     component: A string component to add, e.g. 'Internals>Network' or 'Build'.
   """
-  node_to_insert_before = histogram.lastChild
-  _AddTextNodeWithNewLineAndIndent(histogram, node_to_insert_before)
-
-  document = histogram.ownerDocument
-  component_element = document.createElement('component')
-  component_element.appendChild(document.createTextNode(component))
-  histogram.insertBefore(component_element, node_to_insert_before)
+  component_element = ET.Element('component')
+  component_element.text = component
+  histogram.append(component_element)
 
 
 def ExpandHistogramsOWNERS(histograms):
-  """Updates the given DOM Element's descendants, if necessary.
+  """Updates the given ET Element's descendants, if necessary.
 
   When a histogram has an owner node whose text is an OWNERS file path rather
   than an email address, e.g. <owner>src/base/android/OWNERS</owner> instead of
@@ -360,7 +358,7 @@ def ExpandHistogramsOWNERS(histograms):
   histogram, e.g. <component>1287811</component>.
 
   Args:
-    histograms: The DOM Element whose descendants may be updated.
+    histograms: The ET Element whose descendants may be updated.
 
   Raises:
     Error: Raised if the OWNERS file with the given path does not exist.
@@ -371,20 +369,27 @@ def ExpandHistogramsOWNERS(histograms):
   for histogram in iter_matches(histograms, 'histogram'):
     owners = [owner for owner in iter_matches(histogram, 'owner', 1)]
 
-    # owner is a DOM Element with a single child, which is a DOM Text Node.
-    emails_with_dom_elements = set([
-        owner.childNodes[0].data
+    # owner is an ET Element whose text attribute is an email address or path.
+    emails_with_et_elements = set(
+      [
+        owner.text
         for owner in owners
-        if email_pattern.match(owner.childNodes[0].data)])
+        if owner.text and email_pattern.match(owner.text)
+      ]
+    )
 
-    # component is a DOM Element with a single child, which is a DOM Text Node.
-    components_with_dom_elements = set(
-        xml_utils.NormalizeString(component.childNodes[0].data)
-        for component in iter_matches(histogram, 'component', 1))
+    # component is an ET Element whose text attribute is a component name.
+    components_with_et_elements = set(
+      xml_utils.NormalizeString(component.text)
+      for component in iter_matches(histogram, 'component', 1)
+      if component.text
+    )
 
     for index, owner in enumerate(owners):
-      owner_text = owner.childNodes[0].data.strip()
-      name = histogram.getAttribute('name')
+      if not owner.text:
+        continue
+      owner_text = owner.text.strip()
+      name = histogram.get('name')
       if _IsEmail(index == 0, owner_text, name):
         continue
 
@@ -392,14 +397,13 @@ def ExpandHistogramsOWNERS(histograms):
       if not os.path.exists(path) or not os.path.isfile(path):
         raise Error('The file at {} does not exist.'.format(path))
 
-      owners_to_add = _MakeOwners(
-        owner.ownerDocument, path, emails_with_dom_elements)
+      owners_to_add = _MakeOwners(path, emails_with_et_elements)
       if not owners_to_add:
         continue
 
       _UpdateHistogramOwners(histogram, owner, owners_to_add)
 
       component = ExtractComponentViaDirmd(os.path.dirname(path))
-      if component and component not in components_with_dom_elements:
-        components_with_dom_elements.add(component)
+      if component and component not in components_with_et_elements:
+        components_with_et_elements.add(component)
         AddHistogramComponent(histogram, component)

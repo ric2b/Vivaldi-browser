@@ -19,6 +19,7 @@
 #include "ash/constants/ash_login_pref_names.h"
 #include "ash/constants/ash_pref_names.h"
 #include "ash/constants/ash_switches.h"
+#include "ash/constants/chrome_switches.h"
 #include "ash/metrics/login_unlock_throughput_recorder.h"
 #include "ash/public/cpp/token_handle_store.h"
 #include "ash/shell.h"
@@ -61,7 +62,6 @@
 #include "chrome/browser/ash/arc/arc_util.h"
 #include "chrome/browser/ash/base/locale_util.h"
 #include "chrome/browser/ash/boot_times_recorder/boot_times_recorder.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
 #include "chrome/browser/ash/child_accounts/child_policy_observer.h"
 #include "chrome/browser/ash/drive/file_system_util.h"
 #include "chrome/browser/ash/eol/eol_notification.h"
@@ -76,8 +76,7 @@
 #include "chrome/browser/ash/login/demo_mode/demo_session.h"
 #include "chrome/browser/ash/login/existing_user_controller.h"
 #include "chrome/browser/ash/login/helper.h"
-#include "chrome/browser/ash/login/lock/screen_locker.h"
-#include "chrome/browser/ash/login/onboarding_user_activity_counter.h"
+#include "chrome/browser/ash/login/lock/screen_locker_controller.h"
 #include "chrome/browser/ash/login/profile_auth_data.h"
 #include "chrome/browser/ash/login/quick_unlock/pin_backend.h"
 #include "chrome/browser/ash/login/saml/password_sync_token_verifier.h"
@@ -113,29 +112,26 @@
 #include "chrome/browser/ash/tether/tether_service.h"
 #include "chrome/browser/ash/tpm/tpm_firmware_update_notification.h"
 #include "chrome/browser/browser_process.h"
-#include "chrome/browser/browser_process_platform_part_ash.h"
 #include "chrome/browser/first_run/first_run.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/metrics/first_web_contents_profiler.h"
+#include "chrome/browser/password_manager/factories/password_reuse_manager_factory.h"
 #include "chrome/browser/prefs/session_startup_pref.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/signin/chrome_device_id_helper.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/supervised_user/child_accounts/child_account_service_factory.h"
-#include "chrome/browser/sync/desk_sync_service_factory.h"
-#include "chrome/browser/trusted_vault/trusted_vault_service_factory.h"
 #include "chrome/browser/ui/ash/login/input_events_blocker.h"
 #include "chrome/browser/ui/ash/login/login_display_host.h"
 #include "chrome/browser/ui/ash/system/system_tray_client_impl.h"
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
 #include "chrome/common/chrome_constants.h"
-#include "chrome/common/chrome_features.h"
-#include "chrome/common/chrome_switches.h"
 #include "chrome/common/logging_chrome.h"
 #include "chromeos/ash/components/account_manager/account_manager_factory.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_flusher.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
 #include "chromeos/ash/components/cryptohome/cryptohome_parameters.h"
 #include "chromeos/ash/components/dbus/dbus_thread_manager.h"
 #include "chromeos/ash/components/dbus/session_manager/session_manager_client.h"
@@ -150,6 +146,7 @@
 #include "chromeos/ash/components/settings/cros_settings.h"
 #include "chromeos/ash/components/settings/cros_settings_names.h"
 #include "chromeos/ash/components/tpm/prepare_tpm.h"
+#include "chromeos/ash/components/trusted_vault/trusted_vault_service_provider.h"
 #include "chromeos/ash/experiences/arc/arc_prefs.h"
 #include "chromeos/ash/experiences/frozen_update/frozen_update_notification.h"
 #include "chromeos/dbus/tpm_manager/tpm_manager.pb.h"
@@ -200,6 +197,7 @@
 #include "crypto/obsolete/sha1.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "rlz/buildflags/buildflags.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "third_party/cros_system_api/switches/chrome_switches.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 #include "ui/aura/window.h"
@@ -265,32 +263,10 @@ constexpr char kEventHandleProfileLoad[] = "HandleProfileLoad";
 // is not included.
 constexpr char kEventInitUserDesktop[] = "InitUserDesktop";
 
-constexpr base::TimeDelta kActivityTimeBeforeOnboardingSurvey = base::Hours(1);
-
 // A special version used to backfill the OnboardingCompletedVersion for
 // existing users to indicate that they are already completed the onboarding
 // flow in unknown past version.
 constexpr char kOnboardingBackfillVersion[] = "0.0.0.0";
-
-base::TimeDelta GetActivityTimeBeforeOnboardingSurvey() {
-  auto* command_line = base::CommandLine::ForCurrentProcess();
-  const auto& time_switch =
-      switches::kTimeBeforeOnboardingSurveyInSecondsForTesting;
-
-  if (!command_line->HasSwitch(time_switch)) {
-    return kActivityTimeBeforeOnboardingSurvey;
-  }
-  int seconds;
-  if (!base::StringToInt(command_line->GetSwitchValueASCII(time_switch),
-                         &seconds)) {
-    return kActivityTimeBeforeOnboardingSurvey;
-  }
-
-  if (seconds <= 0)
-    return kActivityTimeBeforeOnboardingSurvey;
-
-  return base::Seconds(seconds);
-}
 
 void InitLocaleAndInputMethodsForNewUser(
     const std::string& application_locale,
@@ -488,9 +464,7 @@ void OnPrepareTpmDeviceFinished() {
 void SaveSyncTrustedVaultKeysToProfile(
     const GaiaId& gaia_id,
     const SyncTrustedVaultKeys& trusted_vault_keys,
-    Profile* profile) {
-  trusted_vault::TrustedVaultService* trusted_vault_service =
-      TrustedVaultServiceFactory::GetForProfile(profile);
+    trusted_vault::TrustedVaultService* trusted_vault_service) {
   if (!trusted_vault_service) {
     return;
   }
@@ -719,11 +693,13 @@ UserSessionManager::UserSessionManager(
     PrefService* local_state,
     ApplicationLocaleStorage* application_locale_storage,
     scoped_refptr<network::SharedURLLoaderFactory> shared_url_loader_factory,
-    policy::BrowserPolicyConnectorAsh* browser_policy_connector_ash)
+    policy::BrowserPolicyConnectorAsh* browser_policy_connector_ash,
+    scoped_refptr<component_updater::ComponentManagerAsh> component_manager_ash)
     : local_state_(CHECK_DEREF(local_state)),
       application_locale_storage_(CHECK_DEREF(application_locale_storage)),
       shared_url_loader_factory_(std::move(shared_url_loader_factory)),
       browser_policy_connector_ash_(CHECK_DEREF(browser_policy_connector_ash)),
+      component_manager_ash_(std::move(component_manager_ash)),
       delegate_(nullptr),
       network_connection_tracker_(nullptr),
       authenticator_(nullptr),
@@ -735,6 +711,9 @@ UserSessionManager::UserSessionManager(
       attempt_restart_closure_(base::BindRepeating(
           []() { session_manager::SessionManager::Get()->RequestRestart(); })) {
   CHECK(shared_url_loader_factory_);
+  if (!component_manager_ash_) {
+    CHECK_IS_TEST();
+  }
 
   user_manager::UserManager::Get()->AddSessionStateObserver(this);
   content::GetNetworkConnectionTrackerFromUIThread(
@@ -852,7 +831,7 @@ void UserSessionManager::CompleteGuestSessionLogin(const GURL& start_url) {
 scoped_refptr<Authenticator> UserSessionManager::CreateAuthenticator(
     AuthStatusConsumer* consumer) {
   // Screen locker needs new Authenticator instance each time.
-  if (ScreenLocker::default_screen_locker()) {
+  if (ScreenLockerController::Get().screen_locker()) {
     if (authenticator_.get())
       authenticator_->SetConsumer(nullptr);
     authenticator_.reset();
@@ -1440,9 +1419,10 @@ void UserSessionManager::VoteForSavingLoginPassword(
 }
 
 void UserSessionManager::InitDemoSessionIfNeeded(base::OnceClosure callback) {
+  CHECK(component_manager_ash_);
   DemoSession* demo_session = DemoSession::StartIfInDemoMode(
       &local_state_.get(), &application_locale_storage_.get(),
-      g_browser_process->platform_part()->component_manager_ash());
+      component_manager_ash_);
   if (!demo_session || !demo_session->started()) {
     std::move(callback).Run();
     return;
@@ -1569,7 +1549,7 @@ void UserSessionManager::InitProfilePreferences(
               user_context.GetAccountId().GetUserEmail());
 
       DCHECK(!account_info.IsEmpty() || IsRunningTest());
-      gaia_id = account_info.gaia;
+      gaia_id = account_info.GetGaiaId();
       used_extended_account_info = true;
 
       // Use a fake gaia id for tests that do not have it.
@@ -1912,7 +1892,8 @@ void UserSessionManager::FinalizePrepareProfile(Profile* profile) {
     // Save sync password hash and salt to profile prefs if they are available.
     // These will be used to detect Gaia password reuses.
     if (user_context_.GetSyncPasswordData().has_value()) {
-      login::SaveSyncPasswordDataToProfile(user_context_, profile);
+      login::SaveSyncPasswordDataToProfile(
+          user_context_, PasswordReuseManagerFactory::GetForProfile(profile));
     }
 
     if (!user_context_.GetChallengeResponseKeys().empty()) {
@@ -1928,7 +1909,8 @@ void UserSessionManager::FinalizePrepareProfile(Profile* profile) {
     if (user_context_.GetSyncTrustedVaultKeys().has_value()) {
       SaveSyncTrustedVaultKeysToProfile(
           user_context_.GetGaiaID(), *user_context_.GetSyncTrustedVaultKeys(),
-          profile);
+          TrustedVaultServiceProvider::Get().Find(
+              user_context_.GetAccountId()));
     }
 
     VLOG(1) << "Clearing all secrets";
@@ -1968,16 +1950,6 @@ void UserSessionManager::InitializeBrowser(Profile* profile) {
   // resolved.
   if (delegate_)
     delegate_->OnProfilePrepared(profile, browser_launched);
-
-  if (ProfileHelper::IsPrimaryProfile(profile) &&
-      OnboardingUserActivityCounter::ShouldStart(profile->GetPrefs())) {
-    onboarding_user_activity_counter_ =
-        std::make_unique<OnboardingUserActivityCounter>(
-            profile->GetPrefs(), GetActivityTimeBeforeOnboardingSurvey(),
-            base::BindOnce(
-                &UserSessionManager::OnUserEligibleForOnboardingSurvey,
-                GetUserSessionManagerAsWeakPtr(), profile));
-  }
 }
 
 void UserSessionManager::MaybeLaunchHelpAppForFirstRun(Profile* profile) const {
@@ -1986,7 +1958,7 @@ void UserSessionManager::MaybeLaunchHelpAppForFirstRun(Profile* profile) const {
     // app. Because we don't want the first-run app to be hidden in the
     // background.
     base::CommandLine::ForCurrentProcess()->AppendSwitch(
-        ::switches::kSilentLaunch);
+        ash::chrome_switches::kSilentLaunch);
     first_run::LaunchHelpApp(profile);
   }
 }
@@ -2027,8 +1999,6 @@ bool UserSessionManager::MaybeStartNewUserOnboarding(Profile* profile) {
     LOG(WARNING) << "Can't start user onboarding as LoginDisplayHost has been "
                     "already  destroyed!";
   }
-
-  OnboardingUserActivityCounter::MaybeMarkForStart(profile);
 
   return true;
 }
@@ -2571,10 +2541,6 @@ void UserSessionManager::DoBrowserLaunchInternal(Profile* profile,
     hats_notification_controller_ =
         new HatsNotificationController(profile, kHatsSlowAndLaggyDeepDive);
   } else if (HatsNotificationController::ShouldShowSurveyToProfile(
-                 profile, kHatsEntSurvey)) {
-    hats_notification_controller_ =
-        new HatsNotificationController(profile, kHatsEntSurvey);
-  } else if (HatsNotificationController::ShouldShowSurveyToProfile(
                  profile, kHatsStabilitySurvey)) {
     hats_notification_controller_ =
         new HatsNotificationController(profile, kHatsStabilitySurvey);
@@ -2741,10 +2707,6 @@ void UserSessionManager::Shutdown() {
   token_handle_store_ = nullptr;
   frozen_update_notification_handler_.clear();
 
-  // NOTE: Make sure that the current session length is accumulated on the prefs
-  // before the primary Profile is destroyed.
-  onboarding_user_activity_counter_.reset();
-
   // NOTE: This may report UMA metric of the hats notification status.
   hats_notification_controller_.reset();
 }
@@ -2842,27 +2804,6 @@ bool UserSessionManager::IsFullRestoreEnabled(Profile* profile) {
   auto* full_restore_service =
       full_restore::FullRestoreServiceFactory::GetForProfile(profile);
   return full_restore_service != nullptr;
-}
-
-void UserSessionManager::OnUserEligibleForOnboardingSurvey(Profile* profile) {
-  onboarding_user_activity_counter_.reset();
-
-  if (profile != ProfileManager::GetActiveUserProfile())
-    return;
-
-  DCHECK(!session_manager::SessionManager::Get()->IsUserSessionBlocked());
-
-  // Do not run more than one HATS survey.
-  if (hats_notification_controller_)
-    return;
-
-  if (!HatsNotificationController::ShouldShowSurveyToProfile(
-          profile, kHatsOnboardingSurvey)) {
-    return;
-  }
-
-  hats_notification_controller_ =
-      new HatsNotificationController(profile, kHatsOnboardingSurvey);
 }
 
 void UserSessionManager::LoadShillProfile(const AccountId& account_id) {

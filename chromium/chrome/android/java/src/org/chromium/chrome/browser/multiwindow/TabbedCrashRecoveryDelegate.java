@@ -25,8 +25,8 @@ import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
+import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.SessionStartupPolicy;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.tabwindow.TabWindowManager;
@@ -121,7 +121,7 @@ public class TabbedCrashRecoveryDelegate {
                 if (windowId == hostActivity.getWindowId()) continue;
                 // Since recovery is cancelled, mark all windows as non-recoverable. Additionally,
                 // finish tasks for windows without any normal tabs to avoid keeping unusable tasks.
-                cleanUpWindow(windowId, appTasks, hasNoNormalTabs(windowId));
+                cleanUpWindow(windowId, appTasks, MultiWindowUtils.hasNoNormalTabs(windowId));
             }
             return false;
         }
@@ -144,14 +144,13 @@ public class TabbedCrashRecoveryDelegate {
             // not be usable after a crash. Clean them up (e.g. finish their live tasks and mark
             // them as non-recoverable) so we don't restore them or leave orphaned, unusable tasks
             // in Android Recents.
-            if (hasNoNormalTabs(windowId)) {
+            if (MultiWindowUtils.hasNoNormalTabs(windowId)) {
                 cleanUpWindow(windowId, appTasks, /* shouldFinishTask= */ true);
                 continue;
             }
 
             nonHostCrashedWindowCount++;
-            int persistedTaskId = ChromeMultiInstancePersistentStore.readTaskId(windowId);
-            if (appTasks.containsKey(persistedTaskId)) {
+            if (MultiWindowUtils.isTaskAlive(windowId, appTasks)) {
                 crashedWindowTaskCount++;
             }
 
@@ -211,7 +210,7 @@ public class TabbedCrashRecoveryDelegate {
      * initialization.
      */
     /* package */ void initializeCrashRecoveryMetadata() {
-        if (!ChromeFeatureList.sSessionRestoreAfterCrash.isEnabled()) {
+        if (!MultiWindowUtils.isSessionRestoreAfterCrashEnabled()) {
             return;
         }
 
@@ -261,6 +260,16 @@ public class TabbedCrashRecoveryDelegate {
 
             // Reset persisted pending state since metadata has been successfully processed.
             ChromeMultiInstancePersistentStore.writeIsCrashRecoveryPending(false);
+        } else if (ChromeMultiInstancePersistentStore.readSessionStartupPolicy()
+                != SessionStartupPolicy.RESTORE_ALL) {
+            // When not recovering from a crash and no session restore policy is pending,
+            // clear recovery state so stale windows are not restored in future sessions.
+            // TODO(crbug.com/553545586): Reconsider creating a parent/shared class between crash
+            // recovery and startup window policy delegates to better organize common functionality
+            // and coordinate shared state cleanup across both features.
+            for (int windowId : ChromeMultiInstancePersistentStore.readAllInstanceIds()) {
+                cleanUpWindow(windowId, /* appTasks= */ null, /* shouldFinishTask= */ false);
+            }
         }
     }
 
@@ -282,14 +291,6 @@ public class TabbedCrashRecoveryDelegate {
                         || reason == ApplicationExitInfo.REASON_CRASH_NATIVE
                         || reason == ApplicationExitInfo.REASON_ANR;
         if (!isCrash) {
-            // Clear crash recovery state for all windows when we detect an exit reason ineligible
-            // for crash recovery so that we don't attempt stale crash recovery in the future.
-            // Do not clear the state if there is already a pending recovery from a prior session.
-            if (!ChromeMultiInstancePersistentStore.readIsCrashRecoveryPending()) {
-                for (int windowId : ChromeMultiInstancePersistentStore.readAllInstanceIds()) {
-                    cleanUpWindow(windowId, /* appTasks= */ null, /* shouldFinishTask= */ false);
-                }
-            }
             return false;
         }
 
@@ -446,13 +447,6 @@ public class TabbedCrashRecoveryDelegate {
                 appTasks.remove(persistedTaskId);
             }
         }
-    }
-
-    /**
-     * @return {@code true} if the window has no regular/normal tabs.
-     */
-    private boolean hasNoNormalTabs(int windowId) {
-        return ChromeMultiInstancePersistentStore.readNormalTabCount(windowId) == 0;
     }
 
     @VisibleForTesting

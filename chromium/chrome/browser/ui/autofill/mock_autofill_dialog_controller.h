@@ -20,15 +20,20 @@ class MockAutofillDialogController : public AutofillDialogController {
               (const std::u16string&,
                const std::u16string&,
                const std::u16string&,
+               const std::u16string&,
                base::OnceClosure),
               (override));
-  MOCK_METHOD(void, ShowLoadingDialog, (const std::u16string&), (override));
+  MOCK_METHOD(void,
+              ShowLoadingDialog,
+              (const std::u16string&, base::TimeDelta),
+              (override));
   MOCK_METHOD(void, Dismiss, (), (override));
   MOCK_METHOD(void, OnPositiveButtonClicked, (), (override));
   MOCK_METHOD(void, OnDismissed, (), (override));
   MOCK_METHOD(std::u16string, GetTitleText, (), (const, override));
   MOCK_METHOD(std::u16string, GetDescriptionText, (), (const, override));
-  MOCK_METHOD(std::u16string, GetButtonText, (), (const, override));
+  MOCK_METHOD(std::u16string, GetNegativeButtonText, (), (const, override));
+  MOCK_METHOD(std::u16string, GetPositiveButtonText, (), (const, override));
   MOCK_METHOD(content::WebContents&, GetWebContents, (), (const, override));
 };
 

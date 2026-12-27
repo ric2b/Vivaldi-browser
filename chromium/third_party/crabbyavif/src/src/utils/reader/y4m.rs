@@ -14,6 +14,7 @@
 
 use crate::gainmap::GainMap;
 use crate::image::*;
+use crate::internal_utils::*;
 use crate::*;
 
 use std::fs::File;
@@ -157,7 +158,7 @@ impl Y4MReader {
             return AvifError::unknown_error("no bytes in y4m line");
         }
         y4m_line.pop();
-        let parts: Vec<&str> = y4m_line.split(" ").collect();
+        let parts: Vec<&str> = y4m_line.split(" ").try_collect()?;
         if parts[0] != "YUV4MPEG2" {
             return AvifError::unknown_error("Not a Y4M file");
         }
@@ -217,12 +218,15 @@ impl Reader for Y4MReader {
         if self.has_alpha {
             image.allocate_planes(Category::Alpha)?;
         }
-        let reader = self.reader.as_mut().unwrap();
+        let reader = self
+            .reader
+            .as_mut()
+            .ok_or(AvifError::UnknownError("reader not initialized".into()))?;
         for plane in ALL_PLANES {
             if !image.has_plane(plane) {
                 continue;
             }
-            let plane_data = image.plane_data(plane).unwrap();
+            let plane_data = image.plane_data(plane).ok_or(AvifError::NoContent)?;
             for y in 0..plane_data.height {
                 if self.depth == 8 {
                     let row = image.row_mut(plane, y)?;
@@ -246,7 +250,10 @@ impl Reader for Y4MReader {
     }
 
     fn has_more_frames(&mut self) -> bool {
-        let buffer = match self.reader.as_mut().unwrap().fill_buf() {
+        let Some(reader) = self.reader.as_mut() else {
+            return false;
+        };
+        let buffer = match reader.fill_buf() {
             Ok(buffer) => buffer,
             Err(_) => return false,
         };

@@ -8,7 +8,7 @@ import("../../../scripts/build/ninja/devtools_pre_built.gni")
 import("../../../scripts/build/typescript/typescript.gni")
 import("../visibility.gni")
 
-devtools_module("issues_manager") {
+devtools_foundation_module("issues_manager") {
   sources = [
     "BounceTrackingIssue.ts",
     "ClientHintIssue.ts",
@@ -18,6 +18,7 @@ devtools_module("issues_manager") {
     "CookieIssue.ts",
     "CorsIssue.ts",
     "CrossOriginEmbedderPolicyIssue.ts",
+    "DOMIssuesManager.ts",
     "DeprecationIssue.ts",
     "ElementAccessibilityIssue.ts",
     "EmailVerificationRequestIssue.ts",
@@ -45,19 +46,21 @@ devtools_module("issues_manager") {
     "SourceFrameIssuesManager.ts",
     "StylesheetLoadingIssue.ts",
     "UnencodedDigestIssue.ts",
+    "WebInstallIssue.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/host:bundle",
     "../../core/i18n:bundle",
     "../../core/platform:bundle",
+    "../../core/root:bundle",
     "../../core/sdk:bundle",
+    "../../core/text_utils:bundle",
     "../../generated",
     "../../models/bindings:bundle",
     "../../models/workspace:bundle",
     "../../third_party/marked:bundle",
-    "../../third_party/third-party-web:bundle",
   ]
 
   public_deps = [ ":descriptions" ]
@@ -72,6 +75,9 @@ devtools_issue_description_files = [
   "CoepCorpNotSameOriginAfterDefaultedToSameOriginByCoep.md",
   "CoepCorpNotSameSite.md",
   "CoepFrameResourceNeedsCoepHeader.md",
+  "connectionAllowlistEmbeddingRequirementNotSatisfied.md",
+  "connectionAllowlistIFrameAttributeLoosensEmbeddingRequirement.md",
+  "connectionAllowlistInvalidAllowConnectionAllowlistFrom.md",
   "connectionAllowlistInvalidAllowlistItemType.md",
   "connectionAllowlistInvalidHeader.md",
   "connectionAllowlistInvalidUrlPattern.md",
@@ -80,7 +86,6 @@ devtools_issue_description_files = [
   "connectionAllowlistReportingEndpointNotToken.md",
   "CompatibilityModeQuirks.md",
   "CookieAttributeValueExceedsMaxSize.md",
-  "cookieExcludeBlockedWithinRelatedWebsiteSet.md",
   "cookieExcludeDomainNonAscii.md",
   "cookieWarnDomainNonAscii.md",
   "corsAllowCredentialsRequired.md",
@@ -121,16 +126,20 @@ devtools_issue_description_files = [
   "genericFormModelContextParameterMissingName.md",
   "federatedAuthRequestApprovalDeclined.md",
   "federatedAuthRequestTooManyRequests.md",
+  "federatedAuthRequestWellKnownBlockedByConnectionAllowlist.md",
   "federatedAuthRequestManifestHttpNotFound.md",
   "federatedAuthRequestManifestNoResponse.md",
+  "federatedAuthRequestConfigBlockedByConnectionAllowlist.md",
   "federatedAuthRequestManifestInvalidResponse.md",
   "federatedAuthRequestErrorFetchingSignin.md",
   "federatedAuthRequestInvalidSigninResponse.md",
   "federatedAuthRequestAccountsHttpNotFound.md",
   "federatedAuthRequestAccountsNoResponse.md",
+  "federatedAuthRequestAccountsBlockedByConnectionAllowlist.md",
   "federatedAuthRequestAccountsInvalidResponse.md",
   "federatedAuthRequestIdTokenHttpNotFound.md",
   "federatedAuthRequestIdTokenNoResponse.md",
+  "federatedAuthRequestIdTokenBlockedByConnectionAllowlist.md",
   "federatedAuthRequestIdTokenInvalidResponse.md",
   "federatedAuthRequestIdTokenInvalidRequest.md",
   "federatedAuthRequestErrorIdToken.md",
@@ -241,7 +250,9 @@ devtools_issue_description_files = [
   "cookieExcludePortMismatch.md",
   "cookieExcludeSchemeMismatch.md",
   "cookieWarnMetadataGrantRead.md",
+  "cookieWarnMetadataGrantReadOptOut.md",
   "cookieWarnMetadataGrantSet.md",
+  "cookieWarnMetadataGrantSetOptOut.md",
   "propertyRuleIssue.md",
   "propertyRuleInvalidNameIssue.md",
   "selectElementAccessibilityDisallowedOptGroupChild.md",
@@ -308,7 +319,18 @@ devtools_issue_description_files = [
   "unencodedDigestIncorrectDigestType.md",
   "unencodedDigestMalformedDictionary.md",
   "unencodedDigestUnknownAlgorithm.md",
+  "webInstallManifestMissingId.md",
+  "webInstallManifestMissingNameOrShortName.md",
+  "webInstallManifestParsingOrNetworkError.md",
+  "webInstallNoManifest.md",
+  "webInstallStartUrlInvalid.md",
 ]
+
+generated_file("description_list") {
+  outputs = [ "$target_gen_dir/description_list.json" ]
+  contents = devtools_issue_description_files
+  output_conversion = "json"
+}
 
 devtools_pre_built("descriptions") {
   sources = []
@@ -318,15 +340,13 @@ devtools_pre_built("descriptions") {
     data += [ "$target_gen_dir/descriptions/$file" ]
   }
 
-  write_file("$target_gen_dir/description_list.json",
-             devtools_issue_description_files,
-             "json")
+  public_deps = [ ":description_list" ]
 }
 
 devtools_entrypoint("bundle") {
   entrypoint = "issues_manager.ts"
 
-  deps = [ ":issues_manager" ]
+  ts_deps = [ ":issues_manager" ]
 
   visibility = [
     ":*",
@@ -339,6 +359,7 @@ devtools_entrypoint("bundle") {
     "../../panels/elements/*",
     "../../panels/issues/*",
     "../../panels/network/*",
+    "../../panels/profiler/*",
     "../../panels/security/*",
     "../../panels/sources/*",
     "../../testing/*",
@@ -351,48 +372,36 @@ devtools_entrypoint("bundle") {
   visibility += devtools_models_visibility
 }
 
-ts_library("unittests") {
-  testonly = true
-
-  sources = [
-    "IssuesManager.test.ts",
-    "SelectivePermissionsInterventionIssue.test.ts",
-  ]
-
-  deps = [
-    ":bundle",
-    "../../core/sdk:bundle",
-    "../../generated",
-    "../../testing",
-  ]
-}
-
 devtools_foundation_module("foundation_unittests") {
   testonly = true
 
   sources = [
     "ConnectionAllowlistIssue.test.ts",
+    "DOMIssuesManager.test.ts",
     "DeprecationIssue.test.ts",
     "ElementAccessibilityIssue.test.ts",
+    "FederatedAuthRequestIssue.test.ts",
     "FederatedAuthUserInfoRequestIssue.test.ts",
     "GenericIssue.test.ts",
     "Issue.test.ts",
     "IssueAggregator.test.ts",
     "IssueResolver.test.ts",
+    "IssuesManager.test.ts",
     "LazyLoadImageIssue.test.ts",
     "MarkdownIssueDescription.test.ts",
     "PermissionElementIssue.test.ts",
     "PropertyRuleIssue.test.ts",
     "RelatedIssue.test.ts",
     "SRIMessageSignatureIssue.test.ts",
+    "SelectivePermissionsInterventionIssue.test.ts",
     "SharedDictionaryIssue.test.ts",
     "StylesheetLoadingIssue.test.ts",
     "UnencodedDigestIssue.test.ts",
+    "WebInstallIssue.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
-    "../../core/platform:bundle",
     "../../core/sdk:bundle",
     "../../generated",
     "../../testing",

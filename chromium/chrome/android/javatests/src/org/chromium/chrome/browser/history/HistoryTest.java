@@ -177,7 +177,7 @@ public class HistoryTest {
         // Verify that the promo is shown.
         waitForView(withId(R.id.signin_promo_view_container));
         // Click on the promo CTA.
-        expectView(withId(R.id.sync_promo_signin_button)).click();
+        expectView(withId(R.id.signin_promo_primary_button)).click();
 
         // Verify that the history sync screen is shown.
         waitForView(withId(R.id.history_sync_illustration));
@@ -217,7 +217,7 @@ public class HistoryTest {
         // Verify that the promo is shown.
         waitForView(withId(R.id.signin_promo_view_container));
         // Click on the promo CTA.
-        expectView(withId(R.id.sync_promo_signin_button)).click();
+        expectView(withId(R.id.signin_promo_primary_button)).click();
 
         // Verify that the history sync screen is shown.
         waitForView(withId(R.id.history_sync_illustration));
@@ -233,10 +233,7 @@ public class HistoryTest {
 
     @MediumTest
     @Test
-    @Features.EnableFeatures({
-        ChromeFeatureList.DRAW_CHROME_PAGES_EDGE_TO_EDGE,
-        ChromeFeatureList.EDGE_TO_EDGE_MONITOR_CONFIGURATIONS
-    })
+    @Features.EnableFeatures({ChromeFeatureList.EDGE_TO_EDGE_MONITOR_CONFIGURATIONS})
     @Restriction({DeviceFormFactor.PHONE, DeviceRestriction.RESTRICTION_TYPE_NON_AUTO})
     public void testDrawsEdgeToEdge() {
         mActivityTestRule.startOnBlankPage();

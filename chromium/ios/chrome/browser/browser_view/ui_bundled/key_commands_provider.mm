@@ -22,6 +22,7 @@
 #import "ios/chrome/browser/policy/model/policy_util.h"
 #import "ios/chrome/browser/reader_mode/model/features.h"
 #import "ios/chrome/browser/reader_mode/model/reader_mode_tab_helper.h"
+#import "ios/chrome/browser/reader_mode/model/reader_mode_web_state_utils.h"
 #import "ios/chrome/browser/reading_list/model/reading_list_browser_agent.h"
 #import "ios/chrome/browser/sessions/model/ios_chrome_tab_restore_service_factory.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
@@ -127,9 +128,12 @@ using base::UserMetricsAction;
 
 - (NSArray<UIKeyCommand*>*)keyCommands {
   // On iOS 15+, key commands visible in the app's menu are created in
-  // MenuBuilder. Return the key commands that are not already present in the
-  // menu.
+  // MenuBuilder. Return key commands that are not already present in the menu,
+  // or that need to be declared on the responder chain (such as `cr_closeTab`,
+  // where `wantsPriorityOverSystemBehavior` must be evaluated on the responder
+  // chain to prevent iPadOS from closing the window when editing text).
   return @[
+    UIKeyCommand.cr_closeTab,
     UIKeyCommand.cr_openNewRegularTab,
     UIKeyCommand.cr_showNextTab_2,
     UIKeyCommand.cr_showPreviousTab_2,
@@ -213,16 +217,10 @@ using base::UserMetricsAction;
 
   web::WebState* currentWebState =
       _browser->GetWebStateList()->GetActiveWebState();
-  if (currentWebState) {
-    auto* readerModeTabHelper =
-        ReaderModeTabHelper::FromWebState(currentWebState);
-    bool readerModeActive = IsReaderModeAvailable() && readerModeTabHelper &&
-                            readerModeTabHelper->IsActive();
-    if (readerModeActive &&
-        (sel_isEqual(action, @selector(keyCommand_addToBookmarks)) ||
-         sel_isEqual(action, @selector(keyCommand_addToReadingList)))) {
-      return NO;
-    }
+  if (IsReaderModeActiveInWebState(currentWebState) &&
+      (sel_isEqual(action, @selector(keyCommand_addToBookmarks)) ||
+       sel_isEqual(action, @selector(keyCommand_addToReadingList)))) {
+    return NO;
   }
 
   if (sel_isEqual(action, @selector(keyCommand_find))) {

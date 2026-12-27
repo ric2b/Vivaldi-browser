@@ -13,19 +13,17 @@
 #include "base/test/test_future.h"
 #include "base/trace_event/trace_event.h"
 #include "base/version.h"
+#include "components/optimization_guide/core/model_execution/configs/manifest_builder.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/manifest_broker_state.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/fake_manifest_broker.h"
-#include "components/optimization_guide/core/model_execution/manifest_broker/test/manifest_builder.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/scenario_builder.h"
 #include "components/optimization_guide/core/model_execution/manifest_broker/test/test_manifest_asset_manager_component_state.h"
 #include "components/optimization_guide/core/model_execution/model_broker_client.h"
 #include "components/optimization_guide/core/model_execution/model_execution_prefs.h"
 #include "components/optimization_guide/core/model_execution/test/fake_model_assets.h"
-#include "components/optimization_guide/core/model_execution/test/fake_model_broker.h"
 #include "components/optimization_guide/core/model_execution/test/feature_config_builder.h"
 #include "components/optimization_guide/core/model_execution/test/request_builder.h"
 #include "components/optimization_guide/core/model_execution/test/response_holder.h"
-#include "components/optimization_guide/core/optimization_guide_constants.h"
 #include "components/optimization_guide/core/optimization_guide_features.h"
 #include "components/optimization_guide/proto/features/compose.pb.h"
 #include "components/optimization_guide/proto/features/example_for_testing.pb.h"
@@ -144,11 +142,9 @@ TEST_F(ManifestSolutionFactoryTest, ExecuteTestGpuCacheFeature) {
   base::test::ScopedFeatureList feature_list;
   // TODO(crbug.com/461547475): GPU cache flag is experimental for now, remove
   // once it's no longer needed.
-  feature_list.InitWithFeaturesAndParameters(
-      {{features::kOptimizationGuideOnDeviceModel,
-        {{"on_device_model_topk", "1"}, {"on_device_model_temperature", "0"}}},
-       {on_device_model::features::kOnDeviceModelGpuProgramCache, {}},
-       {on_device_model::features::kOnDeviceModelGpuWeightCache, {}}},
+  feature_list.InitWithFeatures(
+      {on_device_model::features::kOnDeviceModelGpuProgramCache,
+       on_device_model::features::kOnDeviceModelGpuWeightCache},
       {});
   ScenarioBuilder(fake_.component_state())
       .AddBaseModel(
@@ -188,7 +184,8 @@ TEST_F(ManifestSolutionFactoryTest, ExecuteTestGpuCacheFeature) {
        "Encoder cache weight: 1016"
        "Adapter cache weight: 1017"
        "Shader cache data: 0xcafebabe"
-       "hello max:1024");
+       "hello max:1024"
+       "TopK: 64, Temp: 1");
   EXPECT_EQ(*response.value(), expected_response);
 }
 
@@ -397,6 +394,49 @@ TEST_F(ManifestSolutionFactoryTest, PropagatesModelCapabilities) {
 
   auto [audio_reason, audio_detailed_reason] = audio_future.Take();
   EXPECT_EQ(audio_reason, mojom::ModelUnavailableReason::kNotSupported);
+}
+
+TEST_F(ManifestSolutionFactoryTest, IdleTimeoutOverride) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeatureWithParameters(
+      kOnDeviceModelIdleTimeout, {{"on_device_model_idle_timeout", "10s"}});
+
+  auto safe_config = []() {
+    proto::SolutionConfig solution_config;
+    *solution_config.mutable_feature() = SimpleComposeConfig();
+    *solution_config.mutable_safety() = ComposeSafetyConfig();
+    return solution_config;
+  }();
+
+  ScenarioBuilder(fake_.component_state())
+      .AddBaseModel("model_A")
+      .AddSafetyModel("safety")
+      .AddSafeSolution("test", "model_A", "safety", safe_config)
+      .Finish();
+  fake_.Startup();
+
+  base::test::TestFuture<ModelBrokerClient::CreateSessionResult> session_future;
+  fake_.client().CreateSession(mojom::OnDeviceFeature::kTest,
+                               SessionConfigParams{},
+                               session_future.GetCallback());
+  auto session = session_future.Take();
+  ASSERT_TRUE(session);
+
+  ResponseHolder response;
+  session->ExecuteModel(UserInputRequest("hello"),
+                        response.GetStreamingCallback());
+  ASSERT_TRUE(response.GetFinalStatus());
+  EXPECT_TRUE(fake_.launcher().is_service_running());
+
+  // Destroy the active session so the model remotes become idle.
+  session.reset();
+  task_environment_.FastForwardBy(base::Seconds(9));
+  EXPECT_TRUE(fake_.launcher().is_service_running());
+
+  // Once the 10s idle timeout elapses, the base and safety models unload and
+  // the service shuts down (instead of waiting for the default 1m timeout).
+  task_environment_.FastForwardBy(base::Seconds(2));
+  EXPECT_FALSE(fake_.launcher().is_service_running());
 }
 
 }  // namespace optimization_guide

@@ -1,5 +1,8 @@
 file://ui/accessibility/OWNERS
 
+# For Android
+per-file *android*=kyraseevers@chromium.org
+
 # For ATK / AuraLinux
 jdiggs@igalia.com
 mrobinson@igalia.com
@@ -16,3 +19,5 @@ per-file *test*=janewman@microsoft.com
 
 # For tests
 chrishtr@chromium.org
+per-file dump_accessibility_browsertest_base.*=adibatra@google.com
+per-file dump_accessibility_tree_browsertest.*=adibatra@google.com

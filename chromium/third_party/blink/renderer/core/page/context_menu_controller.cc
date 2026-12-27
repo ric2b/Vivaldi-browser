@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/containers/to_vector.h"
@@ -84,6 +85,7 @@
 #include "third_party/blink/renderer/core/html/media/html_audio_element.h"
 #include "third_party/blink/renderer/core/html/media/html_media_element.h"
 #include "third_party/blink/renderer/core/html/media/html_video_element.h"
+#include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/input/context_menu_allowed_scope.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
 #include "third_party/blink/renderer/core/input_type_names.h"
@@ -99,6 +101,7 @@
 #include "third_party/blink/renderer/platform/exported/wrapped_resource_response.h"
 #include "third_party/blink/renderer/platform/graphics/dom_node_id.h"
 #include "third_party/blink/renderer/platform/wtf/text/character_visitor.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_view.h"
 #include "ui/base/mojom/menu_source_type.mojom-blink.h"
 
 #if defined(VIVALDI_BUILD)
@@ -657,9 +660,47 @@ bool ContextMenuController::ShowContextMenu(
             data.edit_flags |= ContextMenuDataEditFlags::kCanUndo;
           if (plugin->CanRedo())
             data.edit_flags |= ContextMenuDataEditFlags::kCanRedo;
+
+          std::optional<base::i18n::TextDirection> text_direction =
+              plugin->GetFocusedFormTextDirection();
+          if (text_direction) {
+            data.writing_direction_default =
+                ContextMenuData::kCheckableMenuItemEnabled;
+            data.writing_direction_left_to_right =
+                ContextMenuData::kCheckableMenuItemEnabled;
+            data.writing_direction_right_to_left =
+                ContextMenuData::kCheckableMenuItemEnabled;
+            switch (*text_direction) {
+              case base::i18n::UNKNOWN_DIRECTION:
+                data.writing_direction_default |=
+                    ContextMenuData::kCheckableMenuItemChecked;
+                break;
+              case base::i18n::RIGHT_TO_LEFT:
+                data.writing_direction_right_to_left |=
+                    ContextMenuData::kCheckableMenuItemChecked;
+                break;
+              case base::i18n::LEFT_TO_RIGHT:
+                data.writing_direction_left_to_right |=
+                    ContextMenuData::kCheckableMenuItemChecked;
+                break;
+            }
+          } else {
+            data.writing_direction_default =
+                ContextMenuData::kCheckableMenuItemDisabled;
+            data.writing_direction_left_to_right =
+                ContextMenuData::kCheckableMenuItemDisabled;
+            data.writing_direction_right_to_left =
+                ContextMenuData::kCheckableMenuItemDisabled;
+          }
         }
-        // Disable translation for plugins.
-        data.edit_flags &= ~ContextMenuDataEditFlags::kCanTranslate;
+        // Disable translation for plugins, except for the PDF viewer.
+        const AtomicString& plugin_type =
+            plugin_element->FastGetAttribute(html_names::kTypeAttr);
+        if (!EqualIgnoringAsciiCase(plugin_type, "application/pdf") &&
+            !EqualIgnoringAsciiCase(plugin_type,
+                                    "application/x-google-chrome-pdf")) {
+          data.edit_flags &= ~ContextMenuDataEditFlags::kCanTranslate;
+        }
 
         // Figure out the media flags.
         data.media_flags |= ContextMenuData::kMediaCanSave;
@@ -702,6 +743,11 @@ bool ContextMenuController::ShowContextMenu(
       data.media_type = mojom::blink::ContextMenuDataMediaType::kImage;
       data.media_flags |= ContextMenuData::kMediaCanPrint;
       data.has_image_contents = HitTestResult::GetImage(potential_image_node);
+      if (auto* image_element =
+              DynamicTo<HTMLImageElement>(potential_image_node)) {
+        data.image_replacement_frame_token =
+            image_element->ReplacementFrameToken();
+      }
     }
   }
   // If it's not a link, an image, a media element, or an image/media link,

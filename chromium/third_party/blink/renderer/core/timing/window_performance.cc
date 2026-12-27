@@ -85,6 +85,7 @@
 #include "third_party/blink/renderer/core/speculation_rules/document_speculation_rules.h"
 #include "third_party/blink/renderer/core/speculation_rules/speculation_candidate.h"
 #include "third_party/blink/renderer/core/timing/animation_frame_timing_info.h"
+#include "third_party/blink/renderer/core/timing/event_timing.h"
 #include "third_party/blink/renderer/core/timing/global_performance.h"
 #include "third_party/blink/renderer/core/timing/interaction_contentful_paint.h"
 #include "third_party/blink/renderer/core/timing/largest_contentful_paint.h"
@@ -475,7 +476,8 @@ void WindowPerformance::CreateNavigationTimingInstance(
   }
 
   navigation_timing_ = MakeGarbageCollected<PerformanceNavigationTiming>(
-      *DomWindow(), std::move(info), time_origin_, NavigationId());
+      *DomWindow(), std::move(info), time_origin_,
+      NavigationId().web_exposed_id);
 }
 
 void WindowPerformance::OnBodyLoadFinished(int64_t encoded_body_size,
@@ -586,11 +588,24 @@ void WindowPerformance::markConditional(ScriptState* script_state,
     return;
   }
 
-  ExecutionContext* execution_context = ExecutionContext::From(script_state);
-  DCHECK(execution_context);
   base::TimeTicks start_time = base::TimeTicks::Now();
   window->GetFrame()->GetWidgetForLocalRoot()->MarkConditional(mark_name,
                                                                start_time);
+}
+
+void WindowPerformance::measureConditional(ScriptState* script_state,
+                                           const AtomicString& measure_name,
+                                           const AtomicString& start_mark,
+                                           const AtomicString& end_mark) {
+  LocalDOMWindow* window = LocalDOMWindow::From(script_state);
+  if (!window || !window->GetFrame() ||
+      !window->GetFrame()->GetWidgetForLocalRoot()) {
+    return;
+  }
+
+  base::TimeTicks end_time = base::TimeTicks::Now();
+  window->GetFrame()->GetWidgetForLocalRoot()->MeasureConditional(
+      measure_name, start_mark, end_mark, end_time);
 }
 
 void WindowPerformance::ReportLongTask(base::TimeTicks start_time,
@@ -642,7 +657,7 @@ PerformanceEventTiming* WindowPerformance::EventTimingProcessingStart(
   PerformanceEventTiming::EventTimingReportingInfo reporting_info{
       .frame_index = current_frame_index_,
       .enqueued_to_main_thread_time =
-          responsiveness_metrics_->CurrentInteractionEventQueuedTimestamp(),
+          EventQueuedTimestampScope::CurrentQueuedTimestamp(),
       .processing_start_time = processing_start,
       .is_processing_fully_nested_in_another_event =
           !active_event_timing_entries_.empty(),
@@ -666,6 +681,25 @@ PerformanceEventTiming* WindowPerformance::EventTimingProcessingStart(
     }
   }
 
+  if (reporting_info.creation_time > processing_start) {
+    // TODO(crbug.com/503294875): Creation time can be in the future relative to
+    // processing start due to clock skew, faulty hardware timestamps, or bad
+    // test mocks. We cannot adjust creation_time to fake the expected invariant
+    // because it must match event.timeStamp exactly.
+    UseCounter::Count(GetExecutionContext(),
+                      WebFeature::kEventTimingCreationTimeInFuture);
+  }
+
+  if (reporting_info.enqueued_to_main_thread_time.is_null() ||
+      reporting_info.enqueued_to_main_thread_time <
+          reporting_info.creation_time) {
+    // TODO(crbug.com/503340988): Enqueued time can be missing or earlier than
+    // creation time due to synthetic events that skip normal input dispatch,
+    // clock skew, or bad test mocks. We can fallback to processing_start since
+    // this is only used for tracing/histograms.
+    reporting_info.enqueued_to_main_thread_time = processing_start;
+  }
+
   // Set prevent_counting_as_interaction to true for all the event entries when
   // the selection autoscroll happens at the current event presentation frame
   // or the previous frame.
@@ -687,7 +721,7 @@ PerformanceEventTiming* WindowPerformance::EventTimingProcessingStart(
   // fires.
   PerformanceEventTiming* entry = PerformanceEventTiming::Create(
       event_type, reporting_info, event.cancelable(), DomWindow(),
-      NavigationId());
+      NavigationId().web_exposed_id);
   active_event_timing_entries_.push_back(entry);
   event_timing_entries_.push_back(entry);
   current_event_ = &event;
@@ -1068,9 +1102,8 @@ void WindowPerformance::TryFlushEventTimingQueue() {
 
       FlushEventTiming(interactive_detector, entry, primary_entry);
 
-      if (auto interaction_id = entry->GetInteractionIdInfo();
-          interaction_id &&
-          interaction_id->id != PerformanceTimelineEntryIdInfo::kNoId) {
+      if (entry->GetInteractionIdInfo() !=
+          PerformanceTimelineEntryIdInfo::kNone) {
         had_interaction_in_animation_frame = true;
         if (entry->GetEventTimingReportingInfo()->key_code.has_value()) {
           had_key_interaction = true;
@@ -1392,7 +1425,7 @@ void WindowPerformance::QueueLongAnimationFrameTiming(
   if (auto* window = DomWindow()) {
     AddLongAnimationFrameEntry(PerformanceLongAnimationFrameTiming::Create(
         info, time_origin_, cross_origin_isolated_capability_, window,
-        paint_timing_info, NavigationId()));
+        paint_timing_info, NavigationId().web_exposed_id));
   }
 }
 
@@ -1436,11 +1469,13 @@ void WindowPerformance::AddElementTiming(
   PerformanceElementTiming* entry = PerformanceElementTiming::Create(
       name, url, rect, paint_timing_info.presentation_time, coarsened_load_time,
       identifier, intrinsic_size.width(), intrinsic_size.height(), id, element,
-      DomWindow(), NavigationId());
+      DomWindow(), NavigationId().web_exposed_id);
   TRACE_EVENT2("loading", "PerformanceElementTiming", "data",
                entry->ToTracedValue(), "frame",
                GetFrameIdForTracing(DomWindow()->GetFrame()));
   entry->SetPaintTimingInfo(paint_timing_info);
+  UseCounter::Count(GetExecutionContext(),
+                    WebFeature::kElementTimingEntryEmitted);
   if (HasObserverFor(PerformanceEntry::kElement)) {
     NotifyObserversOfEntry(*entry);
   }
@@ -1463,13 +1498,16 @@ void WindowPerformance::AddContainerTiming(
   }
 
   PerformanceContainerTiming* entry = PerformanceContainerTiming::Create(
-      AtomicString("container-paints"), paint_timing_info.presentation_time,
-      rect, size, root_element, identifier, last_painted_element,
-      first_paint_timing_info.presentation_time, DomWindow(), NavigationId());
+      g_empty_atom, paint_timing_info.presentation_time, rect, size,
+      root_element, identifier, last_painted_element,
+      first_paint_timing_info.presentation_time, DomWindow(),
+      NavigationId().web_exposed_id);
   TRACE_EVENT2("loading", "PerformanceContainerTiming", "data",
                entry->ToTracedValue(), "frame",
                GetFrameIdForTracing(DomWindow()->GetFrame()));
   entry->SetPaintTimingInfo(paint_timing_info);
+  UseCounter::Count(GetExecutionContext(),
+                    WebFeature::kContainerTimingEntryEmitted);
   if (HasObserverFor(PerformanceEntry::kContainer)) {
     NotifyObserversOfContainerEntry(*entry);
   }
@@ -1535,7 +1573,7 @@ void WindowPerformance::AddScrollTiming(base::TimeTicks start_time,
           /*delta_x=*/0, /*delta_y=*/0, scroll_source,
           /*frames_expected=*/0u, /*frames_produced=*/0u,
           /*checkerboard_time=*/0.0, exposable_target, DomWindow(),
-          NavigationId());
+          NavigationId().web_exposed_id);
 
   if (HasObserverFor(PerformanceEntry::kScroll)) {
     NotifyObserversOfEntry(*entry);
@@ -1583,7 +1621,7 @@ void WindowPerformance::AddVisibilityStateEntry(bool is_visible,
   VisibilityStateEntry* entry = MakeGarbageCollected<VisibilityStateEntry>(
       PageHiddenStateString(!is_visible),
       MonotonicTimeToDOMHighResTimeStamp(timestamp), DomWindow(),
-      NavigationId());
+      NavigationId().web_exposed_id);
 
   if (HasObserverFor(PerformanceEntry::kVisibilityState)) {
     NotifyObserversOfEntry(*entry);
@@ -1598,16 +1636,19 @@ PerformanceSoftNavigation* WindowPerformance::AddSoftNavigation(
     base::TimeTicks timestamp,
     const DOMPaintTimingInfo& paint_timing_info,
     SoftNavigationContext* context) {
-  CHECK(RuntimeEnabledFeatures::SoftNavigationHeuristicsEnabled(
-      GetExecutionContext()));
   PerformanceSoftNavigation* entry =
       MakeGarbageCollected<PerformanceSoftNavigation>(
           MonotonicTimeToDOMHighResTimeStamp(timestamp), paint_timing_info,
           context);
 
+  UseCounter::Count(GetExecutionContext(),
+                    WebFeature::kSoftNavigationEntryEmitted);
+
   if (HasObserverFor(PerformanceEntry::kSoftNavigation)) {
     UseCounter::Count(GetExecutionContext(),
                       WebFeature::kSoftNavigationHeuristics);
+    UseCounter::Count(GetExecutionContext(),
+                      WebFeature::kSoftNavigationObserved);
     NotifyObserversOfEntry(*entry);
   }
 
@@ -1678,7 +1719,10 @@ SpeculationData* WindowPerformance::getSpeculations() {
   HeapVector<Member<SpeculationNavigationData>> navigations;
   if (DocumentSpeculationRules* spec_rules =
           DocumentSpeculationRules::FromIfExists(*document)) {
-    const auto& candidates = spec_rules->sent_candidates();
+    // The renderer knows exactly which candidates were activated (immediate
+    // ones plus those enacted by the pointerdown/hover/viewport heuristics),
+    // so report that enacted set instead of every proposed candidate.
+    const auto& candidates = spec_rules->activated_candidates();
     for (const SpeculationCandidate* candidate : candidates) {
       std::optional<Vector<String>> tags;
       // When no tag is specified, the candidate has tags=[""]
@@ -1712,7 +1756,7 @@ void WindowPerformance::OnLargestContentfulPaintUpdated(
       /*start_time=*/paint_timing_info.presentation_time,
       /*render_time=*/paint_timing_info.presentation_time, paint_size,
       MonotonicTimeToDOMHighResTimeStamp(load_time), id, url, element,
-      DomWindow(), NavigationId());
+      DomWindow(), NavigationId().web_exposed_id);
   entry->SetPaintTimingInfo(paint_timing_info);
 
   if (HasObserverFor(PerformanceEntry::kLargestContentfulPaint)) {
@@ -1745,9 +1789,11 @@ void WindowPerformance::OnLargestContentfulPaintUpdated(
 
 void WindowPerformance::OnInteractionContentfulPaintUpdated(
     InteractionContentfulPaint* entry) {
-  CHECK(RuntimeEnabledFeatures::SoftNavigationHeuristicsEnabled(
-      GetExecutionContext()));
+  UseCounter::Count(GetExecutionContext(),
+                    WebFeature::kInteractionContentfulPaintEntryEmitted);
   if (HasObserverFor(PerformanceEntry::kInteractionContentfulPaint)) {
+    UseCounter::Count(GetExecutionContext(),
+                      WebFeature::kInteractionContentfulPaintObserved);
     NotifyObserversOfEntry(*entry);
   }
   AddInteractionContentfulPaint(entry);

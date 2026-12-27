@@ -16,8 +16,10 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.spy;
@@ -32,7 +34,9 @@ import static org.chromium.ui.test.util.MockitoHelper.doRunnable;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
+import android.os.Bundle;
 import android.util.Pair;
+import android.view.View;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.StringRes;
@@ -54,13 +58,16 @@ import org.mockito.quality.Strictness;
 import org.robolectric.ParameterizedRobolectricTestRunner;
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.FeatureOverrides;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNonNullObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRule;
 import org.chromium.base.test.RobolectricUtil;
+import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
@@ -104,6 +111,7 @@ import org.chromium.components.browser_ui.widget.dragreorder.DragStateDelegate;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler.DragListener;
 import org.chromium.components.browser_ui.widget.dragreorder.DragTouchHandler.DraggabilityProvider;
+import org.chromium.components.browser_ui.widget.search.SearchBoxProperties;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectableListLayout;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate.SelectionObserver;
@@ -127,6 +135,7 @@ import org.chromium.components.sync.SyncService.SyncStateChangedListener;
 import org.chromium.components.url_formatter.SchemeDisplay;
 import org.chromium.components.url_formatter.UrlFormatter;
 import org.chromium.ui.base.Clipboard;
+import org.chromium.ui.base.DeviceInput;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.listmenu.BasicListMenu;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
@@ -161,6 +170,11 @@ import java.util.function.Consumer;
  */
 @RunWith(ParameterizedRobolectricTestRunner.class)
 @EnableFeatures(ChromeFeatureList.ENABLE_ESCAPE_HANDLING_FOR_SECONDARY_ACTIVITIES)
+@DisableFeatures({
+    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT,
+    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_POPUP,
+    ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_DIALOG
+})
 public class BookmarkManagerMediatorTest {
 
     @Rule(order = Rule.DEFAULT_ORDER - 1)
@@ -454,6 +468,7 @@ public class BookmarkManagerMediatorTest {
         // Setup BookmarkModel.
         doReturn(false).when(mBookmarkModel).areAccountBookmarkFoldersActive();
         doReturn(mRootFolderId).when(mBookmarkModel).getRootFolderId();
+        doReturn(mRootFolderId).when(mBookmarkModel).getDefaultFolderViewLocation();
         doReturn(mDesktopFolderId).when(mBookmarkModel).getDesktopFolderId();
         doReturn(mDesktopFolderItem).when(mBookmarkModel).getBookmarkById(mDesktopFolderId);
         doReturn(mMobileFolderId).when(mBookmarkModel).getMobileFolderId();
@@ -896,10 +911,7 @@ public class BookmarkManagerMediatorTest {
 
         // Get the search text change callback from the search box row.
         Callback<String> searchTextChangeCallback =
-                mModelList
-                        .get(0)
-                        .model
-                        .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
 
         // Start a search on the tablet (in-place filter, stays in FOLDER mode).
         searchTextChangeCallback.onResult("3");
@@ -917,6 +929,108 @@ public class BookmarkManagerMediatorTest {
         assertTrue(
                 "Drag should be re-enabled after clearing tablet search.",
                 dragStateDelegate.getDragEnabled());
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testListMenuAndReorderable_DuringTabletSearch() {
+        mBookmarkUiPrefs.setBookmarkRowSortOrder(BookmarkRowSortOrder.MANUAL);
+        when(mBookmarkModel.searchBookmarks(anyString(), anyInt()))
+                .thenReturn(Arrays.asList(mFolderId2, mFolderId3));
+
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        BookmarkListEntry entry =
+                mModelList.get(1).model.get(BookmarkManagerProperties.BOOKMARK_LIST_ENTRY);
+        assertTrue(
+                "Entry should be reorderable in folder mode before search.",
+                mMediator.isReorderable(entry));
+
+        Callback<String> searchTextChangeCallback =
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
+        searchTextChangeCallback.onResult("Folder");
+
+        assertEquals(
+                "UI mode should remain FOLDER on tablet during search.",
+                BookmarkUiMode.FOLDER,
+                mMediator.getCurrentUiMode());
+
+        entry = mModelList.get(1).model.get(BookmarkManagerProperties.BOOKMARK_LIST_ENTRY);
+        assertFalse(
+                "Entry should not be reorderable during tablet search.",
+                mMediator.isReorderable(entry));
+
+        ModelList menuModelList = mMediator.createListMenuModelList(entry, Location.MIDDLE);
+        verifyMenuListItemTitles(
+                menuModelList,
+                R.string.bookmark_item_select,
+                R.string.bookmark_item_edit,
+                R.string.bookmark_item_move,
+                R.string.bookmark_item_delete,
+                R.string.bookmark_show_in_folder);
+
+        // Clearing search should restore reorderability and Move up / Move down menu items.
+        searchTextChangeCallback.onResult("");
+        entry = mModelList.get(1).model.get(BookmarkManagerProperties.BOOKMARK_LIST_ENTRY);
+        assertTrue(
+                "Entry should be reorderable again after clearing tablet search.",
+                mMediator.isReorderable(entry));
+
+        menuModelList = mMediator.createListMenuModelList(entry, Location.MIDDLE);
+        verifyMenuListItemTitles(
+                menuModelList,
+                R.string.bookmark_item_select,
+                R.string.bookmark_item_edit,
+                R.string.bookmark_item_move,
+                R.string.bookmark_item_delete,
+                R.string.menu_item_move_up,
+                R.string.menu_item_move_down);
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    public void testShowInFolder_DuringTabletSearch_SameFolder() {
+        mBookmarkUiPrefs.setBookmarkRowSortOrder(BookmarkRowSortOrder.MANUAL);
+        when(mBookmarkModel.searchBookmarks(eq("3"), anyInt()))
+                .thenReturn(Collections.singletonList(mFolderId3));
+
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        verifyCurrentBookmarkIds(null, mFolderId2, mFolderId3);
+        assertFalse(
+                "Back press should be disabled when state stack has 1 folder and no search.",
+                mBackPressStateSupplier.get());
+
+        Callback<String> searchTextChangeCallback =
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
+        searchTextChangeCallback.onResult("3");
+
+        assertEquals(BookmarkUiMode.FOLDER, mMediator.getCurrentUiMode());
+        verifyCurrentBookmarkIds(null, mFolderId3);
+        assertTrue(
+                "Back press should be enabled during tablet search.",
+                mBackPressStateSupplier.get());
+        assertFalse(mModelList.get(1).model.get(ImprovedBookmarkRowProperties.IS_DRAG_ENABLED));
+
+        BasicListMenu menu =
+                (BasicListMenu) mMediator.createListMenuForBookmark(mModelList.get(1).model);
+        assertNotNull(menu);
+        assertFalse(mModelList.get(1).model.get(BookmarkManagerProperties.IS_HIGHLIGHTED));
+
+        // Click "Show in folder" (index 4 for a folder item: Select, Edit, Move, Delete, Show in
+        // folder).
+        clickChildAt(menu, 4);
+
+        assertEquals("", mModelList.get(0).model.get(SearchBoxProperties.SEARCH_TEXT));
+        assertFalse(
+                "Back press should be disabled after Show in folder clears tablet search.",
+                mBackPressStateSupplier.get());
+        verifyCurrentBookmarkIds(null, mFolderId2, mFolderId3);
+        assertTrue(mModelList.get(1).model.get(ImprovedBookmarkRowProperties.IS_DRAG_ENABLED));
+        assertTrue(mModelList.get(2).model.get(ImprovedBookmarkRowProperties.IS_DRAG_ENABLED));
+        assertFalse(mModelList.get(1).model.get(BookmarkManagerProperties.IS_HIGHLIGHTED));
+        assertTrue(mModelList.get(2).model.get(BookmarkManagerProperties.IS_HIGHLIGHTED));
     }
 
     @Test
@@ -992,6 +1106,9 @@ public class BookmarkManagerMediatorTest {
         mMediator.openFolder(mFolderId1);
         mBookmarkUiPrefs.setBookmarkRowDisplayPref(BookmarkRowDisplayPref.VISUAL);
         assertEquals(ViewType.IMPROVED_BOOKMARK_VISUAL, mModelList.get(1).type);
+
+        mBookmarkUiPrefs.setBookmarkRowDisplayPref(BookmarkRowDisplayPref.COMPACT);
+        assertEquals(ViewType.IMPROVED_BOOKMARK_COMPACT, mModelList.get(1).type);
     }
 
     @Test
@@ -1222,6 +1339,9 @@ public class BookmarkManagerMediatorTest {
         assertEquals(mFolderId2, model.get(BookmarkManagerProperties.BOOKMARK_ID));
         assertEquals(mFolderItem2.getTitle(), model.get(ImprovedBookmarkRowProperties.TITLE));
         assertFalse(model.get(ImprovedBookmarkRowProperties.DESCRIPTION_VISIBLE));
+        assertEquals(
+                ImageVisibility.FOLDER_DRAWABLE,
+                model.get(ImprovedBookmarkRowProperties.START_IMAGE_VISIBILITY));
         assertNotNull(model.get(ImprovedBookmarkRowProperties.START_ICON_DRAWABLE));
         assertNotNull(model.get(ImprovedBookmarkRowProperties.POPUP_LISTENER));
         assertEquals(false, model.get(ImprovedBookmarkRowProperties.SELECTION_ACTIVE));
@@ -1456,12 +1576,16 @@ public class BookmarkManagerMediatorTest {
 
         // Delete.
         clickChildAt(menu, 4);
-        verify(mBookmarkModel).deleteBookmarks(mBookmarkId21);
+        verify(mBookmarkModel).deleteBookmarks(mBookmarkUndoController, mBookmarkId21);
 
         // Open in new tab.
         clickChildAt(menu, 5);
         verify(mBookmarkOpener)
-                .openBookmarksInNewTabs(Collections.singletonList(mBookmarkId21), false);
+                .openBookmarksInNewTabs(
+                        eq(Collections.singletonList(mBookmarkId21)),
+                        eq(false),
+                        eq(null),
+                        any(Bundle.class));
     }
 
     @Test
@@ -1494,12 +1618,17 @@ public class BookmarkManagerMediatorTest {
         // Open in new tab.
         clickChildAt(menu, 5);
         verify(mBookmarkOpener)
-                .openBookmarksInNewTabs(Collections.singletonList(mBookmarkId21), true);
+                .openBookmarksInNewTabs(
+                        eq(Collections.singletonList(mBookmarkId21)),
+                        eq(true),
+                        eq(null),
+                        any(Bundle.class));
 
         // Open in other window.
         clickChildAt(menu, 6);
         verify(mBookmarkOpener)
-                .openBookmarksInNewWindow(Collections.singletonList(mBookmarkId21), true);
+                .openBookmarksInNewWindow(
+                        eq(Collections.singletonList(mBookmarkId21)), eq(true), any(Bundle.class));
     }
 
     @Test
@@ -1599,16 +1728,127 @@ public class BookmarkManagerMediatorTest {
                 ViewType.IMPROVED_BOOKMARK_COMPACT);
 
         mModelList.addObserver(mListObserver);
-        mModelList
-                .get(0)
-                .model
-                .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK)
-                .onResult("3");
+        mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK).onResult("3");
         verifyCurrentViewTypes(ViewType.SEARCH_BOX, ViewType.IMPROVED_BOOKMARK_COMPACT);
         verify(mListObserver, never()).onItemRangeChanged(any(), eq(0), anyInt(), any());
         verify(mListObserver, never()).onItemRangeRemoved(any(), eq(0), anyInt());
         verify(mListObserver, never()).onItemRangeInserted(any(), eq(0), anyInt());
         verify(mListObserver).onItemRangeChanged(any(), eq(1), anyInt(), any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testSearchBox_Desktop() {
+        when(mBookmarkModel.searchBookmarks(eq("3"), anyInt()))
+                .thenReturn(Collections.singletonList(mFolderId3));
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        verifyCurrentViewTypes(
+                ViewType.IMPROVED_BOOKMARK_COMPACT, ViewType.IMPROVED_BOOKMARK_COMPACT);
+
+        PropertyModel searchBoxModel = mMediator.getOrCreateSearchBoxPropertyModel();
+        assertNotNull(searchBoxModel);
+
+        mModelList.addObserver(mListObserver);
+        searchBoxModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK).onResult("3");
+        verifyCurrentViewTypes(ViewType.IMPROVED_BOOKMARK_COMPACT);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testSetSearchBoxInline() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        // By default on desktop, search box is NOT inline.
+        verifyCurrentViewTypes(
+                ViewType.IMPROVED_BOOKMARK_COMPACT, ViewType.IMPROVED_BOOKMARK_COMPACT);
+        verify(mRecyclerView, times(1)).scrollToPosition(0);
+
+        // Enable inline search box.
+        mMediator.setSearchBoxInline(true);
+        verifyCurrentViewTypes(
+                ViewType.SEARCH_BOX,
+                ViewType.IMPROVED_BOOKMARK_COMPACT,
+                ViewType.IMPROVED_BOOKMARK_COMPACT);
+        verify(mRecyclerView, times(2)).scrollToPosition(0);
+
+        // Hide inline search box.
+        mMediator.setSearchBoxInline(false);
+        verifyCurrentViewTypes(
+                ViewType.IMPROVED_BOOKMARK_COMPACT, ViewType.IMPROVED_BOOKMARK_COMPACT);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testSetSearchBoxInline_emptyFolder() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        finishLoading();
+        mMediator.openFolder(mFolderId3);
+        // By default on desktop, search box is NOT inline.
+        verifyCurrentViewTypes(ViewType.EMPTY_STATE);
+
+        // Enable inline search box.
+        mMediator.setSearchBoxInline(true);
+        verifyCurrentViewTypes(ViewType.SEARCH_BOX, ViewType.EMPTY_STATE);
+
+        // Hide inline search box.
+        mMediator.setSearchBoxInline(false);
+        verifyCurrentViewTypes(ViewType.EMPTY_STATE);
+    }
+
+    @Test
+    public void testSetSearchBoxInline_nonDesktopDoesNothing() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        verifyCurrentViewTypes(
+                ViewType.SEARCH_BOX,
+                ViewType.IMPROVED_BOOKMARK_COMPACT,
+                ViewType.IMPROVED_BOOKMARK_COMPACT);
+
+        // Calling setSearchBoxInline(false) on non-desktop should be a no-op.
+        mMediator.setSearchBoxInline(false);
+        verifyCurrentViewTypes(
+                ViewType.SEARCH_BOX,
+                ViewType.IMPROVED_BOOKMARK_COMPACT,
+                ViewType.IMPROVED_BOOKMARK_COMPACT);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testSetSearchBoxInline_scrolledDownDoesNotScrollToTop() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        verify(mRecyclerView, times(1)).scrollToPosition(0);
+
+        // Hide inline search box.
+        mMediator.setSearchBoxInline(false);
+
+        // Mock that the RecyclerView is scrolled down (can scroll up).
+        doReturn(true).when(mRecyclerView).canScrollVertically(-1);
+
+        // Re-enable inline search box while scrolled down.
+        mMediator.setSearchBoxInline(true);
+        verifyCurrentViewTypes(
+                ViewType.SEARCH_BOX,
+                ViewType.IMPROVED_BOOKMARK_COMPACT,
+                ViewType.IMPROVED_BOOKMARK_COMPACT);
+        // scrollToPosition(0) should NOT have been called again.
+        verify(mRecyclerView, times(1)).scrollToPosition(0);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testIsSearchBoxInline() {
+        DeviceInfo.setIsDesktopForTesting(true);
+        finishLoading();
+
+        mMediator.setSearchBoxInline(false);
+        assertFalse(mMediator.isSearchBoxInline());
+
+        mMediator.setSearchBoxInline(true);
+        assertTrue(mMediator.isSearchBoxInline());
     }
 
     @Test
@@ -1649,9 +1889,7 @@ public class BookmarkManagerMediatorTest {
         finishLoading();
         mMediator.openFolder(mFolderId1);
         PropertyModel searchBoxModel = mModelList.get(0).model;
-        searchBoxModel
-                .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK)
-                .onResult(queryString);
+        searchBoxModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK).onResult(queryString);
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
         verifyCurrentBookmarkIds(null, mFolderId2, mFolderId3, mBookmarkId21);
 
@@ -1694,36 +1932,30 @@ public class BookmarkManagerMediatorTest {
 
         PropertyModel searchBoxModel = mModelList.get(0).model;
         Callback<String> searchTextChangeCallback =
-                searchBoxModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                searchBoxModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
         assertNotNull(searchTextChangeCallback);
 
         String searchText = "foo";
         searchTextChangeCallback.onResult(searchText);
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
-        assertEquals(searchText, searchBoxModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
+        assertEquals(searchText, searchBoxModel.get(SearchBoxProperties.SEARCH_TEXT));
         verify(mBookmarkModel).searchBookmarks(eq(searchText), anyInt());
-        assertTrue(
-                searchBoxModel.get(
-                        BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY));
+        assertTrue(searchBoxModel.get(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY));
         verifyNoInteractions(mHideKeyboardRunnable);
 
         searchText = "";
         searchTextChangeCallback.onResult(searchText);
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
-        assertEquals(searchText, searchBoxModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
+        assertEquals(searchText, searchBoxModel.get(SearchBoxProperties.SEARCH_TEXT));
         verify(mBookmarkModel, never()).searchBookmarks(eq(searchText), anyInt());
-        assertFalse(
-                searchBoxModel.get(
-                        BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY));
+        assertFalse(searchBoxModel.get(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY));
         verifyNoInteractions(mHideKeyboardRunnable);
 
         searchTextChangeCallback.onResult("bar");
         mMediator.onBackPressed();
         assertEquals(BookmarkUiMode.FOLDER, mMediator.getCurrentUiMode());
-        assertEquals("", searchBoxModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
-        assertFalse(
-                searchBoxModel.get(
-                        BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY));
+        assertEquals("", searchBoxModel.get(SearchBoxProperties.SEARCH_TEXT));
+        assertFalse(searchBoxModel.get(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY));
         verify(mHideKeyboardRunnable).run();
     }
 
@@ -2152,6 +2384,244 @@ public class BookmarkManagerMediatorTest {
     }
 
     @Test
+    public void testChangeSelectionMode_announcesContextOnEnterAndExit() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Collections.singleton(mFolderId2));
+
+        mMediator.changeSelectionMode(true);
+        verify(mSelectableListLayout)
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_screen_position, "1"));
+
+        // Subsequent call while already in selection mode should not announce again.
+        mMediator.changeSelectionMode(true);
+        verify(mSelectableListLayout, times(1))
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_screen_position, "1"));
+
+        mMediator.changeSelectionMode(false);
+        verify(mSelectableListLayout)
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_exit_select));
+    }
+
+    @Test
+    public void testChangeSelectionMode_emptyFolder_announcesExit() {
+        finishLoading();
+        // Clear all items so model list has no bookmark items.
+        mModelList.clear();
+
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Collections.singleton(mFolderId2));
+        mMediator.changeSelectionMode(true);
+        verify(mSelectableListLayout)
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_screen_position, "1"));
+
+        mMediator.changeSelectionMode(false);
+        verify(mSelectableListLayout)
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_exit_select));
+    }
+
+    @Test
+    public void testChangeSelectionMode_multipleItems_announcesCount() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Set.of(mFolderId2, mFolderId3));
+
+        mMediator.changeSelectionMode(true);
+        verify(mSelectableListLayout)
+                .announceAccessibilityText(
+                        mActivity.getString(R.string.accessibility_toolbar_screen_position, "2"));
+    }
+
+    @Test
+    public void testChangeSelectionMode_alreadyDisabled_noAnnouncement() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        // Selection is already disabled (false -> false): should not make any announcement.
+        mMediator.changeSelectionMode(false);
+        verify(mSelectableListLayout, never()).announceAccessibilityText(any());
+    }
+
+    @Test
+    public void testChangeSelectionMode_focusesSelectedRow() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.isItemSelected(mFolderId2)).thenReturn(true);
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Collections.singleton(mFolderId2));
+        when(mSelectionDelegate.getSelectedItemsAsList())
+                .thenReturn(Collections.singletonList(mFolderId2));
+
+        ArgumentCaptor<Runnable> postRunnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        mMediator.changeSelectionMode(true);
+
+        verify(mRecyclerView).post(postRunnableCaptor.capture());
+
+        int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+        assertTrue(expectedPosition >= 0);
+
+        View mockRowView = mock(View.class);
+        RecyclerView.ViewHolder mockViewHolder = new RecyclerView.ViewHolder(mockRowView) {};
+        when(mRecyclerView.findViewHolderForAdapterPosition(expectedPosition))
+                .thenReturn(mockViewHolder);
+
+        postRunnableCaptor.getValue().run();
+
+        verify(mockRowView).requestFocus();
+    }
+
+    @Test
+    public void testFocusRowForBookmark_scrollsAndAttachesListenerWhenViewHolderNull() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.isItemSelected(mFolderId2)).thenReturn(true);
+        mMediator.changeSelectionMode(true);
+
+        int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+        assertTrue(expectedPosition >= 0);
+
+        when(mRecyclerView.findViewHolderForAdapterPosition(expectedPosition)).thenReturn(null);
+
+        ArgumentCaptor<RecyclerView.OnChildAttachStateChangeListener> attachListenerCaptor =
+                ArgumentCaptor.forClass(RecyclerView.OnChildAttachStateChangeListener.class);
+
+        mMediator.focusRowForBookmark(mFolderId2);
+
+        verify(mRecyclerView).addOnChildAttachStateChangeListener(attachListenerCaptor.capture());
+        verify(mRecyclerView).scrollToPosition(expectedPosition);
+
+        View mockRowView = mock(View.class);
+        when(mRecyclerView.getChildAdapterPosition(mockRowView)).thenReturn(expectedPosition);
+
+        attachListenerCaptor.getValue().onChildViewAttachedToWindow(mockRowView);
+
+        verify(mRecyclerView)
+                .removeOnChildAttachStateChangeListener(attachListenerCaptor.getValue());
+
+        ArgumentCaptor<Runnable> viewPostCaptor = ArgumentCaptor.forClass(Runnable.class);
+        verify(mockRowView).post(viewPostCaptor.capture());
+
+        viewPostCaptor.getValue().run();
+        verify(mockRowView).requestFocus();
+    }
+
+    @Test
+    public void testFocusRowForBookmark_invalidPosition_noScrollOrFocus() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        clearInvocations(mRecyclerView);
+
+        BookmarkId unknownId = new BookmarkId(9999, BookmarkType.NORMAL);
+        when(mSelectionDelegate.isItemSelected(unknownId)).thenReturn(true);
+        mMediator.changeSelectionMode(true);
+
+        mMediator.focusRowForBookmark(unknownId);
+
+        verify(mRecyclerView, never()).scrollToPosition(anyInt());
+        verify(mRecyclerView, never()).findViewHolderForAdapterPosition(anyInt());
+    }
+
+    @Test
+    public void testFocusRowForBookmark_selectionCancelledBeforeExecution_noFocus() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.isItemSelected(mFolderId2)).thenReturn(true);
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Collections.singleton(mFolderId2));
+        when(mSelectionDelegate.getSelectedItemsAsList())
+                .thenReturn(Collections.singletonList(mFolderId2));
+
+        ArgumentCaptor<Runnable> postRunnableCaptor = ArgumentCaptor.forClass(Runnable.class);
+        mMediator.changeSelectionMode(true);
+
+        verify(mRecyclerView).post(postRunnableCaptor.capture());
+
+        // Cancel selection before runnable executes.
+        when(mSelectionDelegate.isItemSelected(mFolderId2)).thenReturn(false);
+        mMediator.changeSelectionMode(false);
+
+        postRunnableCaptor.getValue().run();
+
+        verify(mRecyclerView, never()).findViewHolderForAdapterPosition(anyInt());
+    }
+
+    @Test
+    public void testChangeSelectionMode_emptySelectionList_doesNotPostFocus() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.getSelectedItems()).thenReturn(Collections.singleton(mFolderId2));
+        when(mSelectionDelegate.getSelectedItemsAsList()).thenReturn(Collections.emptyList());
+
+        mMediator.changeSelectionMode(true);
+
+        verify(mRecyclerView, never()).post(any());
+    }
+
+    @Test
+    public void testChangeSelectionMode_doesNotPostFocusWhenExiting() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        mMediator.changeSelectionMode(false);
+
+        verify(mRecyclerView, never()).post(any());
+    }
+
+    @Test
+    public void testDestroy_removesChildAttachListener() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        when(mSelectionDelegate.isItemSelected(mFolderId2)).thenReturn(true);
+        mMediator.changeSelectionMode(true);
+
+        int expectedPosition = mMediator.getPositionForBookmark(mFolderId2);
+        assertTrue(expectedPosition >= 0);
+        when(mRecyclerView.findViewHolderForAdapterPosition(expectedPosition)).thenReturn(null);
+
+        ArgumentCaptor<RecyclerView.OnChildAttachStateChangeListener> attachListenerCaptor =
+                ArgumentCaptor.forClass(RecyclerView.OnChildAttachStateChangeListener.class);
+
+        mMediator.focusRowForBookmark(mFolderId2);
+        verify(mRecyclerView).addOnChildAttachStateChangeListener(attachListenerCaptor.capture());
+
+        mMediator.onDestroy();
+        verify(mRecyclerView)
+                .removeOnChildAttachStateChangeListener(attachListenerCaptor.getValue());
+    }
+
+    @Test
+    public void testChangeSelectionMode_SkipsNonBookmarkRows() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+
+        // Add a non-bookmark row (e.g. ViewType.DIVIDER) in the middle of bookmark list.
+        PropertyModel nonBookmarkModel = new PropertyModel();
+        mModelList.add(2, new ListItem(ViewType.DIVIDER, nonBookmarkModel));
+
+        // Now mModelList has:
+        // Index 0: SEARCH_BOX
+        // Index 1: Bookmark A (mFolderId2)
+        // Index 2: DIVIDER
+        // Index 3: Bookmark B (mFolderId3)
+
+        // This should not crash when iterating through the list.
+        mMediator.changeSelectionMode(true);
+
+        // Verify bookmark rows were updated successfully.
+        assertTrue(mModelList.get(1).model.get(ImprovedBookmarkRowProperties.SELECTION_ACTIVE));
+        assertTrue(mModelList.get(3).model.get(ImprovedBookmarkRowProperties.SELECTION_ACTIVE));
+    }
+
+    @Test
     public void testClearFocusOnScroll() {
         finishLoading();
         mMediator.openFolder(mFolderId1);
@@ -2162,17 +2632,15 @@ public class BookmarkManagerMediatorTest {
         OnScrollListener onScrollListener = mOnScrollListenerCaptor.getValue();
 
         PropertyModel searchBoxRowPropertyModel = mModelList.get(0).model;
-        searchBoxRowPropertyModel
-                .get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK)
-                .onResult(true);
-        assertTrue(searchBoxRowPropertyModel.get(BookmarkSearchBoxRowProperties.HAS_FOCUS));
+        searchBoxRowPropertyModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
+        assertTrue(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
 
         onScrollListener.onScrolled(mRecyclerView, 0, -1);
         verifyNoInteractions(mHideKeyboardRunnable);
-        assertTrue(searchBoxRowPropertyModel.get(BookmarkSearchBoxRowProperties.HAS_FOCUS));
+        assertTrue(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
 
         onScrollListener.onScrolled(mRecyclerView, 0, 1);
-        assertFalse(searchBoxRowPropertyModel.get(BookmarkSearchBoxRowProperties.HAS_FOCUS));
+        assertFalse(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
         verify(mHideKeyboardRunnable).run();
     }
 
@@ -2185,16 +2653,12 @@ public class BookmarkManagerMediatorTest {
         assertEquals(ViewType.SEARCH_BOX, mModelList.get(0).type);
         PropertyModel searchBoxRowPropertyModel = mModelList.get(0).model;
 
-        searchBoxRowPropertyModel
-                .get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK)
-                .onResult(true);
-        assertTrue(searchBoxRowPropertyModel.get(BookmarkSearchBoxRowProperties.HAS_FOCUS));
+        searchBoxRowPropertyModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
+        assertTrue(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
         verifyNoInteractions(mHideKeyboardRunnable);
 
-        searchBoxRowPropertyModel
-                .get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK)
-                .onResult(false);
-        assertFalse(searchBoxRowPropertyModel.get(BookmarkSearchBoxRowProperties.HAS_FOCUS));
+        searchBoxRowPropertyModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(false);
+        assertFalse(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
         verify(mHideKeyboardRunnable).run();
     }
 
@@ -2220,26 +2684,22 @@ public class BookmarkManagerMediatorTest {
 
         PropertyModel propertyModel = mModelList.get(0).model;
         Callback<String> searchTextCallback =
-                propertyModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                propertyModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
         assertNotNull(searchTextCallback);
         Runnable clearSearchTextRunnable =
-                propertyModel.get(BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_RUNNABLE);
+                propertyModel.get(SearchBoxProperties.CLEAR_SEARCH_TEXT_RUNNABLE);
         assertNotNull(clearSearchTextRunnable);
 
         String searchText = "foo";
         searchTextCallback.onResult(searchText);
-        assertEquals(searchText, propertyModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
-        assertTrue(
-                propertyModel.get(
-                        BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY));
+        assertEquals(searchText, propertyModel.get(SearchBoxProperties.SEARCH_TEXT));
+        assertTrue(propertyModel.get(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY));
         verify(mBookmarkModel, times(1)).searchBookmarks(anyString(), anyInt());
         verifyCurrentBookmarkIds(null, mFolderId1);
 
         clearSearchTextRunnable.run();
-        assertEquals("", propertyModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
-        assertFalse(
-                propertyModel.get(
-                        BookmarkSearchBoxRowProperties.CLEAR_SEARCH_TEXT_BUTTON_VISIBILITY));
+        assertEquals("", propertyModel.get(SearchBoxProperties.SEARCH_TEXT));
+        assertFalse(propertyModel.get(SearchBoxProperties.CLEAR_BUTTON_VISIBILITY));
         // It shouldn't search again.
         verify(mBookmarkModel, times(1)).searchBookmarks(anyString(), anyInt());
         assertBookmarkListEmpty();
@@ -2253,10 +2713,7 @@ public class BookmarkManagerMediatorTest {
         verifyCurrentBookmarkIds(null, mFolderId2, mFolderId3);
 
         Callback<String> searchTextChangeCallback =
-                mModelList
-                        .get(0)
-                        .model
-                        .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
         searchTextChangeCallback.onResult("foo");
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
 
@@ -2342,7 +2799,7 @@ public class BookmarkManagerMediatorTest {
         // Focusing the searchbox will start a search which will clear out existing bookmarks.
         when(mBookmarkModel.searchBookmarks(anyString(), anyInt()))
                 .thenReturn(Collections.singletonList(mFolderId1));
-        searchBoxModel.get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK).onResult(true);
+        searchBoxModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
 
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
         assertBookmarkListEmpty();
@@ -2434,14 +2891,13 @@ public class BookmarkManagerMediatorTest {
 
         PropertyModel propertyModel = mModelList.get(0).model;
         Callback<String> searchTextCallback =
-                propertyModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                propertyModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
         assertNotNull(searchTextCallback);
 
         String queryWithWhitespace = " foo ";
         searchTextCallback.onResult(queryWithWhitespace);
         // Model queries should be trimmed, but the View property should still have whitespace.
-        assertEquals(
-                queryWithWhitespace, propertyModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT));
+        assertEquals(queryWithWhitespace, propertyModel.get(SearchBoxProperties.SEARCH_TEXT));
         verify(mBookmarkModel).searchBookmarks(eq("foo"), anyInt());
     }
 
@@ -2453,10 +2909,8 @@ public class BookmarkManagerMediatorTest {
 
         when(mBookmarkModel.searchBookmarks(anyString(), anyInt()))
                 .thenReturn(Collections.singletonList(mFolderId1));
-        searchBoxModel
-                .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK)
-                .onResult("test");
-        searchBoxModel.get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK).onResult(true);
+        searchBoxModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK).onResult("test");
+        searchBoxModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
 
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
         verifyCurrentBookmarkIds(null, mFolderId1);
@@ -2480,8 +2934,8 @@ public class BookmarkManagerMediatorTest {
 
         when(mBookmarkModel.searchBookmarks(anyString(), anyInt()))
                 .thenReturn(Collections.singletonList(mFolderId1));
-        searchBoxModel.get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK).onResult("");
-        searchBoxModel.get(BookmarkSearchBoxRowProperties.FOCUS_CHANGE_CALLBACK).onResult(true);
+        searchBoxModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK).onResult("");
+        searchBoxModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
 
         assertEquals(BookmarkUiMode.SEARCHING, mMediator.getCurrentUiMode());
         assertBookmarkListEmpty();
@@ -2586,6 +3040,24 @@ public class BookmarkManagerMediatorTest {
     }
 
     @Test
+    public void testRefreshWithDeletedCurrentFolder_fallsBackToDefaultFolder() {
+        finishLoading();
+        mMediator.openFolder(mFolderId1);
+        verify(mBookmarkModel, times(1)).getChildIds(mFolderId1);
+
+        // Simulate folder 1 being deleted (e.g. on sign out).
+        when(mBookmarkModel.doesBookmarkExist(mFolderId1)).thenReturn(false);
+
+        verify(mBookmarkModel).addObserver(mBookmarkModelObserverArgumentCaptor.capture());
+        BookmarkModelObserver observer = mBookmarkModelObserverArgumentCaptor.getValue();
+        observer.bookmarkModelChanged();
+        RobolectricUtil.runAllBackgroundAndUi();
+
+        // Should fall back to defaultFolder (root folder).
+        assertEquals(mRootFolderId, mMediator.getCurrentFolderId());
+    }
+
+    @Test
     public void testBackPressStateSupplier_initialState() {
         finishLoading();
         mMediator.openFolder(mRootFolderId);
@@ -2684,10 +3156,7 @@ public class BookmarkManagerMediatorTest {
 
         // Get the callback from the currently displayed search box model.
         Callback<String> searchTextChangeCallback =
-                mModelList
-                        .get(0)
-                        .model
-                        .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
 
         // Starting a search should enable back press.
         searchTextChangeCallback.onResult("test");
@@ -2712,10 +3181,7 @@ public class BookmarkManagerMediatorTest {
         assertTrue("Supplier should be true in a subfolder.", mBackPressStateSupplier.get());
 
         Callback<String> searchTextChangeCallback =
-                mModelList
-                        .get(0)
-                        .model
-                        .get(BookmarkSearchBoxRowProperties.SEARCH_TEXT_CHANGE_CALLBACK);
+                mModelList.get(0).model.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
         searchTextChangeCallback.onResult("test");
         assertTrue(
                 "Supplier should remain true when searching in a subfolder.",
@@ -2742,6 +3208,7 @@ public class BookmarkManagerMediatorTest {
 
         doReturn("chrome://bookmarks/").when(mNativePage).getUrl();
         mMediator.openFolder(mFolderId2);
+        ShadowLooper.idleMainLooper();
         verify(mNativePage).onStateChange("chrome-native://bookmarks/folder/6", true);
     }
 
@@ -2785,5 +3252,33 @@ public class BookmarkManagerMediatorTest {
 
     private void clickChildAt(BasicListMenu menu, int i) {
         menu.clickItemForTesting(i);
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures(ChromeFeatureList.ANDROID_DESKTOP_BOOKMARK_LAYOUT)
+    public void testClearSearchTextKeepsFocus_DesktopLayout() {
+        DeviceInput.setSupportsKeyboardForTesting(true);
+        doAnswer(
+                        invocation -> {
+                            ((Runnable) invocation.getArgument(0)).run();
+                            return true;
+                        })
+                .when(mRecyclerView)
+                .post(any(Runnable.class));
+
+        finishLoading();
+        mMediator.openFolder(mRootFolderId);
+
+        PropertyModel searchBoxRowPropertyModel = mMediator.getOrCreateSearchBoxPropertyModel();
+        searchBoxRowPropertyModel.get(SearchBoxProperties.FOCUS_CHANGED_CALLBACK).onResult(true);
+        assertTrue(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
+
+        Callback<String> searchTextChangeCallback =
+                searchBoxRowPropertyModel.get(SearchBoxProperties.TEXT_CHANGED_CALLBACK);
+        searchTextChangeCallback.onResult("test");
+        searchTextChangeCallback.onResult("");
+
+        assertTrue(searchBoxRowPropertyModel.get(SearchBoxProperties.HAS_FOCUS));
     }
 }

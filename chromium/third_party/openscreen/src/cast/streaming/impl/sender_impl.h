@@ -28,6 +28,8 @@
 #include "platform/api/time.h"
 #include "platform/base/span.h"
 #include "util/bit_vector.h"
+#include "util/raw_ptr.h"
+#include "util/raw_ref.h"
 
 namespace openscreen::cast {
 
@@ -70,6 +72,14 @@ class SenderImpl final : public Sender,
                             RtpTimeTicks rtp_timestamp,
                             Clock::time_point drop_time) override;
 
+  // Smooths a new round-trip-time `measurement` into the running `estimate`
+  // using an asymmetric "fast attack, slow decay" filter: the estimate climbs
+  // quickly on an upward spike (so the Sender notices congestion onset) but
+  // decays slowly (so a single low sample does not collapse it). A zero
+  // `estimate` adopts the measurement directly. Static and exposed for testing.
+  static Clock::duration SmoothRoundTripTime(Clock::duration estimate,
+                                             Clock::duration measurement);
+
  private:
   // Tracking/Storage for frames that are ready-to-send, and until they are
   // fully received at the other end.
@@ -97,7 +107,7 @@ class SenderImpl final : public Sender,
 
   // Return value from the ChooseXYZ() helper methods.
   struct ChosenPacket {
-    PendingFrameSlot* slot = nullptr;
+    raw_ptr<PendingFrameSlot> slot = nullptr;
     FramePacketId packet_id{};
 
     explicit operator bool() const { return !!slot; }
@@ -170,7 +180,7 @@ class SenderImpl final : public Sender,
   }
 
   const SessionConfig config_;
-  SenderPacketRouter& packet_router_;
+  const raw_ref<SenderPacketRouter> packet_router_;
   RtcpSession rtcp_session_;
   CompoundRtcpParser rtcp_parser_;
   SenderReportBuilder sender_report_builder_;
@@ -217,6 +227,8 @@ class SenderImpl final : public Sender,
   // count stats.
   RtcpSenderReport pending_sender_report_;
 
+  ClockNowFunctionPtr now_;
+
   // These are used to determine whether a key frame needs to be sent to the
   // Receiver. When the Receiver provides a picture loss notification, the
   // current checkpoint frame ID is stored in `picture_lost_at_frame_id_`. Then,
@@ -227,9 +239,11 @@ class SenderImpl final : public Sender,
   // key frame that will make that happen.
   FrameId picture_lost_at_frame_id_ = FrameId::leader();
   FrameId last_enqueued_key_frame_id_ = FrameId::leader();
+  Clock::time_point last_enqueued_key_frame_time_{Clock::time_point::min()};
+  Clock::time_point last_pli_request_time_{Clock::time_point::min()};
 
   // The current observer (optional).
-  Observer* observer_ = nullptr;
+  raw_ptr<Observer> observer_ = nullptr;
 
   // Because the observer may take action when frames are cancelled, such as
   // calling APIs like EnqueueFrame(), `this` must be in a good state before

@@ -16,9 +16,6 @@ import gclient_utils
 import subprocess2
 from testing_support import trial_dir
 
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
-
 
 class CheckCallAndFilterTestCase(unittest.TestCase):
     class ProcessIdMock(object):
@@ -310,6 +307,24 @@ class SplitUrlRevisionTestCase(unittest.TestCase):
         self.assertEqual(out_rev, rev)
         self.assertEqual(out_url, url)
 
+    def testRevisionStartingWithHyphenAllowed(self):
+        url, rev = gclient_utils.SplitUrlRevision(
+            "https://example.com/repo.git@-b"
+        )
+        self.assertEqual(url, "https://example.com/repo.git")
+        self.assertEqual(rev, "-b")
+        url, rev = gclient_utils.SplitUrlRevision(
+            "https://chrome-infra-packages.appspot.com/pkg@-uRXiZeA4Yl-Nv-6jP69DyDs5cGroZgGsa1NHnVySQwC"
+        )
+        self.assertEqual(url, "https://chrome-infra-packages.appspot.com/pkg")
+        self.assertEqual(rev, "-uRXiZeA4Yl-Nv-6jP69DyDs5cGroZgGsa1NHnVySQwC")
+
+    def testInvalidUrlStartingWithHyphen(self):
+        with self.assertRaises(gclient_utils.Error):
+            gclient_utils.SplitUrlRevision("--upload-pack=foo@main")
+        with self.assertRaises(gclient_utils.Error):
+            gclient_utils.SplitUrlRevision("-u")
+
 
 class ExtracRefNameTest(unittest.TestCase):
     def testMatchFound(self):
@@ -459,6 +474,38 @@ class GClientUtilsTest(trial_dir.TestCase):
             ),
             ["AI_AGENT"],
         )
+
+
+class IsGitShaTest(unittest.TestCase):
+    def testIsFullGitSha(self):
+        # A full object name is 40 hex chars for SHA-1 or 64 for SHA-256.
+        self.assertTrue(gclient_utils.IsFullGitSha("a" * 40))
+        self.assertTrue(gclient_utils.IsFullGitSha("0" * 64))
+        self.assertTrue(
+            gclient_utils.IsFullGitSha(
+                "0123456789abcdef0123456789abcdef01234567"
+            )
+        )
+
+    def testIsFullGitShaRejectsInvalid(self):
+        # Abbreviated, invalid-length (41-63), over-length, and non-hex values
+        # are not full shas.
+        self.assertFalse(gclient_utils.IsFullGitSha("a" * 39))
+        self.assertFalse(gclient_utils.IsFullGitSha("a" * 41))
+        self.assertFalse(gclient_utils.IsFullGitSha("a" * 63))
+        self.assertFalse(gclient_utils.IsFullGitSha("a" * 65))
+        self.assertFalse(gclient_utils.IsFullGitSha("z" * 40))
+
+    def testIsGitSha(self):
+        # Abbreviated (>=6 hex) through a full SHA-256 (64) are accepted.
+        self.assertTrue(gclient_utils.IsGitSha("abcdef"))
+        self.assertTrue(gclient_utils.IsGitSha("a" * 40))
+        self.assertTrue(gclient_utils.IsGitSha("a" * 64))
+
+    def testIsGitShaRejectsInvalid(self):
+        self.assertFalse(gclient_utils.IsGitSha("abc"))
+        self.assertFalse(gclient_utils.IsGitSha("a" * 65))
+        self.assertFalse(gclient_utils.IsGitSha("z" * 40))
 
 
 if __name__ == "__main__":

@@ -39,6 +39,7 @@
 #include "src/dawn/native/vulkan/UtilsVulkan.h"
 #include "src/dawn/native/vulkan/VulkanError.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
 namespace dawn::native::vulkan {
 
 // static
@@ -131,7 +132,7 @@ MaybeError ResourceTable::Initialize() {
             .pNext = nullptr,
             .flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
             .maxSets = 1,
-            .poolSizeCount = uint32_t(sizes.size()),
+            .poolSizeCount = checked_cast<uint32_t>(sizes.size()),
             .pPoolSizes = sizes.data(),
         };
 
@@ -191,28 +192,31 @@ MaybeError ResourceTable::Initialize() {
 MaybeError ResourceTable::ApplyPendingUpdates(
     CommandRecordingContext* recordingContext,
     const absl::flat_hash_set<TextureBase*>& writableTextures) {
-    Updates updates = AcquireDirtySlotUpdates(writableTextures);
+    return ApplyDirtySlotUpdatesWith(
+        writableTextures,
+        [&](const std::vector<MetadataUpdate>& metadataUpdates,
+            const std::vector<ResourceDiff>& resourceDiffs,
+            const absl::flat_hash_set<raw_ptr<TextureBase>>& texturesToTransition) -> MaybeError {
+            // Transition and initialize all required textures
+            if (!texturesToTransition.empty()) {
+                DAWN_TRY(TransitionResources(recordingContext, texturesToTransition));
+            }
 
-    // Transition and initialize all required textures
-    if (!updates.texturesToTransition.empty()) {
-        DAWN_TRY(TransitionResources(recordingContext, updates.texturesToTransition));
-    }
-
-    if (!updates.metadataUpdates.empty()) {
-        DAWN_TRY(UpdateMetadataBuffer(recordingContext, updates.metadataUpdates));
-    }
-    if (!updates.resourceDiffs.empty()) {
-        DAWN_TRY(UpdateResourceBindings(updates.resourceDiffs));
-    }
-
-    return {};
+            if (!metadataUpdates.empty()) {
+                DAWN_TRY(UpdateMetadataBuffer(recordingContext, metadataUpdates));
+            }
+            if (!resourceDiffs.empty()) {
+                DAWN_TRY(UpdateResourceBindings(resourceDiffs));
+            }
+            return {};
+        });
 }
 
 MaybeError ResourceTable::TransitionResources(
     CommandRecordingContext* recordingContext,
-    const absl::flat_hash_set<Ref<TextureBase>>& textures) {
+    const absl::flat_hash_set<raw_ptr<TextureBase>>& textures) {
     for (const auto& texture : textures) {
-        Texture* textureBackend = ToBackend(texture.Get());
+        Texture* textureBackend = ToBackend(texture);
         DAWN_TRY(textureBackend->EnsureSubresourceContentInitialized(
             recordingContext, textureBackend->GetAllSubresources()));
         textureBackend->TransitionUsageNow(recordingContext, wgpu::TextureUsage::TextureBinding,
@@ -231,22 +235,21 @@ MaybeError ResourceTable::UpdateMetadataBuffer(CommandRecordingContext* recordin
     Device* device = ToBackend(GetDevice());
 
     // Allocate enough space for all the data to modify and schedule the copies.
-    // TODO(https://crbug.com/534203108): Spanify WithUploadReservation.
     return device->GetDynamicUploader()->WithUploadReservation(
         sizeof(uint32_t) * updates.size(), kCopyBufferToBufferOffsetAlignment,
         [&](UploadReservation reservation) -> MaybeError {
-            uint32_t* stagedData = static_cast<uint32_t*>(reservation.mappedPointer);
+            Span<uint32_t> stagedData = ReinterpretSpan<uint32_t>(reservation.mappedData);
 
             // The metadata buffer will be copied to.
             Buffer* metadataBuffer = ToBackend(GetMetadataBuffer());
-            DAWN_ASSERT(metadataBuffer->IsInitialized());
+            DAWN_ASSERT(metadataBuffer->IsResourceInitialized());
             auto scopedUseMetadataBuffer = metadataBuffer->UseInternal();
             metadataBuffer->TransitionUsageNow(recordingContext, wgpu::BufferUsage::CopyDst);
 
             // Prepare the copies.
             std::vector<VkBufferCopy> copies(updates.size());
             for (auto [i, update] : Enumerate(updates)) {
-                DAWN_UNSAFE_TODO(stagedData[i]) = update.data;
+                stagedData[i] = update.data;
 
                 VkBufferCopy copy{
                     .srcOffset = reservation.offsetInBuffer + i * sizeof(uint32_t),
@@ -257,9 +260,9 @@ MaybeError ResourceTable::UpdateMetadataBuffer(CommandRecordingContext* recordin
             }
 
             // Enqueue the copy commands all at once.
-            device->fn.CmdCopyBuffer(recordingContext->commandBuffer,
-                                     ToBackend(reservation.buffer)->GetHandle(),
-                                     metadataBuffer->GetHandle(), copies.size(), copies.data());
+            device->fn.CmdCopyBuffer(
+                recordingContext->commandBuffer, ToBackend(reservation.buffer)->GetHandle(),
+                metadataBuffer->GetHandle(), checked_cast<uint32_t>(copies.size()), copies.data());
 
             // Transition the buffer back to be used as storage as that's how it will be used for
             // shader-side validation.
@@ -340,8 +343,8 @@ MaybeError ResourceTable::UpdateResourceBindings(const std::vector<ResourceDiff>
         writes.push_back(write);
     }
 
-    device->fn.UpdateDescriptorSets(device->GetVkDevice(), writes.size(), writes.data(), 0,
-                                    nullptr);
+    device->fn.UpdateDescriptorSets(device->GetVkDevice(), checked_cast<uint32_t>(writes.size()),
+                                    writes.data(), 0, nullptr);
     return {};
 }
 

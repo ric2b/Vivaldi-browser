@@ -6,6 +6,8 @@ package org.chromium.chrome.browser.sync.synced_set_up;
 
 import static org.chromium.chrome.browser.flags.ChromeFeatureList.CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS;
 import static org.chromium.chrome.browser.ntp_customization.ntp_cards.NtpCardsMediator.MODULE_TYPE_TO_USER_PREFS_KEY;
+import static org.chromium.chrome.browser.ntp_customization.theme_sync.ServiceStatus.ACTIVE;
+import static org.chromium.chrome.browser.ntp_customization.theme_sync.ServiceStatus.INITIALIZING;
 import static org.chromium.chrome.browser.sync.synced_set_up.SyncedSetUpUtilsBridge.getCrossDevicePrefsFromRemoteDevice;
 import static org.chromium.chrome.browser.toolbar.settings.AddressBarPreference.computeToolbarPositionAndSource;
 import static org.chromium.chrome.browser.toolbar.settings.AddressBarPreference.setToolbarPositionAndSource;
@@ -14,13 +16,17 @@ import static org.chromium.chrome.browser.ui.messages.snackbar.Snackbar.UMA_CROS
 import static org.chromium.chrome.browser.ui.messages.snackbar.Snackbar.UMA_CROSS_DEVICE_SETTING_REDO;
 import static org.chromium.chrome.browser.ui.messages.snackbar.Snackbar.UMA_CROSS_DEVICE_SETTING_UNDO;
 
+import android.app.Activity;
 import android.content.Context;
 
 import androidx.annotation.IntDef;
+import androidx.annotation.StringRes;
 import androidx.annotation.VisibleForTesting;
 
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.Callback;
 import org.chromium.base.Log;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.base.shared_preferences.SharedPreferencesManager;
@@ -32,31 +38,45 @@ import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.lifecycle.ActivityLifecycleDispatcher;
 import org.chromium.chrome.browser.lifecycle.TopResumedActivityChangedObserver;
 import org.chromium.chrome.browser.magic_stack.HomeModulesConfigManager;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
+import org.chromium.chrome.browser.ntp_customization.theme.NtpSyncedThemeManager;
+import org.chromium.chrome.browser.ntp_customization.theme.NtpThemeStateProvider;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.CrossDeviceThemeTracker;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataBase;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataCustomizedColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataImageBase;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataThemeCollection;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
 import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.prefs.LocalStatePrefs;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.sync.SyncServiceFactory;
 import org.chromium.chrome.browser.sync.prefs.CrossDevicePrefTrackerFactory;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.ui.messages.snackbar.Snackbar;
 import org.chromium.chrome.browser.ui.messages.snackbar.SnackbarManager;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.components.sync.SyncService;
+import org.chromium.components.sync.UserSelectableType;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.CrossDevicePrefTracker;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.CrossDevicePrefTracker.CrossDevicePrefTrackerObserver;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.ServiceStatus;
 import org.chromium.components.sync_preferences.cross_device_pref_tracker.TimestampedPrefValue;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modaldialog.ModalDialogManager;
+import org.chromium.ui.modaldialog.ModalDialogManager.ModalDialogManagerObserver;
 import org.chromium.url.GURL;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -86,6 +106,161 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
     // Fixed prefix used by CrossDevicePrefTracker for dictionary prefs with values from all devices
     private static final String CROSS_DEVICE_PREFIX = "cross_device.";
 
+    /** Container for settings (preferences and theme) to be synced across devices. */
+    @VisibleForTesting
+    static class SyncedSetupSettings {
+        private final Map<String, Object> mPrefs;
+        private final @Nullable NtpBackgroundDataBase mTheme;
+
+        SyncedSetupSettings(Map<String, Object> prefs, @Nullable NtpBackgroundDataBase theme) {
+            mPrefs = prefs;
+            mTheme = theme;
+        }
+
+        SyncedSetupSettings(Map<String, Object> prefs) {
+            this(prefs, null);
+        }
+
+        Map<String, Object> getPrefs() {
+            return mPrefs;
+        }
+
+        @Nullable NtpBackgroundDataBase getTheme() {
+            return mTheme;
+        }
+
+        SyncedSetupSettings rebindContext(Context context) {
+            if (mTheme instanceof NtpBackgroundDataColor color) {
+                return new SyncedSetupSettings(
+                        mPrefs,
+                        new NtpBackgroundDataColor(
+                                context,
+                                color.getPlatformType(),
+                                color.getThemeColorId(),
+                                color.isChromeColorDailyRefreshEnabled()));
+            }
+            if (mTheme instanceof NtpBackgroundDataCustomizedColor customColor) {
+                return new SyncedSetupSettings(
+                        mPrefs,
+                        new NtpBackgroundDataCustomizedColor(
+                                context,
+                                customColor.getPlatformType(),
+                                customColor.getPrimaryColorLight(),
+                                customColor.getPrimaryColorDark(),
+                                customColor.getNtpBackgroundColorLight(),
+                                customColor.getNtpBackgroundColorDark()));
+            }
+            return this;
+        }
+
+        @Override
+        public boolean equals(@Nullable Object o) {
+            if (this == o) return true;
+            if (!(o instanceof SyncedSetupSettings other)) return false;
+            return Objects.equals(mPrefs, other.mPrefs) && Objects.equals(mTheme, other.mTheme);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(mPrefs, mTheme);
+        }
+
+        @Override
+        public String toString() {
+            return "SyncedSetupSettings{prefs=" + mPrefs + ", theme=" + mTheme + "}";
+        }
+    }
+
+    @VisibleForTesting static final int INVALID_TASK_ID = -1;
+
+    /**
+     * Data record ("recipe") for rebuilding an active Undo or Redo {@link Snackbar} if the hosting
+     * {@link Activity} is destroyed and recreated while the snackbar is on screen.
+     *
+     * <p>Why this data type is needed:
+     *
+     * <ul>
+     *   <li>Applying or undoing an NTP theme calls {@link Activity#recreate()} (via {@link
+     *       NtpThemeStateProvider#notifyApplyThemeChanges()}) immediately after the Undo/Redo
+     *       snackbar is shown, which destroys the current {@link Activity}, its {@link
+     *       SnackbarManager}, and the live {@link Snackbar} UI view.
+     *   <li>We cannot simply keep the live {@link Snackbar} instance across {@link
+     *       Activity#recreate()} because its {@link SnackbarManager.SnackbarController} closure
+     *       captures the destroyed {@link Activity}'s {@link Context} and {@link
+     *       CrossDeviceSettingImporter} instance.
+     *   <li>We also cannot rely on the new {@link Activity} re-running the import from scratch,
+     *       because {@link #applySettings} has already marked {@code CROSS_DEVICE_IMPORTED_*} as
+     *       {@code true} in {@link SharedPreferencesManager} and overwritten the user's prior
+     *       preferences/theme (`previousSettings`).
+     * </ul>
+     *
+     * <p>Lifecycle:
+     *
+     * <ul>
+     *   <li>Stored on the current instance in {@link #mActivePendingSnackbar} alongside the live
+     *       {@link Snackbar} when {@link #showActionSnackbarAfterDialogs} shows an Undo or Redo
+     *       snackbar.
+     *   <li>If the snackbar finishes normally on the current {@link Activity} (user clicks the
+     *       action button or the timeout expires without an activity recreate), {@link
+     *       #mActivePendingSnackbar} is discarded.
+     *   <li>Only if the {@link Activity} terminates due to a configuration change or {@link
+     *       Activity#recreate()} ({@link #isActivityTerminatingForConfigurationChange()}) does
+     *       {@link #handleSnackbarDismissOrImporterDestroy()} promote {@link
+     *       #mActivePendingSnackbar} to static {@link #sPendingSnackbar}, allowing the recreated
+     *       {@link Activity} to rebuild and re-show the snackbar in {@link
+     *       #maybeShowPendingSnackbar}.
+     * </ul>
+     */
+    @VisibleForTesting
+    static class PendingSnackbar {
+        public final boolean isRedo;
+        public final @Nullable SyncedSetupSettings previousSettings;
+        public final SyncedSetupSettings settingsToApply;
+        public final boolean hadThemeChange;
+        public final boolean nonNtp;
+        public final int taskId;
+
+        /**
+         * @param isRedo If true, this is a redo snackbar; otherwise, an undo snackbar.
+         * @param previousSettings The settings before the import was applied, or null if redo.
+         * @param settingsToApply The settings that will be applied.
+         * @param hadThemeChange Whether the imported settings included a theme change.
+         * @param nonNtp Whether only settings that affect non-NTP pages should be considered.
+         * @param taskId The task ID of the activity where the snackbar was scheduled.
+         */
+        PendingSnackbar(
+                boolean isRedo,
+                @Nullable SyncedSetupSettings previousSettings,
+                SyncedSetupSettings settingsToApply,
+                boolean hadThemeChange,
+                boolean nonNtp,
+                int taskId) {
+            this.isRedo = isRedo;
+            this.previousSettings = previousSettings;
+            this.settingsToApply = settingsToApply;
+            this.hadThemeChange = hadThemeChange;
+            this.nonNtp = nonNtp;
+            this.taskId = taskId;
+        }
+    }
+
+    private static @Nullable PendingSnackbar sPendingSnackbar;
+
+    private static void setPendingSnackbar(@Nullable PendingSnackbar pendingSnackbar) {
+        sPendingSnackbar = pendingSnackbar;
+        if (pendingSnackbar != null) {
+            ResettersForTesting.register(() -> sPendingSnackbar = null);
+        }
+    }
+
+    static @Nullable PendingSnackbar getPendingSnackbarForTesting() {
+        return sPendingSnackbar;
+    }
+
+    static void setPendingSnackbarForTesting(@Nullable PendingSnackbar pendingSnackbar) {
+        setPendingSnackbar(pendingSnackbar);
+    }
+
     // The ServiceStatuses where we need to wait for data to come in.
     private static final Set<Integer> NOT_READY_YET_STATES =
             Set.of(
@@ -100,7 +275,7 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
     private final Supplier<@Nullable ModalDialogManager> mModalDialogManagerSupplier;
     private final Supplier<@Nullable SnackbarManager> mSnackbarManagerSupplier;
     private final TabObserver mTabObserver =
-            new EmptyTabObserver() {
+            new TabObserver() {
                 @Override
                 public void onContentChanged(Tab tab) {
                     onTabChangeOrGainFocus(tab);
@@ -110,26 +285,36 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
                 public void onPageLoadFinished(Tab tab, GURL url) {
                     onTabChangeOrGainFocus(tab);
                 }
+
+                @Override
+                public void onDestroyed(Tab tab) {
+                    if (mObservedTab == tab) {
+                        mObservedTab.removeObserver(mTabObserver);
+                        mObservedTab = null;
+                    }
+                }
             };
 
     private @Nullable Tab mObservedTab;
-    private @Nullable CrossDevicePrefTracker mTrackerBeingObserved;
-    private @Nullable CrossDevicePrefTrackerObserver mTrackerObserver;
     private @Nullable Runnable mLocalStateObserver;
+    private @Nullable CrossDevicePrefTracker mPrefTrackerBeingObserved;
+    private @Nullable CrossDevicePrefTrackerObserver mPrefTrackerObserver;
+    private @Nullable CrossDeviceThemeTracker mThemeTrackerBeingObserved;
+    private CrossDeviceThemeTracker.@Nullable Observer mThemeTrackerObserver;
+    private @Nullable ModalDialogManager mModalDialogManagerBeingObserved;
+    private @Nullable ModalDialogManagerObserver mModalDialogObserver;
+    private @Nullable PendingSnackbar mActivePendingSnackbar;
 
     private final Callback<@Nullable Tab> mTabChangeCallback =
-            new Callback<@Nullable Tab>() {
-                @Override
-                public void onResult(@Nullable Tab tab) {
-                    if (mObservedTab != null) {
-                        mObservedTab.removeObserver(mTabObserver);
-                    }
-                    mObservedTab = tab;
-                    if (mObservedTab != null) {
-                        mObservedTab.addObserver(mTabObserver);
-                    }
-                    onTabChangeOrGainFocus(tab);
+            (tab) -> {
+                if (mObservedTab != null) {
+                    mObservedTab.removeObserver(mTabObserver);
                 }
+                mObservedTab = tab;
+                if (mObservedTab != null) {
+                    mObservedTab.addObserver(mTabObserver);
+                }
+                onTabChangeOrGainFocus(tab);
             };
 
     /**
@@ -155,18 +340,20 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
         mActivityTabSupplier.addSyncObserverAndPostIfNonNull(mTabChangeCallback);
     }
 
+    private void ensureNtpCustomizationConfigManagerInitialized() {
+        if (!isThemeFeatureEnabled()) return;
+        // NtpCustomizationConfigManager defers initializing CHROME_COLOR and COLOR_FROM_HEX
+        // themes until a Context is provided. Calling ensureInitialized() here when an import or
+        // pending snackbar is active ensures the manager is initialized even on non-NTP pages and
+        // on tablets (where StatusBarColorController does not register a listener), without
+        // loading NTP themes on launches where settings have already been imported.
+        NtpCustomizationConfigManager.getInstance().ensureInitialized(mContext);
+    }
+
     @Override
     public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
         if (!isTopResumedActivity) return;
         onTabChangeOrGainFocus(mActivityTabSupplier.get());
-    }
-
-    private void stopObservingTracker() {
-        if (mTrackerObserver != null && mTrackerBeingObserved != null) {
-            mTrackerBeingObserved.removeObserver(mTrackerObserver);
-        }
-        mTrackerObserver = null;
-        mTrackerBeingObserved = null;
     }
 
     private void stopObservingLocalState() {
@@ -174,6 +361,90 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
             LocalStatePrefs.removeObserver(mLocalStateObserver);
         }
         mLocalStateObserver = null;
+    }
+
+    private void stopObservingPrefTracker() {
+        if (mPrefTrackerObserver != null && mPrefTrackerBeingObserved != null) {
+            mPrefTrackerBeingObserved.removeObserver(mPrefTrackerObserver);
+        }
+        mPrefTrackerObserver = null;
+        mPrefTrackerBeingObserved = null;
+    }
+
+    private void stopObservingThemeTracker() {
+        if (mThemeTrackerObserver != null && mThemeTrackerBeingObserved != null) {
+            mThemeTrackerBeingObserved.removeObserver(mThemeTrackerObserver);
+        }
+        mThemeTrackerObserver = null;
+        mThemeTrackerBeingObserved = null;
+    }
+
+    private void stopObservingModalDialogManager() {
+        if (mModalDialogObserver != null && mModalDialogManagerBeingObserved != null) {
+            mModalDialogManagerBeingObserved.removeObserver(mModalDialogObserver);
+        }
+        mModalDialogObserver = null;
+        mModalDialogManagerBeingObserved = null;
+    }
+
+    @VisibleForTesting
+    int getTaskId() {
+        if (mContext instanceof Activity activity) {
+            return ApplicationStatus.getTaskId(activity);
+        }
+        return INVALID_TASK_ID;
+    }
+
+    @VisibleForTesting
+    boolean matchesCurrentTask(int pendingTaskId) {
+        int currentTaskId = getTaskId();
+        if (pendingTaskId == INVALID_TASK_ID || currentTaskId == INVALID_TASK_ID) {
+            return false;
+        }
+        return pendingTaskId == currentTaskId;
+    }
+
+    /**
+     * Returns whether the current activity is being terminated due to a configuration change.
+     *
+     * <p>In Android, {@link Activity#isChangingConfigurations()} returns true whenever the activity
+     * is being destroyed and recreated due to configuration changes (such as screen rotation,
+     * display size/foldable state changes, or UI mode changes) as well as programmatic {@link
+     * Activity#recreate()} calls (such as applying or undoing a dynamic theme change).
+     */
+    private boolean isActivityTerminatingForConfigurationChange() {
+        return mContext instanceof Activity activity && activity.isChangingConfigurations();
+    }
+
+    /**
+     * Checks if a snackbar presentation is pending after an activity recreation and displays it.
+     *
+     * @param profile The current active {@link Profile}.
+     * @return Whether a pending snackbar was restored and displayed.
+     */
+    @VisibleForTesting
+    boolean maybeShowPendingSnackbar(Profile profile) {
+        if (sPendingSnackbar == null) return false;
+        if (!matchesCurrentTask(sPendingSnackbar.taskId)) return false;
+        SnackbarManager snackbarManager = mSnackbarManagerSupplier.get();
+        if (mModalDialogManagerSupplier.get() == null || snackbarManager == null) {
+            return false;
+        }
+
+        ensureNtpCustomizationConfigManagerInitialized();
+        PendingSnackbar pending = sPendingSnackbar;
+        setPendingSnackbar(null);
+        SyncedSetupSettings settingsToApply = pending.settingsToApply.rebindContext(mContext);
+        if (pending.isRedo) {
+            showOfferRedoSnackbarAfterDialogs(
+                    profile, settingsToApply, pending.hadThemeChange, pending.nonNtp);
+        } else if (pending.previousSettings != null) {
+            SyncedSetupSettings previousSettings = pending.previousSettings.rebindContext(mContext);
+            settingsToApply = maybeUpdateSettingsWithDownloadedTheme(settingsToApply);
+            showOfferUndoSnackbarAfterDialogs(
+                    profile, previousSettings, settingsToApply, pending.nonNtp);
+        }
+        return true;
     }
 
     /**
@@ -187,61 +458,130 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
     }
 
     private void onTabChangeOrGainFocus(@Nullable Tab currentTab, boolean availableImmediately) {
-        if (!ChromeFeatureList.sXplatSyncedSetup.isEnabled()) {
-            return;
-        }
-
         if (currentTab == null) return;
 
         @Nullable Profile profile = currentTab.getProfile();
-        if (profile == null) return;
+        if (profile == null || profile.isOffTheRecord()) return;
+
+        if (sPendingSnackbar != null && matchesCurrentTask(sPendingSnackbar.taskId)) {
+            boolean wasNonNtp = sPendingSnackbar.nonNtp;
+            // Show the pending snackbar if the task ID matches.
+            //
+            // It is safe to restore the pending snackbar before checking tracker dependencies:
+            // the snackbar payload is already preserved in memory in PendingSnackbar, and
+            // process/profile-scoped dependencies (native prefs, sync trackers) remain initialized
+            // across activity restarts.
+            if (!maybeShowPendingSnackbar(profile)) {
+                return;
+            }
+            boolean isCurrentTabNtp = UrlUtilities.isNtpUrl(currentTab.getUrl());
+            boolean needsNtpImport =
+                    isCurrentTabNtp
+                            && wasNonNtp
+                            && !ChromeSharedPreferences.getInstance()
+                                    .readBoolean(
+                                            ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS,
+                                            /* defaultValue= */ true);
+            if (!needsNtpImport) {
+                return;
+            }
+        }
+
+        SharedPreferencesManager sharedPrefManager = ChromeSharedPreferences.getInstance();
+        boolean nonNtp = !UrlUtilities.isNtpUrl(currentTab.getUrl());
+        boolean alreadyImported =
+                nonNtp
+                        ? hasImportedNonNtpSettings(sharedPrefManager)
+                        : sharedPrefManager.readBoolean(
+                                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS,
+                                /* defaultValue= */ true);
+        if (!alreadyImported) {
+            ensureNtpCustomizationConfigManagerInitialized();
+        }
+
+        boolean localStateReady = LocalStatePrefs.areNativePrefsLoaded();
 
         @Nullable CrossDevicePrefTracker crossDevicePrefTracker =
                 CrossDevicePrefTrackerFactory.getForProfile(profile);
         if (crossDevicePrefTracker == null) return;
-
         @ServiceStatus int status = crossDevicePrefTracker.getServiceStatus();
-        boolean trackerReady = !NOT_READY_YET_STATES.contains(status);
-        boolean localStateReady = LocalStatePrefs.areNativePrefsLoaded();
+        boolean prefTrackerReady = !NOT_READY_YET_STATES.contains(status);
+
+        @Nullable CrossDeviceThemeTracker crossDeviceThemeTracker = null;
+        boolean themeTrackerReady = true;
+        if (isThemeFeatureEnabled()) {
+            crossDeviceThemeTracker = CrossDeviceThemeTracker.getForProfile(profile);
+            if (crossDeviceThemeTracker == null) return;
+            int themeStatus = crossDeviceThemeTracker.getServiceStatus();
+            themeTrackerReady = themeStatus != INITIALIZING;
+        }
+
         if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
             Log.i(
                     TAG,
-                    "onTabChangeOrGainFocus - trackerReady = "
-                            + trackerReady
-                            + ", localStateReady = "
-                            + localStateReady);
+                    "onTabChangeOrGainFocus - localStateReady = "
+                            + localStateReady
+                            + ", prefTrackerReady = "
+                            + prefTrackerReady
+                            + ", themeTrackerReady = "
+                            + themeTrackerReady);
         }
 
-        // If both dependencies are ready, stop any active observation and proceed to import.
-        if (trackerReady && localStateReady) {
-            stopObservingTracker();
+        // If all dependencies are ready, stop any active observation and proceed to import.
+        if (localStateReady && prefTrackerReady && themeTrackerReady) {
             stopObservingLocalState();
-            onCrossDevicePrefTrackerAndLocalStateReady(
+            stopObservingPrefTracker();
+            stopObservingThemeTracker();
+            onDependenciesReady(
                     crossDevicePrefTracker, status, profile, currentTab, availableImmediately);
             return;
         }
 
         // Otherwise, defer the logic by observing whichever dependency is not yet ready.
-        if (!trackerReady) {
-            ensureObservingTracker(crossDevicePrefTracker, profile);
-        } else {
-            stopObservingTracker();
-        }
-
         if (!localStateReady) {
             ensureObservingLocalState();
         } else {
             stopObservingLocalState();
         }
+
+        if (!prefTrackerReady) {
+            ensureObservingPrefTracker(crossDevicePrefTracker, profile);
+        } else {
+            stopObservingPrefTracker();
+        }
+
+        if (isThemeFeatureEnabled() && crossDeviceThemeTracker != null && !themeTrackerReady) {
+            ensureObservingThemeTracker(crossDeviceThemeTracker, profile);
+        } else {
+            stopObservingThemeTracker();
+        }
     }
 
-    private void ensureObservingTracker(CrossDevicePrefTracker tracker, Profile profile) {
-        if (mTrackerBeingObserved != null && mTrackerBeingObserved != tracker) {
-            stopObservingTracker();
-        }
-        if (mTrackerObserver != null) return;
+    private void ensureObservingLocalState() {
+        if (mLocalStateObserver != null) return;
 
-        mTrackerObserver =
+        if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
+            Log.i(TAG, "Started observing local state");
+        }
+        mLocalStateObserver =
+                () -> {
+                    if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
+                        Log.i(TAG, "Local state readiness observer was triggered");
+                    }
+                    stopObservingLocalState();
+                    onTabChangeOrGainFocus(
+                            mActivityTabSupplier.get(), /* availableImmediately= */ false);
+                };
+        LocalStatePrefs.addObserver(mLocalStateObserver);
+    }
+
+    private void ensureObservingPrefTracker(CrossDevicePrefTracker prefTracker, Profile profile) {
+        if (mPrefTrackerBeingObserved != null && mPrefTrackerBeingObserved != prefTracker) {
+            stopObservingPrefTracker();
+        }
+        if (mPrefTrackerObserver != null) return;
+
+        mPrefTrackerObserver =
                 new CrossDevicePrefTrackerObserver() {
                     @Override
                     public void onRemotePrefChanged(
@@ -265,40 +605,55 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
                         onTabChangeOrGainFocus(currentTab, /* availableImmediately= */ false);
                     }
                 };
-        mTrackerBeingObserved = tracker;
-        tracker.addObserver(mTrackerObserver);
+        mPrefTrackerBeingObserved = prefTracker;
+        prefTracker.addObserver(mPrefTrackerObserver);
     }
 
-    private void ensureObservingLocalState() {
-        if (mLocalStateObserver != null) return;
-
-        if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
-            Log.i(TAG, "Started observing local state");
+    private void ensureObservingThemeTracker(
+            CrossDeviceThemeTracker themeTracker, Profile profile) {
+        if (mThemeTrackerBeingObserved != null && mThemeTrackerBeingObserved != themeTracker) {
+            stopObservingThemeTracker();
         }
-        mLocalStateObserver =
-                () -> {
-                    if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
-                        Log.i(TAG, "Local state readiness observer was triggered");
+        if (mThemeTrackerObserver != null) return;
+
+        mThemeTrackerObserver =
+                new CrossDeviceThemeTracker.Observer() {
+                    @Override
+                    public void onThemesChanged() {}
+
+                    @Override
+                    public void onStatusChanged(int status) {
+                        // If the tracker is still not ready, keep listening for status changes.
+                        if (status == INITIALIZING) {
+                            return;
+                        }
+
+                        // Ensure the tab and profile are still valid before retrying.
+                        @Nullable Tab currentTab = mActivityTabSupplier.get();
+                        if (currentTab == null) return;
+
+                        @Nullable Profile currentProfile = currentTab.getProfile();
+                        if (!profile.equals(currentProfile)) return;
+
+                        onTabChangeOrGainFocus(currentTab, /* availableImmediately= */ false);
                     }
-                    onTabChangeOrGainFocus(
-                            mActivityTabSupplier.get(), /* availableImmediately= */ false);
                 };
-        LocalStatePrefs.addObserver(mLocalStateObserver);
+        mThemeTrackerBeingObserved = themeTracker;
+        themeTracker.addObserver(mThemeTrackerObserver);
     }
 
     /**
-     * Handles the {@link CrossDevicePrefTracker} and {@link LocalStatePrefs} reaching a "ready"
-     * state.
+     * Handles dependencies reaching a "ready" state.
      *
      * @param tracker The {@link CrossDevicePrefTracker}.
      * @param status The {@link ServiceStatus} of the tracker.
      * @param profile The {@link Profile}.
      * @param tab The {@link Tab} that is currently focused.
-     * @param availableImmediately Whether the CrossDevicePrefTracker and LocalStatePrefs were
-     *     available immediately (when we first checked).
+     * @param availableImmediately Whether dependencies were available immediately (when we first
+     *     checked).
      */
     @VisibleForTesting
-    void onCrossDevicePrefTrackerAndLocalStateReady(
+    void onDependenciesReady(
             CrossDevicePrefTracker tracker,
             @ServiceStatus int status,
             Profile profile,
@@ -307,17 +662,15 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
         if (ChromeFeatureList.isEnabled(CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
             Log.i(
                     TAG,
-                    "running onCrossDevicePrefTrackerAndLocalStateReady with status "
+                    "running onDependenciesReady with status "
                             + status
                             + ", available immediately ? "
                             + availableImmediately);
         }
-        boolean onlyOmniboxPosition = !UrlUtilities.isNtpUrl(tab.getUrl());
+        boolean nonNtp = !UrlUtilities.isNtpUrl(tab.getUrl());
         SharedPreferencesManager sharedPrefManager = ChromeSharedPreferences.getInstance();
-        if (onlyOmniboxPosition) {
-            if (sharedPrefManager.readBoolean(
-                    ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX,
-                    /* defaultValue= */ true)) {
+        if (nonNtp) {
+            if (hasImportedNonNtpSettings(sharedPrefManager)) {
                 return;
             }
         } else if (sharedPrefManager.readBoolean(
@@ -326,121 +679,235 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
             return;
         }
 
-        // Record a single action for checking for remote settings, regardless of whether we're in
-        // an omnibox-only case.
-        recordAction(/* onlyOmniboxPosition= */ false, "CheckForRemoteSettings");
-        if (status == ServiceStatus.AVAILABLE) {
-            if (availableImmediately) {
-                // If there was no delay, apply the settings immediately (skipping the user straight
-                // to the undo prompt).
-                applyAndNotifySettingImport(
-                        profile,
-                        getPrefsFromRemoteDevice(profile, tracker),
-                        /* onlyOmniboxPosition= */ onlyOmniboxPosition);
-            } else {
-                // If there was a delay, ask the user whether they want to apply the settings.
-                askToApplyNtpSettingImportIfNeeded(
-                        profile,
-                        getPrefsFromRemoteDevice(profile, tracker),
-                        /* onlyOmniboxPosition= */ onlyOmniboxPosition);
-            }
-        } else {
-            // If the status was not AVAILABLE, the user does not have their "Settings" sync toggle
-            // on in their account settings.
-            // Either way, because the CrossDevicePrefTracker became "ready", we are now done.
-            markCrossDeviceSettingImportComplete(
-                    onlyOmniboxPosition, CrossDeviceSettingImportOutcome.SYNC_NOT_CONFIGURED);
+        ensureNtpCustomizationConfigManagerInitialized();
+
+        // Record a single action for checking for remote settings, regardless of whether we're
+        // handling NTP settings.
+        recordAction(/* nonNtp= */ false, "CheckForRemoteSettings");
+
+        // Synced Set Up supports importing settings as long as at least one of Preferences sync
+        // or Themes sync is configured and ready on the account.
+        boolean prefSyncConfigured = status == ServiceStatus.AVAILABLE;
+        boolean themeSyncConfigured = false;
+        if (isThemeFeatureEnabled()) {
+            @Nullable CrossDeviceThemeTracker themeTracker =
+                    CrossDeviceThemeTracker.getForProfile(profile);
+            themeSyncConfigured = themeTracker != null && themeTracker.getServiceStatus() == ACTIVE;
         }
+
+        boolean syncConfigured = prefSyncConfigured || themeSyncConfigured;
+        if (!syncConfigured) {
+            // Neither "Settings" sync nor "Themes" sync is configured in the user's account.
+            // We already know that dependencies became "ready", so we are now done.
+            markCrossDeviceSettingImportComplete(
+                    nonNtp, CrossDeviceSettingImportOutcome.SYNC_NOT_CONFIGURED);
+            return;
+        }
+
+        Map<String, Object> prefsToApply =
+                prefSyncConfigured ? getPrefsFromRemoteDevice(profile, tracker) : Map.of();
+        @Nullable NtpBackgroundDataBase candidateTheme = getThemeFromRemoteDevice(profile, tracker);
+        SyncedSetupSettings settingsToApply = new SyncedSetupSettings(prefsToApply, candidateTheme);
+
+        Log.i(
+                TAG,
+                "onDependenciesReady: prefSyncConfigured=%s, themeSyncConfigured=%s,"
+                        + " candidateTheme=%s, prefsToApply=%s",
+                prefSyncConfigured,
+                themeSyncConfigured,
+                candidateTheme,
+                prefsToApply.keySet());
+
+        if (availableImmediately) {
+            // If there was no delay, apply the settings immediately (skipping the user straight
+            // to the undo prompt).
+            applyAndNotifySettingImport(profile, settingsToApply, /* nonNtp= */ nonNtp);
+        } else {
+            // If there was a delay, ask the user whether they want to apply the settings.
+            askToApplySettingImportIfNeeded(profile, settingsToApply, /* nonNtp= */ nonNtp);
+        }
+    }
+
+    private static boolean hasImportedNonNtpSettings(SharedPreferencesManager sharedPrefManager) {
+        if (sharedPrefManager.contains(
+                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS)) {
+            return sharedPrefManager.readBoolean(
+                    ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS,
+                    /* defaultValue= */ true);
+        }
+        boolean oldValue =
+                sharedPrefManager.readBoolean(
+                        ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX,
+                        /* defaultValue= */ false);
+        sharedPrefManager.writeBoolean(
+                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS, oldValue);
+        return oldValue;
     }
 
     /**
      * Marks (possibly only some of the) cross-device setting imports as complete.
      *
-     * @param onlyOmniboxPosition Whether only the omnibox position setting is in scope.
+     * @param nonNtp Whether only settings that affect non-NTP pages are in scope.
      */
     private static void markCrossDeviceSettingImportComplete(
-            boolean onlyOmniboxPosition, @CrossDeviceSettingImportOutcome int reason) {
+            boolean nonNtp, @CrossDeviceSettingImportOutcome int reason) {
         recordOutcome(reason);
         SharedPreferencesManager sharedPrefManager = ChromeSharedPreferences.getInstance();
 
         sharedPrefManager.writeBoolean(
-                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_BOTTOM_OMNIBOX, true);
-        if (!onlyOmniboxPosition) {
+                ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_NON_NTP_SETTINGS, true);
+        if (!nonNtp) {
             sharedPrefManager.writeBoolean(
                     ChromePreferenceKeys.CROSS_DEVICE_IMPORTED_ALL_SETTINGS, true);
         }
     }
 
     /**
-     * Shows {@param snackbar} now if there no dialogs, or waits until the last dialog is dismissed
-     * and then shows it.
+     * Shows {@code snackbar} now if there are no dialogs, or waits until the last dialog is
+     * dismissed and then shows it.
      *
      * @param snackbar The {@link Snackbar} to show.
-     * @param onlyOmniboxPosition Whether this snackbar only encompasses the bottom omnibox position
-     *     pref.
+     * @param nonNtp Whether this snackbar only encompasses settings that affect non-NTP pages.
      */
     @VisibleForTesting
-    public void showSnackbarAfterDialogs(Snackbar snackbar, boolean onlyOmniboxPosition) {
+    public void showSnackbarAfterDialogs(Snackbar snackbar, boolean nonNtp) {
         ModalDialogManager modalDialogManager = mModalDialogManagerSupplier.get();
         if (modalDialogManager == null) return;
 
         SnackbarManager snackbarManager = mSnackbarManagerSupplier.get();
         if (snackbarManager == null) return;
 
+        stopObservingModalDialogManager();
+
         if (modalDialogManager.isShowing()) {
-            modalDialogManager.addObserver(
-                    new ModalDialogManager.ModalDialogManagerObserver() {
+            mModalDialogManagerBeingObserved = modalDialogManager;
+            mModalDialogObserver =
+                    new ModalDialogManagerObserver() {
                         @Override
                         public void onLastDialogDismissed() {
+                            modalDialogManager.removeObserver(this);
+                            mModalDialogObserver = null;
+                            mModalDialogManagerBeingObserved = null;
                             snackbarManager.showSnackbar(snackbar);
                             markCrossDeviceSettingImportComplete(
-                                    onlyOmniboxPosition,
-                                    CrossDeviceSettingImportOutcome.SNACKBAR_SHOWN);
+                                    nonNtp, CrossDeviceSettingImportOutcome.SNACKBAR_SHOWN);
                         }
-                    });
+                    };
+            modalDialogManager.addObserver(mModalDialogObserver);
         } else {
             snackbarManager.showSnackbar(snackbar);
             markCrossDeviceSettingImportComplete(
-                    onlyOmniboxPosition, CrossDeviceSettingImportOutcome.SNACKBAR_SHOWN);
+                    nonNtp, CrossDeviceSettingImportOutcome.SNACKBAR_SHOWN);
         }
     }
 
     /**
-     * Shows a snackbar asking the user if they want to import NTP settings from another device.
+     * Constructs and displays an action {@link Snackbar} on the current {@link Activity} (waiting
+     * for any active modal dialogs to dismiss first), while optionally arming a {@link
+     * PendingSnackbar} backup recipe in {@link #mActivePendingSnackbar} in case the current {@link
+     * Activity} is recreated before the snackbar finishes.
+     *
+     * <p>Why both a live {@link Snackbar} and {@code pendingSnackbar} are used:
+     *
+     * <ul>
+     *   <li>If no {@link Activity} recreation occurs (e.g. when only non-theme preferences such as
+     *       omnibox position or NTP cards are applied), the live {@link Snackbar} created here
+     *       stays on screen for its normal duration and {@code pendingSnackbar} is discarded when
+     *       it dismisses.
+     *   <li>If an {@link Activity} recreation occurs while the snackbar is active (either
+     *       immediately when {@link #applyThemeSettings} calls {@link Activity#recreate()}, or
+     *       later if the user rotates the device), the live {@link Snackbar} is destroyed along
+     *       with the old {@link Activity}. The {@link SnackbarManager.SnackbarController} below
+     *       detects {@link #isActivityTerminatingForConfigurationChange()} inside {@link
+     *       #handleSnackbarDismissOrImporterDestroy()} and promotes {@code pendingSnackbar} to
+     *       {@link #sPendingSnackbar} so the new {@link Activity} can construct a fresh {@link
+     *       Snackbar}.
+     * </ul>
+     *
+     * @param messageResId String resource ID for the snackbar body text.
+     * @param actionResId String resource ID for the snackbar action button ("Apply", "Undo",
+     *     "Redo").
+     * @param umaIdentifier UMA snackbar identifier.
+     * @param onAction Callback invoked when the user clicks the snackbar action button.
+     * @param nonNtp Whether this snackbar is scoped to non-NTP settings.
+     * @param pendingSnackbar Backup state recipe for rebuilding this snackbar if the {@link
+     *     Activity} is recreated while it is showing, or {@code null} (used for the "Apply"
+     *     snackbar, which does not need a backup recipe because settings have not yet been marked
+     *     imported in {@link SharedPreferencesManager}).
+     */
+    private void showActionSnackbarAfterDialogs(
+            @StringRes int messageResId,
+            @StringRes int actionResId,
+            int umaIdentifier,
+            Runnable onAction,
+            boolean nonNtp,
+            @Nullable PendingSnackbar pendingSnackbar) {
+        if (mModalDialogManagerSupplier.get() == null || mSnackbarManagerSupplier.get() == null) {
+            return;
+        }
+        mActivePendingSnackbar = pendingSnackbar;
+        Snackbar snackbar =
+                Snackbar.make(
+                        mContext.getString(messageResId),
+                        new SnackbarManager.SnackbarController() {
+                            @Override
+                            public void onAction(@Nullable Object actionData) {
+                                mActivePendingSnackbar = null;
+                                setPendingSnackbar(null);
+                                onAction.run();
+                            }
+
+                            @Override
+                            public void onDismissNoAction(@Nullable Object actionData) {
+                                handleSnackbarDismissOrImporterDestroy();
+                            }
+                        },
+                        TYPE_ACTION,
+                        umaIdentifier);
+        snackbar.setAction(mContext.getString(actionResId), Map.of());
+        showSnackbarAfterDialogs(snackbar, nonNtp);
+    }
+
+    /**
+     * Shows a snackbar asking the user if they want to import settings from another device.
      *
      * @param profile The {@link Profile}.
-     * @param preferencesToApply The preferences that will be applied.
-     * @param onlyOmniboxPosition Whether only the omnibox position should be considered. If true,
-     *     we only check the omnibox position to determine whether to show the snackbar, and when we
-     *     apply the new settings, only the omnibox position is applied. If false, all NTP settings
-     *     AND the omnibox position are considered (both for determining whether to show the
-     *     snackbar and applying the changes).
+     * @param settingsToApply The settings that will be applied.
+     * @param nonNtp Whether only settings that apply to non-NTP pages should be considered. If
+     *     true, we only check non-NTP settings to determine whether to show the snackbar, and when
+     *     we apply the new settings, only non-NTP settings are applied. If false, all settings are
+     *     considered (both for determining whether to show the snackbar and applying the changes).
      */
     @VisibleForTesting
-    void askToApplyNtpSettingImportIfNeeded(
-            Profile profile, Map<String, Object> preferencesToApply, boolean onlyOmniboxPosition) {
-        if (shouldShowSnackbar(profile, preferencesToApply, onlyOmniboxPosition)) {
-            Snackbar offerApplySnackbar =
-                    Snackbar.make(
-                            mContext.getString(R.string.synced_set_up_snackbar_ask_to_apply),
-                            new SnackbarManager.SnackbarController() {
-                                @Override
-                                public void onAction(@Nullable Object actionData) {
-                                    recordAction(onlyOmniboxPosition, "Apply");
-                                    applyAndNotifySettingImport(
-                                            profile, preferencesToApply, onlyOmniboxPosition);
-                                }
-                            },
-                            TYPE_ACTION,
-                            UMA_CROSS_DEVICE_SETTING_IMPORT);
-            offerApplySnackbar.setAction(
-                    /* actionText= */ mContext.getString(R.string.apply),
-                    /* actionData= */ Map.of());
-            showSnackbarAfterDialogs(offerApplySnackbar, onlyOmniboxPosition);
+    void askToApplySettingImportIfNeeded(
+            Profile profile, SyncedSetupSettings settingsToApply, boolean nonNtp) {
+        if (shouldShowSnackbar(profile, settingsToApply, nonNtp)) {
+            showOfferApplySnackbarAfterDialogs(profile, settingsToApply, nonNtp);
         } else {
             markCrossDeviceSettingImportComplete(
-                    onlyOmniboxPosition, CrossDeviceSettingImportOutcome.NO_SETTINGS_TO_IMPORT);
+                    nonNtp, CrossDeviceSettingImportOutcome.NO_SETTINGS_TO_IMPORT);
         }
+    }
+
+    private void showOfferApplySnackbarAfterDialogs(
+            Profile profile, SyncedSetupSettings settingsToApply, boolean nonNtp) {
+        showActionSnackbarAfterDialogs(
+                R.string.synced_set_up_snackbar_ask_to_apply,
+                R.string.apply,
+                UMA_CROSS_DEVICE_SETTING_IMPORT,
+                () -> {
+                    recordAction(nonNtp, "Apply");
+                    applyAndNotifySettingImport(profile, settingsToApply, nonNtp);
+                },
+                nonNtp,
+                /* pendingSnackbar= */ null);
+    }
+
+    @VisibleForTesting
+    void askToApplySettingImportIfNeeded(
+            Profile profile, Map<String, Object> preferencesToApply, boolean nonNtp) {
+        askToApplySettingImportIfNeeded(
+                profile, new SyncedSetupSettings(preferencesToApply), nonNtp);
     }
 
     /**
@@ -448,103 +915,361 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
      * their settings were applied and offering an undo button.
      *
      * @param profile The {@link Profile}.
-     * @param preferencesToApply The preferences that will be applied.
-     * @param onlyOmniboxPosition Whether only the omnibox position should be considered (see
-     *     askToApplyNtpSettingImportIfNeeded documentation above).
+     * @param settingsToApply The settings that will be applied.
+     * @param nonNtp Whether only settings that affect non-NTP pages should be considered (see
+     *     askToApplySettingImportIfNeeded documentation above).
      */
     private void applyAndNotifySettingImport(
-            Profile profile, Map<String, Object> preferencesToApply, boolean onlyOmniboxPosition) {
-        if (shouldShowSnackbar(profile, preferencesToApply, onlyOmniboxPosition)) {
-            Map<String, Object> currentPreferences = getCurrentSettings(profile);
-            Snackbar offerUndoSnackbar =
-                    Snackbar.make(
-                            mContext.getString(
-                                    R.string.synced_set_up_snackbar_applied_confirmation),
-                            new SnackbarManager.SnackbarController() {
-                                @Override
-                                public void onAction(@Nullable Object actionData) {
-                                    if (onlyOmniboxPosition) {
-                                        applyLocalStateSettings(currentPreferences);
-                                    } else {
-                                        applySettings(profile, currentPreferences);
-                                    }
-
-                                    recordAction(onlyOmniboxPosition, "Undo");
-                                    askToRedoSettingImport(
-                                            profile, preferencesToApply, onlyOmniboxPosition);
-                                }
-                            },
-                            Snackbar.TYPE_ACTION,
-                            UMA_CROSS_DEVICE_SETTING_UNDO);
-            offerUndoSnackbar.setAction(
-                    /* actionText= */ mContext.getString(R.string.undo),
-                    /* actionData= */ Map.of());
-            showSnackbarAfterDialogs(offerUndoSnackbar, onlyOmniboxPosition);
-            applySettings(profile, preferencesToApply);
+            Profile profile, SyncedSetupSettings settingsToApply, boolean nonNtp) {
+        if (shouldShowSnackbar(profile, settingsToApply, nonNtp)) {
+            SyncedSetupSettings currentSettings = getCurrentSettings(profile);
+            showOfferUndoSnackbarAfterDialogs(profile, currentSettings, settingsToApply, nonNtp);
+            applySettings(profile, settingsToApply, nonNtp);
         } else {
             markCrossDeviceSettingImportComplete(
-                    onlyOmniboxPosition, CrossDeviceSettingImportOutcome.NO_SETTINGS_TO_IMPORT);
+                    nonNtp, CrossDeviceSettingImportOutcome.NO_SETTINGS_TO_IMPORT);
         }
     }
 
-    /**
-     * Shows a snackbar asking the user if they want to redo their NTP setting import (this is
-     * offered after the user hits undo).
-     *
-     * @param profile The {@link Profile}.
-     * @param preferencesToApply The preferences that will be applied during the redo.
-     * @param onlyOmniboxPosition Whether only the omnibox position should be considered (see
-     *     askToApplyNtpSettingImportIfNeeded documentation above).
-     */
-    private void askToRedoSettingImport(
-            Profile profile, Map<String, Object> preferencesToApply, boolean onlyOmniboxPosition) {
-        Snackbar offerRedoSnackbar =
-                Snackbar.make(
-                        mContext.getString(R.string.synced_set_up_snackbar_removed_confirmation),
-                        new SnackbarManager.SnackbarController() {
-                            @Override
-                            public void onAction(@Nullable Object actionData) {
-                                recordAction(onlyOmniboxPosition, "Redo");
-                                applyAndNotifySettingImport(
-                                        profile, preferencesToApply, onlyOmniboxPosition);
-                            }
-                        },
-                        TYPE_ACTION,
-                        UMA_CROSS_DEVICE_SETTING_REDO);
-        offerRedoSnackbar.setAction(
-                /* actionText= */ mContext.getString(R.string.redo), /* actionData= */ Map.of());
-        showSnackbarAfterDialogs(offerRedoSnackbar, onlyOmniboxPosition);
+    private Context getContextForPendingSnackbar() {
+        Context appContext = mContext.getApplicationContext();
+        return appContext != null ? appContext : mContext;
     }
 
-    /** Returns the user's current settings. */
-    private Map<String, Object> getCurrentSettings(Profile profile) {
-        Map<String, Object> result = new HashMap<>();
+    /**
+     * Returns a copy of {@code settingsToApply} whose theme is enriched with the decoded {@link
+     * android.graphics.Bitmap} from {@link NtpCustomizationConfigManager} if an async theme image
+     * download has completed.
+     *
+     * <p>Why this is needed:
+     *
+     * <ul>
+     *   <li>{@link CrossDeviceThemeTracker} only reads C++ {@code DeviceInfo} sync specifics (URL
+     *       and collection metadata) and never holds a {@link android.graphics.Bitmap}, so {@code
+     *       settingsToApply.getTheme()} initially has {@code getBitmap() == null}.
+     *   <li>During initial import, {@link NtpSyncedThemeManager} downloads the wallpaper bitmap
+     *       asynchronously and applies it the first time.
+     *   <li>However, if the user later taps <b>Undo</b> (reverting to {@code previousSettings}) and
+     *       then taps <b>Redo</b>, {@code NtpSyncedThemeManager} will not download the wallpaper a
+     *       second time — {@link #applyThemeSettings} must re-apply {@code
+     *       settingsToApply.getTheme()} directly, which requires {@code getBitmap() != null}.
+     * </ul>
+     */
+    private SyncedSetupSettings maybeUpdateSettingsWithDownloadedTheme(
+            SyncedSetupSettings settingsToApply) {
+        if (!isThemeFeatureEnabled()) return settingsToApply;
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+
+        // When NtpSyncedThemeManager finishes downloading a wallpaper, it first stages the
+        // NtpBackgroundDataThemeCollection (with its decoded Bitmap) in mSyncedNtpBackgroundData
+        // via onSyncedThemeCollectionImageChanged(). Later,
+        // maybeApplyBackgroundUpdateFromDeviceSync() promotes that object into mNtpBackgroundData,
+        // clears mSyncedNtpBackgroundData to null, and triggers an Activity recreate:
+        // - Before maybeApplyBackgroundUpdateFromDeviceSync() runs, the downloaded theme is in
+        //   getSyncedNtpBackgroundData().
+        // - After maybeApplyBackgroundUpdateFromDeviceSync() runs (and recreates the Activity),
+        //   the downloaded theme is in getNtpBackgroundData().
+        @Nullable NtpBackgroundDataBase downloadedTheme =
+                configManager.getSyncedNtpBackgroundData() != null
+                        ? configManager.getSyncedNtpBackgroundData()
+                        : configManager.getNtpBackgroundData();
+        @Nullable NtpBackgroundDataBase enrichedTheme =
+                maybeEnrichThemeWithDownloadedBitmap(settingsToApply.getTheme(), downloadedTheme);
+        if (enrichedTheme == null) return settingsToApply;
+        return new SyncedSetupSettings(settingsToApply.getPrefs(), enrichedTheme);
+    }
+
+    /**
+     * Enriches a metadata-only target theme collection ({@code getBitmap() == null}) with the
+     * decoded {@link android.graphics.Bitmap}, image matrices, file hash, and extracted seed color
+     * from {@code downloadedTheme} when both refer to the same theme collection wallpaper.
+     *
+     * <p>Note on platform behavior and assumptions:
+     *
+     * <ul>
+     *   <li><b>{@link PlatformType#ANDROID}</b>: {@link CrossDeviceSettingImporter} may show the
+     *       Undo snackbar immediately while {@link NtpSyncedThemeManager} is still downloading the
+     *       wallpaper in the background. At that time, {@code targetTheme} has {@code getBitmap()
+     *       == null} and {@code getPrimaryColor() == null}, and this method enriches it once {@link
+     *       NtpSyncedThemeManager} finishes downloading the bitmap and extracting its seed color.
+     *   <li><b>{@link PlatformType#DESKTOP}</b>: Desktop's {@code ThemeSpecifics} proto already
+     *       embeds {@code user_color_theme} (and {@code ntp_background.main_color}) once Desktop
+     *       extracts the thumbnail color (or when the user selects a custom color), and cross-OS
+     *       wallpapers download their bitmap and resolve {@code primaryColor} on Apply before the
+     *       Undo snackbar is created.
+     *   <li><b>{@link PlatformType#IOS}</b>: iOS's {@code HomeBackgroundCustomizationService}
+     *       clears {@code user_color_theme} when setting {@code ntp_background} and does not set
+     *       {@code main_color}, so {@code ThemeIosSpecifics} wallpapers arrive with {@code
+     *       getPrimaryColor() == null}; however, like Desktop, cross-OS wallpapers download their
+     *       bitmap and compute {@code getContentBasedSeedColor(bitmap)} on Apply before the Undo
+     *       snackbar is created.
+     * </ul>
+     *
+     * Thus, in practice this method only enriches in-flight {@link PlatformType#ANDROID} downloads,
+     * though it defensively preserves {@code targetTheme}'s {@code platformType} and any non-null
+     * {@code primaryColor}.
+     *
+     * @param targetTheme The candidate theme from {@link SyncedSetupSettings#getTheme()}, created
+     *     with {@code getBitmap() == null}.
+     * @param downloadedTheme The active or staged theme from {@link NtpCustomizationConfigManager}
+     *     containing the downloaded {@link android.graphics.Bitmap}.
+     * @return A new {@link NtpBackgroundDataThemeCollection} with {@code downloadedTheme}'s bitmap
+     *     and local file metadata, or {@code null} if {@code targetTheme} does not match or already
+     *     has a bitmap.
+     */
+    private static @Nullable NtpBackgroundDataThemeCollection maybeEnrichThemeWithDownloadedBitmap(
+            @Nullable NtpBackgroundDataBase targetTheme,
+            @Nullable NtpBackgroundDataBase downloadedTheme) {
+        if (downloadedTheme == null) return null;
+        if (!(targetTheme instanceof NtpBackgroundDataThemeCollection targetCollection)) {
+            return null;
+        }
+        if (!(downloadedTheme instanceof NtpBackgroundDataThemeCollection downloadedCollection)) {
+            return null;
+        }
+        if (targetCollection.getBitmap() != null || downloadedCollection.getBitmap() == null) {
+            return null;
+        }
+
+        // Match by CustomBackgroundInfo (URL, collection ID, upload/daily-refresh flags) rather
+        // than NtpBackgroundDataThemeCollection#equals().
+        if (!Objects.equals(
+                targetCollection.getCustomBackgroundInfo(),
+                downloadedCollection.getCustomBackgroundInfo())) {
+            return null;
+        }
+
+        // NtpBackgroundDataThemeCollection#equals() requires identical mPrimaryColor, which is null
+        // on an in-flight Android targetCollection before bitmap download and non-null on
+        // downloadedCollection after NtpSyncedThemeManager extracts the seed color from the bitmap.
+        // Only reject when both have a non-null primaryColor and they differ.
+        if (targetCollection.getPrimaryColor() != null
+                && downloadedCollection.getPrimaryColor() != null
+                && !Objects.equals(
+                        targetCollection.getPrimaryColor(),
+                        downloadedCollection.getPrimaryColor())) {
+            return null;
+        }
+
+        // Construct a new NtpBackgroundDataThemeCollection rather than mutating targetCollection in
+        // place:
+        // 1. Preserves targetCollection's mPlatformType and mCustomBackgroundInfo.
+        // 2. mPrimaryColor participates in NtpBackgroundDataImageBase#equals() and #hashCode().
+        //    Mutating targetCollection in place would alter the equals()/hashCode() identity of
+        //    the instance still held by the original SyncedSetupSettings or any cached reference.
+        return new NtpBackgroundDataThemeCollection(
+                targetCollection.getPlatformType(),
+                targetCollection.getCustomBackgroundInfo(),
+                downloadedCollection.getBackgroundImageInfo(),
+                downloadedCollection.getBitmap(),
+                targetCollection.getPrimaryColor() != null
+                        ? targetCollection.getPrimaryColor()
+                        : downloadedCollection.getPrimaryColor(),
+                downloadedCollection.getFileIdHash());
+    }
+
+    @VisibleForTesting
+    void showOfferUndoSnackbarAfterDialogs(
+            Profile profile,
+            SyncedSetupSettings currentSettings,
+            SyncedSetupSettings settingsToApply,
+            boolean nonNtp) {
+        int taskId = getTaskId();
+        Context contextToRebind = getContextForPendingSnackbar();
+        @Nullable PendingSnackbar pendingSnackbar =
+                taskId != INVALID_TASK_ID
+                        ? new PendingSnackbar(
+                                /* isRedo= */ false,
+                                currentSettings.rebindContext(contextToRebind),
+                                settingsToApply.rebindContext(contextToRebind),
+                                /* hadThemeChange= */ false,
+                                nonNtp,
+                                taskId)
+                        : null;
+        showActionSnackbarAfterDialogs(
+                R.string.synced_set_up_snackbar_applied_confirmation,
+                R.string.undo,
+                UMA_CROSS_DEVICE_SETTING_UNDO,
+                () -> {
+                    SyncedSetupSettings updatedSettings =
+                            maybeUpdateSettingsWithDownloadedTheme(settingsToApply);
+                    boolean hadThemeChange =
+                            importedSettingHasThemeChange(
+                                    updatedSettings.getTheme(), currentSettings.getTheme());
+                    Log.i(
+                            TAG,
+                            "offerUndoSnackbar onAction: hadThemeChange=%s,"
+                                    + " currentTheme=%s, settingsToApplyTheme=%s",
+                            hadThemeChange,
+                            currentSettings.getTheme(),
+                            updatedSettings.getTheme());
+                    if (nonNtp) {
+                        applyLocalStateSettings(currentSettings.getPrefs());
+                    } else {
+                        applyUserPrefSettings(profile, currentSettings.getPrefs());
+                        applyLocalStateSettings(currentSettings.getPrefs());
+                    }
+
+                    // If the imported theme was from another Android device (same platform) and
+                    // actually changed the local theme, Android's continuous theme sync is active
+                    // for it. Because the user explicitly chose to undo importing this theme, we
+                    // disable the THEMES sync toggle on SyncService so that continuous sync does
+                    // not immediately re-apply the remote Android theme and override the user's
+                    // undo. If no theme change occurred, or if the candidate theme was
+                    // cross-platform, disabling the sync toggle is unnecessary.
+                    if (hadThemeChange
+                            && updatedSettings.getTheme() != null
+                            && updatedSettings.getTheme().getPlatformType()
+                                    == PlatformType.ANDROID) {
+                        @Nullable SyncService syncService =
+                                SyncServiceFactory.getForProfile(profile);
+                        if (syncService != null) {
+                            syncService.setSelectedType(UserSelectableType.THEMES, false);
+                        }
+                    }
+
+                    recordAction(nonNtp, "Undo");
+                    showOfferRedoSnackbarAfterDialogs(
+                            profile, updatedSettings, hadThemeChange, nonNtp);
+                    if (hadThemeChange) {
+                        if (updatedSettings.getTheme()
+                                instanceof NtpBackgroundDataImageBase imageBase) {
+                            // Reset isBitmapSaved to false when Undo deletes the saved image file
+                            // on disk, so that a subsequent Redo will re-persist the bitmap file to
+                            // disk in saveBackgroundInfo().
+                            imageBase.setIsBitmapSaved(false);
+                        }
+                        applyThemeSettings(currentSettings.getTheme());
+                    }
+                },
+                nonNtp,
+                pendingSnackbar);
+    }
+
+    /**
+     * Shows a snackbar asking the user if they want to redo their setting import (this is offered
+     * after the user hits undo).
+     *
+     * @param profile The {@link Profile}.
+     * @param settingsToApply The settings that will be applied during the redo.
+     * @param hadThemeChange Whether the imported settings included a theme change.
+     * @param nonNtp Whether only settings that affect non-NTP pages should be considered (see
+     *     askToApplySettingImportIfNeeded documentation above).
+     */
+    @VisibleForTesting
+    void showOfferRedoSnackbarAfterDialogs(
+            Profile profile,
+            SyncedSetupSettings settingsToApply,
+            boolean hadThemeChange,
+            boolean nonNtp) {
+        int taskId = getTaskId();
+        Context contextToRebind = getContextForPendingSnackbar();
+        @Nullable PendingSnackbar pendingSnackbar =
+                taskId != INVALID_TASK_ID
+                        ? new PendingSnackbar(
+                                /* isRedo= */ true,
+                                /* previousSettings= */ null,
+                                settingsToApply.rebindContext(contextToRebind),
+                                hadThemeChange,
+                                nonNtp,
+                                taskId)
+                        : null;
+        showActionSnackbarAfterDialogs(
+                R.string.synced_set_up_snackbar_removed_confirmation,
+                R.string.redo,
+                UMA_CROSS_DEVICE_SETTING_REDO,
+                () -> {
+                    recordAction(nonNtp, "Redo");
+                    // If re-applying an Android candidate theme that had changed the theme after
+                    // undo, re-enable the THEMES sync toggle so that continuous theme sync resumes
+                    // normally. It is safe to turn THEMES sync back on because candidate theme data
+                    // is only retrieved if the user initially had THEMES sync enabled prior to
+                    // undoing.
+                    if (hadThemeChange
+                            && settingsToApply.getTheme() != null
+                            && settingsToApply.getTheme().getPlatformType()
+                                    == PlatformType.ANDROID) {
+                        @Nullable SyncService syncService =
+                                SyncServiceFactory.getForProfile(profile);
+                        if (syncService != null) {
+                            syncService.setSelectedType(UserSelectableType.THEMES, true);
+                        }
+                    }
+                    applyAndNotifySettingImport(profile, settingsToApply, nonNtp);
+                },
+                nonNtp,
+                pendingSnackbar);
+    }
+
+    /** Returns the user's current settings (including preferences and NTP theme). */
+    private SyncedSetupSettings getCurrentSettings(Profile profile) {
+        Map<String, Object> prefs = new HashMap<>();
 
         PrefService localStatePrefs = LocalStatePrefs.get();
         if (localStatePrefs != null) {
             String omniboxPositionPref = Pref.IS_OMNIBOX_IN_BOTTOM_POSITION;
-            result.put(omniboxPositionPref, localStatePrefs.getBoolean(omniboxPositionPref));
+            prefs.put(omniboxPositionPref, localStatePrefs.getBoolean(omniboxPositionPref));
         }
 
-        PrefService userPrefs = UserPrefs.get(profile);
-        if (userPrefs != null) {
-            String allCardsPref = Pref.MAGIC_STACK_HOME_MODULE_ENABLED;
-            result.put(allCardsPref, userPrefs.getBoolean(allCardsPref));
-            for (String key : MODULE_TYPE_TO_USER_PREFS_KEY.values()) {
-                result.put(key, userPrefs.getBoolean(key));
+        if (UserPrefs.areNativePrefsLoaded(profile)) {
+            PrefService userPrefs = UserPrefs.get(profile);
+            if (userPrefs != null) {
+                String allCardsPref = Pref.MAGIC_STACK_HOME_MODULE_ENABLED;
+                prefs.put(allCardsPref, userPrefs.getBoolean(allCardsPref));
+                for (String key : MODULE_TYPE_TO_USER_PREFS_KEY.values()) {
+                    prefs.put(key, userPrefs.getBoolean(key));
+                }
             }
         }
 
-        return result;
+        // Snapshot current NTP background theme so undo can restore the user's exact prior state.
+        @Nullable NtpBackgroundDataBase currentTheme = null;
+        if (isThemeFeatureEnabled()) {
+            ensureNtpCustomizationConfigManagerInitialized();
+            currentTheme = NtpCustomizationConfigManager.getInstance().getNtpBackgroundData();
+        }
+
+        return new SyncedSetupSettings(prefs, currentTheme);
+    }
+
+    /**
+     * Returns whether cross-device theme import is enabled and supported on this device. Notably,
+     * this checks whether we're in any group besides the control group and that underlying theme
+     * sync is supported.
+     */
+    @VisibleForTesting
+    boolean isThemeFeatureEnabled() {
+        return ChromeFeatureList.sXplatSyncedSetupThemes.isEnabled()
+                && ChromeFeatureList.sNewTabPageCustomizationThemeSync.isEnabled();
+    }
+
+    /**
+     * Returns whether cross-device theme import is in observation-only mode. In this mode, theme
+     * eligibility checks are performed and metrics emitted, but the theme import snackbar is not
+     * shown unless non-theme settings also changed.
+     */
+    @VisibleForTesting
+    boolean isObservationOnly() {
+        return isThemeFeatureEnabled()
+                && ChromeFeatureList.sXplatSyncedSetupThemesObservationOnly.getValue();
+    }
+
+    /**
+     * Returns whether the snackbar is enabled to show for theme imports. True only when in the
+     * enabled group (non-control and not in observation-only mode).
+     */
+    @VisibleForTesting
+    boolean isThemeImportSnackbarEnabled() {
+        return isThemeFeatureEnabled() && !isObservationOnly();
     }
 
     /**
      * @param profile The {@link Profile}.
-     * @param preferences The preferences to check.
-     * @return whether the user's current settings are different from {@param preferences}.
+     * @param prefs The preferences to check.
+     * @return whether the user's current preferences are different from {@code prefs}.
      */
-    private boolean importedSettingsHavePreferenceChange(
-            Profile profile, Map<String, Object> preferences) {
+    @VisibleForTesting
+    boolean importedSettingsHavePreferenceChange(Profile profile, Map<String, Object> prefs) {
         if (!UserPrefs.areNativePrefsLoaded(profile)) return false;
 
         PrefService userPrefs = UserPrefs.get(profile);
@@ -553,7 +1278,7 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
         }
 
         String allCardsPref = Pref.MAGIC_STACK_HOME_MODULE_ENABLED;
-        if (importedSettingHasPreferenceChange(preferences, userPrefs, allCardsPref)) {
+        if (importedSettingHasPreferenceChange(prefs, userPrefs, allCardsPref)) {
             return true;
         }
 
@@ -561,53 +1286,77 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
             @Nullable String key = MODULE_TYPE_TO_USER_PREFS_KEY.get(moduleType);
             if (key == null) continue;
 
-            if (importedSettingHasPreferenceChange(preferences, userPrefs, key)) return true;
+            if (importedSettingHasPreferenceChange(prefs, userPrefs, key)) return true;
         }
 
-        return importedSettingsHaveOmniboxChange(preferences);
+        return importedSettingsAffectNonNtp(prefs);
     }
 
     /**
      * @param profile The {@link Profile}.
-     * @param preferences The preferences to compare with local.
-     * @param onlyOmniboxPosition Whether only the omnibox position should be considered (see
-     *     askToApplyNtpSettingImportIfNeeded documentation above).
+     * @param settings The settings to compare with local.
+     * @param nonNtp Whether only settings that affect non-NTP pages should be considered (see
+     *     askToApplySettingImportIfNeeded documentation above).
      * @return Whether the undo/redo snackbar should be shown.
      */
     private boolean shouldShowSnackbar(
-            Profile profile, Map<String, Object> preferences, boolean onlyOmniboxPosition) {
-        return onlyOmniboxPosition
-                ? importedSettingsHaveOmniboxChange(preferences)
-                : importedSettingsHavePreferenceChange(profile, preferences);
+            Profile profile, SyncedSetupSettings settings, boolean nonNtp) {
+        boolean prefChange =
+                nonNtp
+                        ? importedSettingsAffectNonNtp(settings.getPrefs())
+                        : importedSettingsHavePreferenceChange(profile, settings.getPrefs());
+
+        boolean themeChange =
+                settings.getTheme() != null
+                        && settings.getTheme().getPlatformType() != PlatformType.ANDROID
+                        && importedSettingHasThemeChange(settings.getTheme());
+
+        // If in observation-only mode and the user would have been shown the snackbar solely
+        // due to a theme change (and not any preference change), record the observation action.
+        // Note that the return value at the bottom of this method checks for
+        // isThemeImportSnackbarEnabled; this block exists to ensure we record the action at the
+        // correct time and does not need a separate return statement.
+        if (isObservationOnly() && !prefChange && themeChange) {
+            recordAction(nonNtp, "ObservationOnly");
+        }
+
+        return prefChange || (isThemeImportSnackbarEnabled() && themeChange);
     }
 
     /**
+     * Checks whether preference values differ from local settings in a way that affects non-NTP
+     * pages. Note that this method only checks preference values, not theme settings (even though
+     * themes can also affect non-NTP pages via omnibox coloring). See {@link #shouldShowSnackbar}
+     * where both preference and theme changes are checked.
+     *
      * @param preferences The preferences to check.
-     * @return whether the user's current omnibox position is different from {@param preferences}.
+     * @return whether the user's preferences differ from {@code preferences} in a way that affects
+     *     non-NTP pages.
      */
-    private boolean importedSettingsHaveOmniboxChange(Map<String, Object> preferences) {
+    @VisibleForTesting
+    boolean importedSettingsAffectNonNtp(Map<String, Object> preferences) {
         PrefService localPrefs = LocalStatePrefs.get();
         if (localPrefs == null) {
             return false;
         }
 
-        @Nullable Object bottomOmniboxValue = preferences.get(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION);
-        if (bottomOmniboxValue != null
-                && bottomOmniboxValue instanceof Boolean bottomOmniboxBoolean) {
+        if (preferences.get(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION) instanceof Boolean bottomOmnibox) {
+            boolean localBottomOmnibox = localPrefs.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION);
             if (ChromeFeatureList.isEnabled(
                     ChromeFeatureList.CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
                 Log.i(
                         TAG,
-                        "importedSettingsHaveOmniboxChange, bottomOmniboxBoolean = "
-                                + bottomOmniboxBoolean
-                                + ", localPrefs.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION) = "
-                                + localPrefs.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION));
+                        "importedSettingsAffectNonNtp: bottomOmnibox=%s, localBottomOmnibox=%s",
+                        bottomOmnibox,
+                        localBottomOmnibox);
             }
-            return bottomOmniboxBoolean
-                    != localPrefs.getBoolean(Pref.IS_OMNIBOX_IN_BOTTOM_POSITION);
+            if (bottomOmnibox != localBottomOmnibox) {
+                return true;
+            }
         }
+
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.CROSS_DEVICE_PREF_TRACKER_EXTRA_LOGS)) {
-            Log.i(TAG, "importedSettingsHaveOmniboxChange, returning false at bottom of function");
+            Log.i(TAG, "importedSettingsAffectNonNtp, returning false at bottom of function");
         }
         return false;
     }
@@ -616,8 +1365,8 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
      * @param preferences The preferences to check.
      * @param userPrefs The user's current preferences.
      * @param key The key of the preference to check.
-     * @return whether the user's current settings are different from {@param preferences} for the
-     *     given {@param key}.
+     * @return whether the user's current settings are different from {@code preferences} for the
+     *     given {@code key}.
      */
     private boolean importedSettingHasPreferenceChange(
             Map<String, Object> preferences, PrefService userPrefs, String key) {
@@ -631,23 +1380,108 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
     }
 
     /**
-     * Applies the given {@param preferencesToApply}.
-     *
-     * @param profile The {@link Profile}.
-     * @param preferencesToApply The preferences to apply.
+     * @param candidateTheme The candidate remote theme to evaluate.
+     * @param currentTheme The current local theme to compare against.
+     * @return whether the candidate remote theme differs from the given local NTP theme.
      */
-    private void applySettings(Profile profile, Map<String, Object> preferencesToApply) {
-        applyUserPrefSettings(profile, preferencesToApply);
-        applyLocalStateSettings(preferencesToApply);
+    private boolean importedSettingHasThemeChange(
+            @Nullable NtpBackgroundDataBase candidateTheme,
+            @Nullable NtpBackgroundDataBase currentTheme) {
+        if (!isThemeFeatureEnabled() || candidateTheme == null) {
+            return false;
+        }
+        return !candidateTheme.hasSameThemeAndColor(currentTheme);
     }
 
     /**
-     * Applies the user pref settings from {@param preferencesToApply}.
+     * @param candidateTheme The candidate remote theme to evaluate.
+     * @return whether the candidate remote theme differs from the user's current local NTP theme.
+     */
+    private boolean importedSettingHasThemeChange(@Nullable NtpBackgroundDataBase candidateTheme) {
+        if (!isThemeFeatureEnabled() || candidateTheme == null) {
+            return false;
+        }
+        ensureNtpCustomizationConfigManagerInitialized();
+        @Nullable NtpBackgroundDataBase currentTheme =
+                NtpCustomizationConfigManager.getInstance().getNtpBackgroundData();
+        return importedSettingHasThemeChange(candidateTheme, currentTheme);
+    }
+
+    /**
+     * Applies the given {@param settingsToApply}.
+     *
+     * @param profile The {@link Profile}.
+     * @param settingsToApply The settings to apply.
+     * @param nonNtp Whether only settings that affect non-NTP pages should be applied.
+     */
+    private void applySettings(
+            Profile profile, SyncedSetupSettings settingsToApply, boolean nonNtp) {
+        Log.i(
+                TAG,
+                "applySettings: prefs=%s, theme=%s, nonNtp=%s",
+                settingsToApply.getPrefs().keySet(),
+                settingsToApply.getTheme(),
+                nonNtp);
+        if (!nonNtp) {
+            applyUserPrefSettings(profile, settingsToApply.getPrefs());
+        }
+        applyLocalStateSettings(settingsToApply.getPrefs());
+        if (settingsToApply.getTheme() != null) {
+            applyThemeSettings(settingsToApply.getTheme());
+        }
+    }
+
+    /**
+     * Applies {@param themeToApply} to the NTP customization manager and persists selection. If
+     * {@param themeToApply} is null, clears custom background data back to the default NTP theme.
+     */
+    @VisibleForTesting
+    void applyThemeSettings(@Nullable NtpBackgroundDataBase themeToApply) {
+        Log.i(
+                TAG,
+                "applyThemeSettings: themeToApply=%s, isThemeImportSnackbarEnabled=%s",
+                themeToApply,
+                isThemeImportSnackbarEnabled());
+        if (!isThemeImportSnackbarEnabled()) return;
+
+        ensureNtpCustomizationConfigManagerInitialized();
+        NtpCustomizationConfigManager configManager = NtpCustomizationConfigManager.getInstance();
+        if (themeToApply instanceof NtpBackgroundDataImageBase imageBase
+                && imageBase.getBitmap() == null) {
+            // If the bitmap is null (e.g. from CrossDeviceThemeTracker before downloading), do not
+            // write null to configManager. That would clobber the NTP background with null and
+            // break rendering. NtpSyncedThemeManager handles the asynchronous download and
+            // application of the image.
+            if (themeToApply.getPlatformType() == PlatformType.ANDROID) {
+                // On non-NTP pages, NewTabPage is not active to apply synced background
+                // updates. Trigger applying the cached synced theme and recreating the
+                // Activity.
+                configManager.maybeApplyBackgroundUpdateFromDeviceSync(mContext);
+            }
+            return;
+        }
+
+        configManager.onBackgroundDataChanged(mContext, themeToApply);
+        // Persist the user's selected background type so the imported theme survives app restarts.
+        if (themeToApply != null) {
+            configManager.maybeSaveUserSelectedBackgroundTypeToSharedPreference(mContext);
+        }
+        notifyApplyThemeChanges();
+    }
+
+    private void notifyApplyThemeChanges() {
+        NtpThemeStateProvider.getInstance().notifyApplyThemeChanges();
+    }
+
+    /**
+     * Applies the user pref settings from {@code preferencesToApply}.
      *
      * @param profile The {@link Profile}.
      * @param preferencesToApply The preferences to apply.
      */
     private void applyUserPrefSettings(Profile profile, Map<String, Object> preferencesToApply) {
+        if (!UserPrefs.areNativePrefsLoaded(profile)) return;
+
         PrefService userPrefs = UserPrefs.get(profile);
         if (userPrefs == null) return;
 
@@ -677,7 +1511,7 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
     }
 
     /**
-     * Applies the local state settings from {@param preferencesToApply}.
+     * Applies the local state settings from {@code preferencesToApply}.
      *
      * <p>NOTE: currently, the ONLY local state setting is the omnibox position setting. Refactoring
      * will be required if more local state settings are added in the future.
@@ -723,34 +1557,102 @@ public class CrossDeviceSettingImporter implements TopResumedActivityChangedObse
         return res;
     }
 
-    /** Logs UMA with suffix {@param suffix} (omnibox-specific if {@param onlyOmniboxPosition}) */
-    private void recordAction(boolean onlyOmniboxPosition, String suffix) {
+    /**
+     * Retrieves the candidate theme from the best-match remote device (e.g. the template device or
+     * most recently active synced device) via {@link CrossDeviceThemeTracker}.
+     */
+    @VisibleForTesting
+    @Nullable NtpBackgroundDataBase getThemeFromRemoteDevice(
+            Profile profile, CrossDevicePrefTracker tracker) {
+        if (!isThemeFeatureEnabled()) {
+            return null;
+        }
+        @Nullable CrossDeviceThemeTracker themeTracker =
+                CrossDeviceThemeTracker.getForProfile(profile);
+        if (themeTracker == null) {
+            return null;
+        }
+        @Nullable String bestMatchGuid =
+                SyncedSetUpUtilsBridge.getBestMatchDeviceGuid(tracker, profile);
+        return themeTracker.getThemeForDeviceGuid(mContext, bestMatchGuid);
+    }
+
+    /**
+     * Logs UMA with suffix {@param suffix} (if {@param nonNtp}, adds a suffix specifying that we
+     * are only working with preferences that affect non-NTP pages).
+     */
+    private void recordAction(boolean nonNtp, String suffix) {
         StringBuilder action = new StringBuilder("Android.CrossDeviceSettingImport");
-        if (onlyOmniboxPosition) {
-            action.append(".OmniboxPosition");
+        if (nonNtp) {
+            action.append(".NonNtp");
         }
         action.append('.');
         action.append(suffix);
         RecordUserAction.record(action.toString());
     }
 
+    @VisibleForTesting
+    static final String CROSS_DEVICE_SETTING_IMPORT_OUTCOME_HISTOGRAM =
+            "Sync.CrossDeviceSettingImportOutcome";
+
     /** Logs outcome of cross device setting import (reports showing the feature, or why not. */
     private static void recordOutcome(@CrossDeviceSettingImportOutcome int value) {
         RecordHistogram.recordEnumeratedHistogram(
-                "Sync.CrossDeviceSettingImportOutcome",
+                CROSS_DEVICE_SETTING_IMPORT_OUTCOME_HISTOGRAM,
                 value,
                 CrossDeviceSettingImportOutcome.NUM_ENTRIES);
     }
 
-    /** Destroys the {@link CrossDeviceSettingImporter}. */
+    /**
+     * Updates pending snackbar state when either:
+     *
+     * <ol>
+     *   <li>The active {@link Snackbar} is dismissed without its action button being clicked
+     *       ({@link SnackbarManager.SnackbarController#onDismissNoAction}), or
+     *   <li>This {@link CrossDeviceSettingImporter} is destroyed ({@link #destroy()}).
+     * </ol>
+     *
+     * <p>Why both events share this handler: during an {@link Activity} termination or recreation,
+     * {@link SnackbarManager} (which dismisses active snackbars during {@code Activity#onStop}) and
+     * {@link ActivityLifecycleDispatcher} (which calls {@link #destroy()} on this importer during
+     * {@code Activity#onDestroy}) may fire in either order—or {@link #destroy()} may run while a
+     * snackbar is still queued behind a modal dialog before {@link SnackbarManager} ever shows it.
+     *
+     * <ul>
+     *   <li>If the {@link Activity} is terminating for a configuration change or {@link
+     *       Activity#recreate()} ({@link #isActivityTerminatingForConfigurationChange()}),
+     *       whichever caller runs first promotes {@link #mActivePendingSnackbar} to static {@link
+     *       #sPendingSnackbar} and clears {@link #mActivePendingSnackbar}. The second caller sees
+     *       {@code mActivePendingSnackbar == null} and is a safe no-op.
+     *   <li>If the {@link Activity} is <em>not</em> terminating for a configuration change (normal
+     *       snackbar timeout dismissal or normal non-recreate {@link Activity} destruction), both
+     *       {@link #mActivePendingSnackbar} and any task-matching {@link #sPendingSnackbar} are
+     *       cleared.
+     * </ul>
+     */
+    private void handleSnackbarDismissOrImporterDestroy() {
+        if (isActivityTerminatingForConfigurationChange()) {
+            if (mActivePendingSnackbar != null) {
+                setPendingSnackbar(mActivePendingSnackbar);
+            }
+        } else if (sPendingSnackbar != null && matchesCurrentTask(sPendingSnackbar.taskId)) {
+            setPendingSnackbar(null);
+        }
+        mActivePendingSnackbar = null;
+    }
+
+    /** Destroys this {@link CrossDeviceSettingImporter} and cleans up its observers. */
     public void destroy() {
+        handleSnackbarDismissOrImporterDestroy();
         mActivityLifecycleDispatcher.unregister(this);
         mActivityTabSupplier.removeObserver(mTabChangeCallback);
         if (mObservedTab != null) {
             mObservedTab.removeObserver(mTabObserver);
             mObservedTab = null;
         }
-        stopObservingTracker();
         stopObservingLocalState();
+        stopObservingPrefTracker();
+        stopObservingThemeTracker();
+        stopObservingModalDialogManager();
     }
 }

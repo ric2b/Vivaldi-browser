@@ -97,18 +97,32 @@ void FrameHandler::DisableStaticInjection(
 }
 
 void FrameHandler::DidCreateNewDocument() {
-  // Unretained is safe because cosmetic_filter_ cancels all callbacks when
-  // destroyed.
-  if (injection_helper_) {
-    injection_helper_->GetInjections(
-        render_frame()->GetWebFrame()->GetDocument().Url(),
-        base::BindOnce(&FrameHandler::OnInjectionsReceived,
-                       base::Unretained(this)));
-  }
-
   last_run_time_.reset();
   pending_injections_.reset();
   injected_static_scripts_.clear();
+  retried_injection_request_ = false;
+
+  RequestInjections();
+}
+
+// The broker is swapped when a document commits, so bind a fresh pipe here.
+void FrameHandler::RequestInjections() {
+  if (!render_frame()) {
+    return;
+  }
+  if (!vivaldi::IsVivaldiRunning() && !vivaldi::ForcedVivaldiRunning()) {
+    return;
+  }
+
+  injection_helper_.reset();
+  render_frame()->GetBrowserInterfaceBroker().GetInterface(
+      injection_helper_.BindNewPipeAndPassReceiver());
+
+  // Unretained is safe because the receiver is reset when this is destroyed.
+  injection_helper_->GetInjections(
+      render_frame()->GetWebFrame()->GetDocument().Url(),
+      base::BindOnce(&FrameHandler::OnInjectionsReceived,
+                     base::Unretained(this)));
 }
 
 void FrameHandler::OnInjectionsReceived(
@@ -203,6 +217,13 @@ void FrameHandler::InjectScriptsForRunTime(mojom::ItemRunTime run_time) {
   }
 
   last_run_time_ = run_time;
+
+  // The first request is lost if the broker was swapped. Ask again once.
+  if (!pending_injections_ && !retried_injection_request_) {
+    retried_injection_request_ = true;
+    RequestInjections();
+  }
+
   InjectPendingScripts();
 }
 
@@ -266,7 +287,7 @@ void FrameHandler::InjectJS(const std::string& key,
       blink::mojom::LoadEventBlockingOption::kBlock, {},
       blink::BackForwardCacheAware::kPossiblyDisallow,
       blink::mojom::WantResultOption::kNoResult,
-      blink::mojom::PromiseResultOption::kDoNotWait);
+      blink::mojom::PromiseResultOption::kDoNotWait, "");
 }
 
 void FrameHandler::InjectPendingScripts() {
@@ -281,8 +302,11 @@ void FrameHandler::InjectPendingScripts() {
           [this](const mojom::EnabledStaticInjectionPtr& static_injection) {
             const StaticInjectionItem* injection_item =
                 Manager::GetInstance().GetInjectionItem(static_injection->key);
-            if (!injection_item)
-              return true;
+            // The static content can still be on its way in a new renderer.
+            // Keep the injection queued rather than dropping it.
+            if (!injection_item) {
+              return false;
+            }
             if (injection_item->metadata.run_time > last_run_time_.value())
               return false;
             InjectScript(

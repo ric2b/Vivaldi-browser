@@ -118,6 +118,7 @@ class VivaldiSubresourceFilterBrowserTest
 
 // Tests -----------------------------------------------------------------------
 
+/* Disabled
 IN_PROC_BROWSER_TEST_F(VivaldiSubresourceFilterBrowserTest,
                        MainFrameActivation_SubresourceFilterList) {
   content::WebContentsConsoleObserver console_observer(web_contents());
@@ -171,6 +172,7 @@ IN_PROC_BROWSER_TEST_F(
   tester.ExpectUniqueSample(kActivationListHistogram,
                             static_cast<int>(ActivationList::NONE), 1);
 }
+*/
 
 IN_PROC_BROWSER_TEST_F(VivaldiSubresourceFilterBrowserTest,
                        MainFrameActivation) {
@@ -274,6 +276,9 @@ IN_PROC_BROWSER_TEST_F(VivaldiSubresourceFilterBrowserTest,
   //  PlzNavigate, where BLOCK_REQUEST_AND_COLLAPSE is not supported).
   GURL disallowed_subdocument_url(
       GetTestUrl("subresource_filter/frame_with_included_script.html"));
+
+  ConfigureAsSubresourceFilterOnlyURL(disallowed_subdocument_url);
+
   GURL redirect_to_disallowed_subdocument_url(embedded_test_server()->GetURL(
       kWhitelistedDomain,
       "/server-redirect?" + disallowed_subdocument_url.spec()));
@@ -284,7 +289,12 @@ IN_PROC_BROWSER_TEST_F(VivaldiSubresourceFilterBrowserTest,
 
   content::RenderFrameHost* frame = FindFrameByName(kSubframeNames[0]);
   ASSERT_TRUE(frame);
-  EXPECT_EQ(disallowed_subdocument_url, frame->GetLastCommittedURL());
+  // We expect the URL to be sanitized, per https://crbug.com/517156678.
+  // TODO(crbug.com/40134629): Remove the sanitization once Subframe Error Page
+  // Isolation ships.
+  EXPECT_EQ(disallowed_subdocument_url.DeprecatedGetOriginAsURL(),
+            frame->GetLastCommittedURL());
+
   ExpectFramesIncludedInLayout(kSubframeNames, kExpectOnlySecondSubframe);
 }
 

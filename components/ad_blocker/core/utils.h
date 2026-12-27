@@ -5,11 +5,12 @@
 
 #include "base/files/file_path.h"
 
-#include "components/ad_blocker/public/core/adblock_types.h"
-
 namespace adblock_filter {
-base::FilePath::StringType GetRulesFolderName();
-base::FilePath::StringType GetGroupFolderName(RuleGroup group);
-}  // namespace adblock_filter
+base::FilePath::StringViewType GetAdBlockerFolderName();
 
+void MigrateRuleFilesFromDeprecatedFolders(
+    base::FilePath adblocker_path,
+    base::FilePath::StringViewType index_name,
+    bool clear_compiled_rules);
+}  // namespace adblock_filter
 #endif  // COMPONENTS_AD_BLOCKER_CORE_UTILS_H_

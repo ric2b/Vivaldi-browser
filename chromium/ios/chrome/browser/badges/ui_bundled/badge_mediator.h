@@ -15,6 +15,13 @@
 class OverlayPresenter;
 class WebStateList;
 
+// Vivaldi
+// Receives the Vivaldi Reader Mode state for the active tab.
+@protocol VivaldiReaderModeStateConsumer <NSObject>
+- (void)updateVivaldiReaderModeActive:(BOOL)active;
+@end
+// End Vivaldi
+
 // A mediator object that updates the consumer when the state of badges changes.
 @interface BadgeMediator : NSObject <BadgeDelegate>
 
@@ -26,6 +33,12 @@ class WebStateList;
 // The consumer being set up by this mediator.  Setting to a new value updates
 // the new consumer.
 @property(nonatomic, weak) id<BadgeConsumer> consumer;
+
+// Vivaldi
+// Consumer for the active tab's Vivaldi Reader Mode state.
+@property(nonatomic, weak) id<VivaldiReaderModeStateConsumer>
+    vivaldiReaderModeStateConsumer;
+// End Vivaldi
 
 // Whether this badge mediator is active or not. This is used to become delegate
 // or not for the BadgeTabHelper.

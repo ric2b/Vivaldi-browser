@@ -16,79 +16,18 @@ limitations under the License.
 #ifndef LITERT_TENSOR_BACKENDS_XNNPACK_ARITHMETIC_H_
 #define LITERT_TENSOR_BACKENDS_XNNPACK_ARITHMETIC_H_
 
-#include <cstddef>
-#include <cstdint>
-#include <memory>
-#include <vector>
-
-#include "include/xnnpack.h"
-#include "absl/container/flat_hash_map.h"
-#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
-#include "absl/status/statusor.h"
 #include "litert/tensor/arithmetic_graph.h"
-#include "litert/tensor/buffer.h"
-#include "litert/tensor/datatypes.h"
+#include "litert/tensor/backends/xnnpack/conversion.h"
 #include "litert/tensor/internal/graph.h"
 #include "litert/tensor/internal/mixin.h"
-#include "litert/tensor/internal/type_id.h"
-
-struct xnn_subgraph;
 
 namespace litert::tensor {
 
 // Tag to identify the XNNPACK mixin.
 struct XnnpackMixinTag {};
 
-struct XnnpackValue {
-  graph::TensorInformation info;
-  uint32_t id = XNN_INVALID_VALUE_ID;
-  uint32_t flags = 0;
-  LockedBufferSpan<const std::byte> data =
-      LockedBufferSpan<const std::byte>::Empty();
-};
-
-class XnnpackGraph;
-class TensorHandle;
-
-// Context for building an XNNPACK subgraph.
-class XnnpackBuildContext {
- public:
-  explicit XnnpackBuildContext(
-      std::vector<TensorHandle> outputs,
-      absl::flat_hash_map<graph::Tensor, uint32_t> external_ids = {});
-  ~XnnpackBuildContext();
-  absl::Status Init();
-  absl::StatusOr<std::unique_ptr<XnnpackGraph>> Finalize();
-  // Defines a tensor in the XNNPACK subgraph.
-  absl::StatusOr<uint32_t> DefineValue(const graph::Tensor& tensor);
-  // Returns the XNNPACK subgraph.
-  ::xnn_subgraph* subgraph();
-
- private:
-  xnn_subgraph* subgraph_ = nullptr;
-  std::vector<graph::Tensor> outputs_;
-  std::vector<XnnpackValue> values_;
-  absl::flat_hash_map<graph::Tensor, size_t> tensor_index_;
-  absl::flat_hash_set<graph::Tensor> external_outputs_;
-  absl::flat_hash_map<graph::Tensor, uint32_t> external_ids_;
-  std::vector<std::vector<float>> dequantized_buffers_;
-  std::vector<std::vector<fp16_t>> fp16_buffers_;
-
-  friend absl::StatusOr<std::unique_ptr<XnnpackGraph>> BuildXnnpackGraph(
-      std::vector<TensorHandle> outputs);
-};
-
-// Base class for XNNPACK operations.
-class XnnpackOperation : public graph::BackendExtension {
- public:
-  internal::TypeId GetTypeId() const override {
-    return internal::TypeId::Get<XnnpackOperation>();
-  }
-  // Converts the operation to XNNPACK.
-  virtual absl::Status ToXnnpack(const graph::Operation& op,
-                                 XnnpackBuildContext& ctx) const = 0;
-};
+class ExternalBuffer;
 
 namespace graph {
 
@@ -242,6 +181,13 @@ class OpMixin<CosOperation, XnnpackMixinTag> : public XnnpackOperation {
 
 template <>
 class OpMixin<CastOperation, XnnpackMixinTag> : public XnnpackOperation {
+ public:
+  absl::Status ToXnnpack(const graph::Operation& op,
+                         XnnpackBuildContext& ctx) const override;
+};
+
+template <>
+class OpMixin<DequantizeOperation, XnnpackMixinTag> : public XnnpackOperation {
  public:
   absl::Status ToXnnpack(const graph::Operation& op,
                          XnnpackBuildContext& ctx) const override;

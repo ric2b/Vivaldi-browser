@@ -11,20 +11,24 @@
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/browser/devtools/devtools_browser_context_manager.h"
 #include "chrome/browser/profiles/profile_manager.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/webui_url_constants.h"
+#include "components/webapps/isolated_web_apps/scheme.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/url_constants.h"
 #include "content/public/common/url_utils.h"
+#include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace {
@@ -33,12 +37,7 @@ NavigateParams CreateNavigateParams(Profile* profile,
                                     ui::PageTransition transition,
                                     bool new_window,
                                     bool background,
-                                    BrowserWindowInterface* bwi) {
-  Browser* browser = nullptr;
-  if (!new_window && bwi) {
-    browser = bwi->GetBrowserForMigrationOnly();
-  }
-
+                                    BrowserWindowInterface* browser) {
   DCHECK(new_window || browser);
   NavigateParams params(profile, url, transition);
   if (new_window) {
@@ -174,6 +173,16 @@ protocol::Response TargetHandler::CreateTarget(
         "Navigating to a URL with a privileged scheme is not allowed");
   }
 
+  // Isolated Web Apps must be opened at their start_url with the requested URL
+  // routed via launchQueue. `windows.create` enforces this and
+  // `tabs.create`/`tabs.update`/`tabs.duplicate` reject `isolated-app://`
+  // outright; do the same here so an untrusted `chrome.debugger` client cannot
+  // deep-link an installed IWA to an arbitrary path.
+  if (!is_trusted_ && inner_url.SchemeIs(webapps::kIsolatedAppScheme)) {
+    return protocol::Response::ServerError(
+        "Navigating to an isolated-app:// URL is not allowed");
+  }
+
   if (!may_read_local_files_ && inner_url.SchemeIsFile()) {
     return protocol::Response::ServerError(
         "Creating a target with a local URL is not allowed");
@@ -242,8 +251,7 @@ protocol::Response TargetHandler::CreateTarget(
     } else if (*window_state == protocol::Target::WindowStateEnum::Maximized) {
       params.browser->GetWindow()->Maximize();
     } else if (*window_state == protocol::Target::WindowStateEnum::Fullscreen) {
-      params.browser->GetFeatures()
-          .exclusive_access_manager()
+      ExclusiveAccessManager::From(params.browser)
           ->fullscreen_controller()
           ->ToggleBrowserFullscreenMode(/*user_initiated=*/false);
     } else {

@@ -140,8 +140,6 @@ class CORE_EXPORT LayoutBlock : public LayoutBox {
   void AddChild(LayoutObject* new_child,
                 LayoutObject* before_child = nullptr) override;
 
-  void RemovePositionedObjects(LayoutObject*);
-
   void AddSvgTextDescendant(LayoutSVGText& svg_text);
   void RemoveSvgTextDescendant(LayoutSVGText& svg_text);
 
@@ -159,8 +157,6 @@ class CORE_EXPORT LayoutBlock : public LayoutBox {
 
   LayoutBox* CreateAnonymousBoxWithSameTypeAs(
       const LayoutObject* parent) const override;
-
-  RecalcScrollableOverflowResult RecalcScrollableOverflow() override;
 
   void RecalcVisualOverflow() override;
 
@@ -185,7 +181,7 @@ class CORE_EXPORT LayoutBlock : public LayoutBox {
   LayoutBlockFlow* NearestInnerBlockWithFirstLine();
 
  protected:
-  void WillBeDestroyed() override;
+  void WillBeDestroyed(const ComputedStyle*) override;
 
  public:
   void Paint(const PaintInfo&) const override;
@@ -200,6 +196,7 @@ class CORE_EXPORT LayoutBlock : public LayoutBox {
  protected:
   void StyleDidChange(StyleDifference,
                       const ComputedStyle* old_style,
+                      const ComputedStyle& new_style,
                       const StyleChangeContext&) override;
   bool RespectsCSSOverflow() const override;
 

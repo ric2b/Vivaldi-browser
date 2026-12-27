@@ -75,6 +75,7 @@
 #include "net/http/http_connection_info.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "services/network/public/cpp/connection_allowlist.h"
 #include "services/network/public/cpp/constants.h"
 #include "services/network/public/cpp/content_security_policy/csp_context.h"
 #include "services/network/public/mojom/blocked_by_response_reason.mojom-shared.h"
@@ -100,8 +101,13 @@
 #include "content/browser/android/navigation_handle_proxy.h"
 #endif
 
+namespace blink {
+struct NavigationDownloadPolicy;
+}  // namespace blink
+
 namespace network {
 struct IntegrityPolicy;
+class ResourceRequestBody;
 struct URLLoaderCompletionStatus;
 }  // namespace network
 
@@ -115,6 +121,7 @@ class AgentClusterKey;
 class CrossOriginEmbedderPolicyReporter;
 class FrameTreeNode;
 class InitiatorNavigationStateImpl;
+class NavigationFastFetchManager;
 class NavigationUIData;
 class NavigationURLLoader;
 class NavigatorDelegate;
@@ -123,7 +130,8 @@ class PrerenderHostRegistry;
 class RenderFrameHostCSPContext;
 class ServiceWorkerMainResourceHandle;
 class SubframeHistoryNavigationThrottle;
-class NavigationFastFetchManager;
+
+enum class ErrorPageProcess;
 
 // The primary implementation of NavigationHandle.
 //
@@ -138,7 +146,8 @@ class CONTENT_EXPORT NavigationRequest
       private RenderProcessHostObserver,
       private network::mojom::TrustTokenAccessObserver,
       private network::mojom::SharedDictionaryAccessObserver,
-      public network::mojom::DeviceBoundSessionAccessObserver {
+      public network::mojom::DeviceBoundSessionAccessObserver,
+      public PolicyContainerHost::Client {
  public:
   // Keeps track of the various stages of a NavigationRequest.
   // To see what state transitions are allowed, see |SetState|.
@@ -267,9 +276,7 @@ class CONTENT_EXPORT NavigationRequest
       bool is_form_submission,
       std::unique_ptr<NavigationUIData> navigation_ui_data,
       EmbedderIsolationInfo::Mode embedder_isolation_mode,
-      bool is_embedder_initiated_fenced_frame_navigation = false,
-      std::optional<std::u16string> embedder_shared_storage_context =
-          std::nullopt);
+      bool is_embedder_initiated_fenced_frame_navigation = false);
 
   // Creates a request for either a browser-initiated navigation or a
   // renderer-initiated navigation. Normally, renderer-initiated navigations
@@ -304,9 +311,7 @@ class CONTENT_EXPORT NavigationRequest
       EmbedderIsolationInfo::Mode embedder_isolation_mode,
       bool is_embedder_initiated_fenced_frame_navigation = false,
       bool is_container_initiated = false,
-      bool has_rel_opener = false,
-      std::optional<std::u16string> embedder_shared_storage_context =
-          std::nullopt);
+      bool has_rel_opener = false);
 
   // Creates a request for a renderer-initiated navigation.
   static std::unique_ptr<NavigationRequest> CreateRendererInitiated(
@@ -413,6 +418,7 @@ class CONTENT_EXPORT NavigationRequest
   const NavigationHandleTiming& GetNavigationHandleTiming() override;
   bool IsPost() override;
   std::string GetRequestMethod() override;
+  scoped_refptr<network::ResourceRequestBody> GetPostData() const override;
   const blink::mojom::Referrer& GetReferrer() override;
   void SetReferrer(blink::mojom::ReferrerPtr referrer) override;
   bool HasUserGesture() override;
@@ -446,6 +452,8 @@ class CONTENT_EXPORT NavigationRequest
   const blink::mojom::LCPCriticalPathPredictorNavigationTimeHintPtr&
   GetLCPPNavigationHint() override;
   const net::HttpResponseHeaders* GetResponseHeaders() override;
+  network::mojom::DeviceBoundSessionUsage GetDeviceBoundSessionUsage()
+      const override;
   const network::mojom::DeclarativePerformanceObserverPolicy*
   GetDeclarativePerformanceObserverPolicy() override;
   net::HttpConnectionInfo GetConnectionInfo() override;
@@ -475,6 +483,7 @@ class CONTENT_EXPORT NavigationRequest
   const std::string& GetHrefTranslate() override;
   const std::optional<blink::LocalFrameToken>& GetInitiatorFrameToken()
       override;
+  const std::string& GetScriptInjectorHost() const override;
   ChildProcessId GetInitiatorProcessId() override;
   const std::optional<url::Origin>& GetInitiatorOrigin() override;
   const std::optional<GURL>& GetInitiatorBaseUrl() override;
@@ -520,14 +529,18 @@ class CONTENT_EXPORT NavigationRequest
       override;
   BeforeUnloadExecutionMode GetBeforeUnloadExecutionMode() const override;
   void SetIsAdTagged() override;
+  void SetIsAdTaggedByHostFilter() override;
   std::optional<NavigationDiscardReason> GetNavigationDiscardReason() override;
   // NOTE: Read function comments in NavigationHandle before use!
   std::optional<url::Origin> GetOriginToCommit() override;
   bool NeedsUrlLoader() override;
   bool IsInitialWebUINavigation() override;
+  void SetBypassRedirectChecksForNextRedirect(bool bypass) override;
+  bool ConsumeBypassRedirectChecksForNextRedirect() override;
   bool IsPageActivation() const override;
   bool IsNavigatingFromInitialEmptyDocument() const override;
   bool IsBlockedByConnectionAllowlist() const override;
+  bool IsAdTaggedByHostFilter() const override;
 
   bool VivaldiIsFromTrustedEvent() override;
 
@@ -949,6 +962,11 @@ class CONTENT_EXPORT NavigationRequest
 
   void SetRequiredCSP(network::mojom::ContentSecurityPolicyPtr csp);
   network::mojom::ContentSecurityPolicyPtr TakeRequiredCSP();
+
+  // Moves out the required Connection-Allowlist computed for this navigation
+  // (Connection-Allowlist embedded enforcement). Stored on the
+  // RenderFrameHost at commit so child frames can inherit it.
+  std::optional<network::ConnectionAllowlist> TakeRequiredConnectionAllowlist();
 
   bool is_credentialless() const { return is_credentialless_; }
 
@@ -1452,24 +1470,7 @@ class CONTENT_EXPORT NavigationRequest
     return std::move(web_ui_);
   }
 
-  bool shared_storage_writable_eligible() const {
-    return shared_storage_writable_eligible_;
-  }
-
-  enum ErrorPageProcess {
-    kNotErrorPage,
-    kPostCommitErrorPage,
-    kCurrentProcess,
-    kDestinationProcess,
-    kIsolatedProcess
-  };
-  // Helper to determine whether a navigation is committing an error page and
-  // should stay in the current process (kCurrentProcess), the destination
-  // URL's process (kDestinationProcess), an isolated process
-  // (kIsolatedProcess), or is a post-commit error page that does not have any
-  // specific process requirements and goes through the "normal navigation"
-  // path. Returns kNotErrorPage if the navigation is not an error page
-  // navigation.
+  // Helper to determine a navigation's process requirements.
   ErrorPageProcess ComputeErrorPageProcess();
 
   // This describes the reason for performing an early RenderFrameHost swap, if
@@ -1579,7 +1580,21 @@ class CONTENT_EXPORT NavigationRequest
                                  : -1;
   }
 
-  bool is_ad_tagged() const { return is_ad_tagged_; }
+  // Keeps track of the ad tagging status of a NavigationRequest.
+  enum class AdStatus {
+    // The navigation is not tagged as an ad.
+    kNone = 0,
+    // The navigation is tagged as an ad (e.g., from an ad frame, created by ad
+    // script, etc.),
+    // but did not match an ad filter anchored to the domain/host.
+    kAdTagged = 1,
+    // The navigation is tagged as an ad AND matched an ad filter anchored to
+    // the domain/host.
+    kAdTaggedByHostFilter = 2,
+    kMaxValue = kAdTaggedByHostFilter,
+  };
+
+  bool is_ad_tagged() const { return ad_status_ != AdStatus::kNone; }
 
   const GURL& original_url() const { return original_url_; }
 
@@ -1895,6 +1910,59 @@ class CONTENT_EXPORT NavigationRequest
     before_unload_execution_mode_ = mode;
   }
 
+  // Returns the NetworkIsolationKey for the Renderer-Accessible HTTP Cache if
+  // this navigation qualifies to access the shared cache from the renderer
+  // process, or std::nullopt otherwise.
+  //
+  // For security and isolation, this checks that the storage partition supports
+  // the renderer-accessible HTTP cache, that the partition is not in-memory,
+  // that the document is not sandboxed, guest, fenced, PDF, cross-origin
+  // isolated, or origin-keyed agent clustered, and that the NetworkIsolationKey
+  // is not transient.
+  std::optional<net::NetworkIsolationKey>
+  GetNetworkIsolationKeyForRendererAccessibleHttpCache();
+
+  void set_site_info_for_testing(const SiteInfo& site_info) {
+    site_info_ = site_info;
+  }
+  const SiteInfo& site_info_for_testing() const { return site_info_; }
+  void set_isolation_info_for_testing(
+      const net::IsolationInfo& isolation_info) {
+    isolation_info_ = isolation_info;
+  }
+
+  // Returns a token that will be used to retrieve the InitiatorNavigationState
+  // of the document created by this navigation at commit time (if any). Note
+  // that this does not identify the initiator of this navigation.
+  const blink::InitiatorStateToken& initiator_state_token_to_commit() const {
+    return initiator_state_token_to_commit_;
+  }
+
+  // Returns true if this navigation is for a subframe inside an ancestor ad
+  // frame tree that has site-keyed OAC status by default, and this navigation's
+  // origin is same-site to that ancestor ad frame.
+  bool HasSameSiteAdAncestor();
+
+  // Allows tests to regenerate the download policy, which normally is computed
+  // in the constructor.
+  void ComputeDownloadPolicyForTesting();
+
+  // Allows tests to read and modify the download policy.
+  blink::NavigationDownloadPolicy& download_policy_for_testing() {
+    return download_policy();
+  }
+
+  // Returns the `StoragePartition` corresponding to the current navigation
+  // request.
+  //
+  // During navigation loading, this represents the partition where the active
+  // request is loaded (and where the document will commit, absent further
+  // redirects):
+  // - Initialized when the initial request starts in `StartNavigation()`
+  //   (`state_ >= WILL_START_REQUEST`). Must not be called before then.
+  // - Updated upon each server redirect.
+  StoragePartition* GetTargetStoragePartition() const;
+
  private:
   friend class NavigationRequestTest;
   FRIEND_TEST_ALL_PREFIXES(NavigationRequestTest, SanitizeRedirectsForCommit);
@@ -1944,9 +2012,7 @@ class CONTENT_EXPORT NavigationRequest
           renderer_ignore_duplicate_navigation_listener = mojo::NullReceiver(),
       mojo::PendingReceiver<
           blink::mojom::NavigationResumeDeferredCommitListener>
-          deferred_commit_resume_listener = mojo::NullReceiver(),
-      std::optional<std::u16string> embedder_shared_storage_context =
-          std::nullopt);
+          deferred_commit_resume_listener = mojo::NullReceiver());
 
   // Checks if this navigation may activate a prerendered page. If it's
   // possible, schedules to start running CommitDeferringConditions for
@@ -2216,6 +2282,38 @@ class CONTENT_EXPORT NavigationRequest
   };
   CSPEmbeddedEnforcementResult CheckCSPEmbeddedEnforcement();
 
+  // Connection-Allowlist embedded enforcement: the embedder of a frame may use
+  // the `connectionallowlist` attribute to require that the framed document is
+  // subject to a Connection-Allowlist at least as strict as the required one.
+  // The framed document opts in either by serving an `Allow-Connection-
+  // Allowlist-From` response header that names the embedder (or `*`), or by
+  // delivering its own Connection-Allowlist that subsumes the required one.
+  // Framed documents that do neither are blocked. This mirrors CSP embedded
+  // enforcement. See https://github.com/WICG/connection-allowlists/issues/1.
+  //
+  // SetupConnectionAllowlistEmbeddedEnforcement() snapshots the frame's
+  // `connectionallowlist` attribute (parsed in the renderer) and combines it
+  // with the parent's required allowlist (never loosening it).
+  // CheckConnectionAllowlistEmbeddedEnforcement() inspects the response,
+  // resolves the deferred `response-origin` token against the framed origin,
+  // and decides whether the required allowlist may be enforced on the frame
+  // (possibly blocking it).
+  void SetupConnectionAllowlistEmbeddedEnforcement();
+
+  // Records `feature` against the embedder, which is the document that asserted
+  // (or inherited) the Connection-Allowlist requirement. The framed document
+  // may be blocked and never commit, so the parent is the only frame reliably
+  // available to attribute usage to.
+  void LogConnectionAllowlistEmbeddedEnforcementUseCounter(
+      blink::mojom::WebFeature feature);
+
+  enum class ConnectionAllowlistEmbeddedEnforcementResult {
+    ALLOW_RESPONSE,
+    BLOCK_RESPONSE,
+  };
+  ConnectionAllowlistEmbeddedEnforcementResult
+  CheckConnectionAllowlistEmbeddedEnforcement();
+
   // Called before a commit. Updates the history index and length held in
   // CommitNavigationParams. This is used to update this shared state with the
   // renderer process.
@@ -2223,7 +2321,12 @@ class CONTENT_EXPORT NavigationRequest
 
   // Helper method to sanitize URLs for redirects before the commit IPC is sent
   // to the renderer process. Must be called right before sending the IPC.
+  // `common_params` is needed for determining if it's an error page that
+  // requires sanitizing the final URL.
+  // TODO(crbug.com/40134629): Remove `common_params` once Subframe Error
+  // Pages are isolated.
   void SanitizeRedirectsForCommit(
+      blink::mojom::CommonNavigationParamsPtr& common_params,
       blink::mojom::CommitNavigationParamsPtr& commit_params);
 
   // The disconnect handler for the NavigationClient Mojo interface; used as a
@@ -2501,6 +2604,12 @@ class CONTENT_EXPORT NavigationRequest
   // response.
   void ComputePoliciesToCommitForError();
 
+  // PolicyContainerHost::Client:
+  void DidChangeReferrerPolicy(
+      network::mojom::ReferrerPolicy referrer_policy) final {}
+  void DidUpdateInitiatorStateToken(
+      const blink::InitiatorStateToken& new_initiator_state_token) final;
+
   // CHECK that transitioning from the current state to |state| valid. This
   // does nothing in non-debug builds.
   void CheckStateTransition(NavigationState state) const;
@@ -2537,6 +2646,14 @@ class CONTENT_EXPORT NavigationRequest
   // Whether a failed navigation should replace the current entry or not. Called
   // when an error page is about to be committed.
   bool ShouldReplaceCurrentEntryForFailedNavigation() const;
+
+  // Whether the initiator of this navigation should be allowed to observe that
+  // a same-URL navigation of the target frame was converted to a replacement.
+  // Used by ShouldReplaceCurrentEntryForSameUrlNavigation() and
+  // ShouldReplaceCurrentEntryForFailedNavigation() to ensure the replacement
+  // decision does not depend on the target frame's URL when the initiator is
+  // cross-origin to it.
+  bool InitiatorMayObserveSameUrlReplacement() const;
 
   // Calculates the origin that this NavigationRequest may commit. See also the
   // comment of GetOriginToCommit(). Performs calculation without information
@@ -2620,7 +2737,10 @@ class CONTENT_EXPORT NavigationRequest
   bool ShouldAddDeviceBoundSessionObserver();
 
   // Returns the `StoragePartition` based on the config from the `site_info_`.
-  StoragePartition* GetStoragePartitionWithCurrentSiteInfo();
+  // TODO(crbug.com/565066826): Confirm the semantics of callers and migrate
+  // them to GetTargetStoragePartition() or appropriate StoragePartition
+  // getters.
+  StoragePartition* GetStoragePartitionWithCurrentSiteInfo() const;
 
   // Passes the response body contents to the original caller using the stored
   // callback once the body has been successfully read from its corresponding
@@ -2680,6 +2800,10 @@ class CONTENT_EXPORT NavigationRequest
   // eventually be replaced with the navigation timeline metrics.
   bool ShouldRecordNavigationTimelineUkm() const;
 
+  // Returns true if early navigation failure can be safely recorded without
+  // risking cross-StoragePartition information leakage.
+  bool CanRecordEarlyNavigationFailure() const;
+
   // Given the known destination origin, this updates the view transition state
   // and resources. Namely, it clears it if the view transition state and
   // resources were generated from a different origin with the given origin.
@@ -2695,6 +2819,11 @@ class CONTENT_EXPORT NavigationRequest
   void AddResourceTimingEntryForFailedSubframeNavigation(
       base::TimeTicks completion_time,
       blink::mojom::SubframeResourceLengthsPtr resource_lengths);
+
+  // Equivalent to HasUserGesture(), but not filtered out by
+  // NavigateFromFrameProxy(). This should not be exposed to the committed
+  // document: use HasUserGesture() for that.
+  bool HasUnfilteredUserGesture();
 
   // Returns the impl version of the |initiator_navigation_state_| stored
   // in this NavigationRequest.
@@ -2851,6 +2980,9 @@ class CONTENT_EXPORT NavigationRequest
 
   // The SiteInfo of this navigation, as obtained from
   // SiteInstanceImpl::ComputeSiteInfo().
+  // This reflects the navigation target frame's `StoragePartition` only after
+  // `StartNavigation()` (`state_ >= WILL_START_REQUEST`), and is updated upon
+  // redirects on `WillRedirectRequest()` (`WILL_REDIRECT_REQUEST`).
   SiteInfo site_info_;
 
   base::OnceClosure on_start_checks_complete_closure_;
@@ -3125,6 +3257,9 @@ class CONTENT_EXPORT NavigationRequest
   struct OriginRelatedState {
     int64_t item_sequence_number;
     int64_t document_sequence_number;
+    // The origin that was recorded when the FrameNavigationEntry was previously
+    // committed, if any. May be nullopt for entries that have never committed.
+    std::optional<url::Origin> committed_origin;
   };
   std::optional<OriginRelatedState> origin_related_state_;
 
@@ -3170,6 +3305,10 @@ class CONTENT_EXPORT NavigationRequest
   // initiated navigations which use `CreateBrowserInitiated()`.
   const bool was_opener_suppressed_ = false;
 
+  // Indicates whether the initiator is navigating its opener frame at the time
+  // of request creation.
+  bool is_opener_navigation_ = false;
+
   // This tracks a connection between the current pending entry and this
   // request, such that the pending entry can be discarded if no requests are
   // left referencing it.
@@ -3183,6 +3322,22 @@ class CONTENT_EXPORT NavigationRequest
   // Holds the required CSP for this navigation. This will be moved into
   // the RenderFrameHost at DidCommitNavigation time.
   network::mojom::ContentSecurityPolicyPtr required_csp_;
+
+  // Connection-Allowlist embedded enforcement state. `required_connection_-
+  // allowlist_` is the allowlist the embedder requires of this frame, computed
+  // at navigation start and (after the response) resolved + validated. It is
+  // moved into the RenderFrameHost at commit so child frames can inherit it.
+  // `enforce_required_connection_allowlist_` is set when the framed document
+  // opted into blanket enforcement, meaning the required allowlist should be
+  // installed as the frame's enforced allowlist at commit.
+  std::optional<network::ConnectionAllowlist> required_connection_allowlist_;
+  bool enforce_required_connection_allowlist_ = false;
+  // Whether `required_connection_allowlist_` came from this frame's
+  // `connectionallowlist` attribute (vs. inherited from the parent). Such a
+  // requirement must be validated against the parent's requirement only after
+  // its `response-origin` token is resolved, in
+  // CheckConnectionAllowlistEmbeddedEnforcement().
+  bool required_connection_allowlist_from_attribute_ = false;
 
   // Whether the document loaded by this navigation will be committed inside an
   // iframe credentialless. Documents loaded inside credentialless iframes get
@@ -3368,14 +3523,6 @@ class CONTENT_EXPORT NavigationRequest
   // frame properties will not be stored in the fenced frame root.
   std::optional<FencedFrameProperties> fenced_frame_properties_;
 
-  // For fenced frames, any contextual string that was written by the embedder
-  // via `blink::FencedFrameConfig::setSharedStorageContext()` to be later
-  // retrieved only inside an eligible shared storage worklet in the fenced
-  // frame via `sharedStorage.context`. absl:nullopt if this request is not for
-  // a fenced frame or if the context string wasn't set prior to this
-  // navigation.
-  std::optional<std::u16string> embedder_shared_storage_context_;
-
   // Prerender2:
   // The information about the reserved prerender host. This is used to pass
   // information about the reserved host including information required for
@@ -3395,15 +3542,6 @@ class CONTENT_EXPORT NavigationRequest
   // at RenderFrameHostImpl::must_be_replaced().
   bool force_new_compositor_ = false;
 
-  // Whether or not the original request (without considering redirects or
-  // permissions policy) opted-in to write to shared storage from response
-  // headers. See https://github.com/WICG/shared-storage#from-response-headers
-  bool shared_storage_writable_opted_in_ = false;
-
-  // Whether or not the current request is eligible to shared storage from
-  // response headers. See
-  // https://github.com/WICG/shared-storage#from-response-headers
-  bool shared_storage_writable_eligible_ = false;
 
   // A WeakPtr for the BindContext associated with the browser routing loader
   // factory for the committing document. This will be set in
@@ -3466,6 +3604,10 @@ class CONTENT_EXPORT NavigationRequest
   // Whether a Cookie header added to this request should not be overwritten by
   // the network service.
   bool allow_cookies_from_browser_ = false;
+
+  // Whether the next redirect should bypass redirect checks (authorized by a
+  // proxying URLLoaderFactory).
+  bool bypass_redirect_checks_for_next_redirect_ = false;
 
   // If the browser has asked the renderer to commit the navigation in a
   // speculative RenderFrameHost, but the renderer has not yet responded, a
@@ -3587,9 +3729,9 @@ class CONTENT_EXPORT NavigationRequest
   EarlyRenderFrameHostSwapType early_render_frame_host_swap_type_ =
       EarlyRenderFrameHostSwapType::kNone;
 
-  // Whether the embedder indicated this navigation is being used for
+  // Tracks whether the embedder indicated this navigation is being used for
   // advertising purposes.
-  bool is_ad_tagged_ = false;
+  AdStatus ad_status_ = AdStatus::kNone;
 
   // This is the origin to commit value calculated at request time for data: URL
   // navigations. It is stored so that the opaque origin nonce can be maintained
@@ -3724,6 +3866,13 @@ class CONTENT_EXPORT NavigationRequest
   // stopped before this timer is started (see: https://crbug.com/475716933).
   base::OneShotTimer async_before_unload_timeout_;
 
+  // The extra headers initially provided for this navigation request,
+  // initialized from `begin_params_->headers` prior to merging UA or Client
+  // Hints headers (which are merged into `begin_params_->headers` later during
+  // navigation). Used to strip extra headers on cross-origin redirects even if
+  // the pending NavigationEntry is discarded.
+  std::string initial_extra_headers_;
+
   // If true, any extra headers provided will be removed on a cross-origin
   // redirect.
   bool remove_extra_headers_on_cross_origin_redirect_ = false;
@@ -3761,7 +3910,30 @@ class CONTENT_EXPORT NavigationRequest
   // for this navigation, preventing duplicate recordings in the destructor.
   bool early_navigation_failure_recorded_ = false;
 
+  // A token that will be used to retrieve the InitiatorNavigationState of the
+  // document created by this navigation at commit time (if any). Note that this
+  // does not identify the initiator of this navigation. See
+  // `initiator_navigation_state` for this.
+  blink::InitiatorStateToken initiator_state_token_to_commit_;
+
   base::WeakPtrFactory<NavigationRequest> weak_factory_{this};
+};
+
+enum class ErrorPageProcess {
+  // Navigation is not an error page navigation.
+  kNotErrorPage,
+  // Post-commit error page that does not have any specific process requirements
+  // and goes through the "normal navigation" path.
+  kPostCommitErrorPage,
+  // Navigation is committing an error page and should stay in the current
+  // process.
+  kCurrentProcess,
+  // Navigation is committing an error page and should stay in the destination
+  // URL's process.
+  kDestinationProcess,
+  // Navigation is committing an error page and should stay in an isolated
+  // process.
+  kIsolatedProcess
 };
 
 }  // namespace content

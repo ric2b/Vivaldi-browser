@@ -145,10 +145,24 @@ static XNN_NO_SANITIZE_FUNCTION enum xnn_status create_spmm_path(
   // 4. An array of float or fp16 values storing all bias elements (group_output_channels) and non-zero kernel elements.
   //    All elements within non-zero block are assumed to be non-zero.
 
-  const size_t packed_weights_size =
-    num_nonzero_blocks * 2 * sizeof(int32_t) +
-    num_output_channel_blocks * sizeof(uint32_t) +
-    ((context->group_output_channels + num_nonzero_values) << log2_filter_element_size) + XNN_EXTRA_BYTES;
+  const size_t per_block_bytes = 2 * sizeof(int32_t);
+  size_t nonzero_blocks_bytes = 0;
+  size_t channel_blocks_bytes = 0;
+  size_t channels_and_values = 0;
+  size_t values_bytes = 0;
+  size_t packed_weights_size = 0;
+  if (!xnn_safe_mul(num_nonzero_blocks, per_block_bytes, &nonzero_blocks_bytes) ||
+      !xnn_safe_mul(num_output_channel_blocks, sizeof(uint32_t), &channel_blocks_bytes) ||
+      !xnn_safe_add(context->group_output_channels, num_nonzero_values, &channels_and_values) ||
+      !xnn_safe_mul(channels_and_values, (size_t) 1 << log2_filter_element_size, &values_bytes) ||
+      !xnn_safe_add(nonzero_blocks_bytes, channel_blocks_bytes, &packed_weights_size) ||
+      !xnn_safe_add(packed_weights_size, values_bytes, &packed_weights_size) ||
+      !xnn_safe_add(packed_weights_size, XNN_EXTRA_BYTES, &packed_weights_size)) {
+    xnn_log_error(
+      "failed to create %s operator: packed weights size overflows size_t",
+      xnn_operator_type_to_string(context->operator_type));
+    return xnn_status_invalid_parameter;
+  }
 
   convolution_op->packed_weights.pointer = xnn_allocate_simd_memory(packed_weights_size);
   if (convolution_op->packed_weights.pointer == NULL) {
@@ -957,6 +971,13 @@ static struct fingerprint_buffers generate_fingerprint_data(
   const size_t bias_size = params->group_output_channels * params->groups;
   const size_t bytes = (kernel_size + bias_size) * element_size + XNN_ALLOCATION_ALIGNMENT * 1;
   uint8_t* buffer = xnn_allocate_simd_memory(bytes);
+  if (!buffer) {
+    xnn_log_error(
+        "Could not allocate %zu bytes when generating convolution 2D NCHW "
+        "fingerprint data",
+        bytes);
+    return (struct fingerprint_buffers){0};
+  }
   fill_fingerprint_buffer(buffer, bytes);
   return (struct fingerprint_buffers){
       .data = buffer,
@@ -1016,6 +1037,10 @@ enum xnn_status xnn_fingerprint_convolution2d_nchw(
     return context.status;
   }
   const struct fingerprint_buffers data = generate_fingerprint_data(variant, &params);
+  if (!data.data) {
+    finalize_fingerprint_context(&context);
+    return xnn_status_out_of_memory;
+  }
 
   params.kernel = data.kernel;
   params.bias = data.bias;
@@ -1225,11 +1250,23 @@ enum xnn_status xnn_create_convolution2d_nchw_f32_f16(
   // Convert the `f16` kernel and bias to `f32` in temporary buffers.
   const void* bias_for_cache_key = bias;
   const void* kernel_for_cache_key = kernel;
-  const size_t num_kernel_entries = groups * group_input_channels *
-                                    group_output_channels * kernel_width *
-                                    kernel_height;
-  float* fp32_kernel_buffer =
-      (float*)xnn_allocate_memory(num_kernel_entries * sizeof(float));
+  size_t num_kernel_entries;
+  size_t kernel_bytes;
+  if (!xnn_safe_mul(groups, group_input_channels, &num_kernel_entries) ||
+      !xnn_safe_mul(num_kernel_entries, group_output_channels,
+                    &num_kernel_entries) ||
+      !xnn_safe_mul(num_kernel_entries, kernel_width, &num_kernel_entries) ||
+      !xnn_safe_mul(num_kernel_entries, kernel_height, &num_kernel_entries) ||
+      !xnn_safe_mul(num_kernel_entries, sizeof(float), &kernel_bytes)) {
+    xnn_log_error(
+        "failed to create %s operator: kernel size overflows size_t",
+        xnn_operator_type_to_string(xnn_operator_type_convolution_nchw_f32));
+    return xnn_status_invalid_parameter;
+  }
+  float* fp32_kernel_buffer = (float*)xnn_allocate_memory(kernel_bytes);
+  if (fp32_kernel_buffer == NULL) {
+    return xnn_status_out_of_memory;
+  }
   float* fp32_bias_buffer = NULL;
   const xnn_float16* f16_kernel = (const xnn_float16*)kernel;
   const xnn_float16* f16_bias = (const xnn_float16*)bias;
@@ -1237,9 +1274,22 @@ enum xnn_status xnn_create_convolution2d_nchw_f32_f16(
     fp32_kernel_buffer[i] = xnn_float16_to_float(f16_kernel[i]);
   }
   if (bias && !(flags & XNN_FLAG_FP32_STATIC_BIASES)) {
-    fp32_bias_buffer = (float*)xnn_allocate_memory(
-        groups * group_output_channels * sizeof(float));
-    for (size_t i = 0; i < groups * group_output_channels; ++i) {
+    size_t bias_size;
+    size_t bias_bytes;
+    if (!xnn_safe_mul(groups, group_output_channels, &bias_size) ||
+        !xnn_safe_mul(bias_size, sizeof(float), &bias_bytes)) {
+      xnn_log_error(
+          "failed to create %s operator: bias size overflows size_t",
+          xnn_operator_type_to_string(xnn_operator_type_convolution_nchw_f32));
+      xnn_release_memory(fp32_kernel_buffer);
+      return xnn_status_invalid_parameter;
+    }
+    fp32_bias_buffer = (float*)xnn_allocate_memory(bias_bytes);
+    if (fp32_bias_buffer == NULL) {
+      xnn_release_memory(fp32_kernel_buffer);
+      return xnn_status_out_of_memory;
+    }
+    for (size_t i = 0; i != bias_size; ++i) {
       fp32_bias_buffer[i] = xnn_float16_to_float(f16_bias[i]);
     }
     bias = fp32_bias_buffer;

@@ -110,7 +110,7 @@
 <translation id="483241715238664915">Укључи упозорења</translation>
 <translation id="4943872375798546930">Нема резултата</translation>
 <translation id="5017554619425969104">Текст који сте копирали</translation>
-<translation id="5023310440958281426">Проверите смернице администратора</translation>
+<translation id="5023310440958281426">Проверите политике свог администратора</translation>
 <translation id="5070335125961472645"><ph name="BEGIN_LINK" />да проверите адресу проксија<ph name="END_LINK" /></translation>
 <translation id="5115563688576182185">(64 бита)</translation>
 <translation id="5154702632169343078">Тема</translation>
@@ -141,7 +141,7 @@
 <translation id="6165508094623778733">Сазнајте више</translation>
 <translation id="6177128806592000436">Веза са овим сајтом није безбедна</translation>
 <translation id="6203231073485539293">Проверите интернет везу</translation>
-<translation id="6225522625585012689">Посетите &lt;strong&gt;vivaldi://policy&lt;/strong&gt; да бисте видели листу блокираних URL адреса и друге смернице које је одредио администратор система.</translation>
+<translation id="6225522625585012689">Посетите &lt;strong&gt;vivaldi://policy&lt;/strong&gt; да бисте видели листу блокираних URL адреса и друге политике које спроводи администратор система.</translation>
 <translation id="6264485186158353794">Назад на безбедно</translation>
 <translation id="6305205051461490394"><ph name="URL" /> је недоступан.</translation>
 <translation id="6321917430147971392">Проверите DNS подешавања</translation>
@@ -166,6 +166,7 @@
 <translation id="7210863904660874423">Хост <ph name="HOST_NAME" /> не поштује безбедносне стандарде.</translation>
 <translation id="7219179957768738017">Веза користи <ph name="SSL_VERSION" />.</translation>
 <translation id="7221855153210829124">приказује обавештења</translation>
+<translation id="722454870747268814">Нова приватна картица</translation>
 <translation id="7353601530677266744">Командна линија</translation>
 <translation id="7419106976560586862">Путања профила</translation>
 <translation id="7518003948725431193">Ниједна веб страница није пронађена за веб адресу: <ph name="URL" /></translation>

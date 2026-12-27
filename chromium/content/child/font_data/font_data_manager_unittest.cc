@@ -5,13 +5,18 @@
 #include "content/child/font_data/font_data_manager.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/run_loop.h"
 #include "base/strings/cstring_view.h"
+#include "base/strings/string_util.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "components/services/font_data/public/mojom/font_data_service.mojom.h"
+#include "content/common/features.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver_set.h"
 #include "skia/ext/font_utils.h"
@@ -43,12 +48,50 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
   void MatchFamilyName(const std::string& family_name,
                        font_data_service::mojom::TypefaceStylePtr style,
                        MatchFamilyNameCallback callback) override {
+    if (unmatched_family_ &&
+        base::EqualsCaseInsensitiveASCII(family_name, *unmatched_family_)) {
+      match_family_call_count_++;
+      last_match_family_name_ = family_name;
+      std::move(callback).Run(
+          font_data_service::mojom::MatchFamilyNameResponse::NewFailure(
+              font_data_service::mojom::MatchFamilyNameFailure::kNoSuchFamily));
+      return;
+    }
+    font_data_service::mojom::MatchFamilyNameResultPtr result =
+        MakeResult(family_name, std::move(style));
+    if (!result) {
+      std::move(callback).Run(
+          font_data_service::mojom::MatchFamilyNameResponse::NewFailure(
+              font_data_service::mojom::MatchFamilyNameFailure::kNoMatch));
+      return;
+    }
+    std::move(callback).Run(
+        font_data_service::mojom::MatchFamilyNameResponse::NewResult(
+            std::move(result)));
+  }
+
+  // Builds the reply for a family match. Every request answered this way,
+  // including MatchFamilyNameCharacter and LegacyMakeTypeface, counts towards
+  // match_family_call_count().
+  font_data_service::mojom::MatchFamilyNameResultPtr MakeResult(
+      const std::string& family_name,
+      font_data_service::mojom::TypefaceStylePtr style) {
     match_family_call_count_++;
+    last_match_family_name_ = family_name;
+    if (fail_match_family_) {
+      return nullptr;
+    }
+
     int ttc_index = 0;
     SkFontStyle font_style(style->weight, style->width,
                            static_cast<SkFontStyle::Slant>(style->slant));
+    const std::string& family_to_match =
+        matched_family_name_.empty() ? family_name : matched_family_name_;
     sk_sp<SkTypeface> typeface =
-        skia::MakeTypefaceFromName(family_name.c_str(), font_style);
+        skia::MakeTypefaceFromName(family_to_match.c_str(), font_style);
+    if (!typeface) {
+      return nullptr;
+    }
     std::unique_ptr<SkStreamAsset> asset = typeface->openStream(&ttc_index);
     auto result = font_data_service::mojom::MatchFamilyNameResult::New();
     result->ttc_index = ttc_index;
@@ -96,7 +139,7 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
               font_data_service::mojom::TypefaceFile::New(
                   std::move(font_file), GetUniqueFileId(file_path)));
     }
-    std::move(callback).Run(std::move(result));
+    return result;
   }
 
   void MatchFamilyNameCharacter(
@@ -108,7 +151,7 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
     ++match_family_character_call_count_;
     last_match_family_character_call_bcp47s_ = bcp47s;
     last_match_family_character_call_character_ = character;
-    MatchFamilyName(family_name, std::move(style), std::move(callback));
+    std::move(callback).Run(MakeResult(family_name, std::move(style)));
   }
 
   void GetAllFamilyNames(GetAllFamilyNamesCallback callback) override {
@@ -125,8 +168,8 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
     // font when passed a `null` font family name, which is the default font in
     // real code.
     ++legacy_make_typeface_call_count_;
-    MatchFamilyName(family_name ? *family_name : "", std::move(style),
-                    std::move(callback));
+    std::move(callback).Run(
+        MakeResult(family_name ? *family_name : "", std::move(style)));
   }
 
   void MatchLocalFont(const std::string& font_unique_name,
@@ -137,6 +180,9 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
   }
 
   size_t match_family_call_count() const { return match_family_call_count_; }
+  const std::string& last_match_family_name() const {
+    return last_match_family_name_;
+  }
   size_t match_family_character_call_count() const {
     return match_family_character_call_count_;
   }
@@ -153,6 +199,13 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
   void set_use_memory_fallback(bool fallback) {
     use_memory_fallback_ = fallback;
   }
+  void set_fail_match_family(bool fail) { fail_match_family_ = fail; }
+  void set_matched_family_name(std::string family_name) {
+    matched_family_name_ = std::move(family_name);
+  }
+  void set_unmatched_family(const std::string& family_name) {
+    unmatched_family_ = family_name;
+  }
 
   size_t GetUniqueFileId(base::FilePath path) {
     size_t new_id = unique_path_ids_.size() + 1;
@@ -163,10 +216,14 @@ class TestFontServiceApp : public font_data_service::mojom::FontDataService {
  private:
   mojo::ReceiverSet<font_data_service::mojom::FontDataService> receivers_;
   size_t match_family_call_count_ = 0;
+  std::string last_match_family_name_;
   size_t match_family_character_call_count_ = 0;
   std::vector<std::string> last_match_family_character_call_bcp47s_;
   int32_t last_match_family_character_call_character_;
   size_t legacy_make_typeface_call_count_ = 0;
+  bool fail_match_family_ = false;
+  std::string matched_family_name_;
+  std::optional<std::string> unmatched_family_;
   base::MappedReadOnlyRegion memory_map_region_;
 #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
   // On Linux/ChromeOS, only the shared memory fallback is supported.
@@ -223,10 +280,86 @@ class FontDataManagerUnitTest : public testing::Test {
     skia_font_manager_->SetFontServiceForTesting(
         test_font_data_service_app_.CreateRemote());
   }
-  base::test::SingleThreadTaskEnvironment task_environment_;
+
+  void TearDown() override {
+    if (!prewarmer_initialized_) {
+      return;
+    }
+
+    base::RunLoop run_loop;
+    skia_font_manager_->ShutdownPrewarmerForTesting(run_loop.QuitClosure());
+    run_loop.Run();
+  }
+
+  void InitializePrewarmer() {
+    skia_font_manager_->InitializePrewarmerForTesting(
+        test_font_data_service_app_.CreateRemote());
+    prewarmer_initialized_ = true;
+  }
+
+  base::test::TaskEnvironment task_environment_;
   TestFontServiceApp test_font_data_service_app_;
   sk_sp<font_data_service::FontDataManager> skia_font_manager_;
+  bool prewarmer_initialized_ = false;
 };
+
+using FontDataManagerDeathTest = FontDataManagerUnitTest;
+
+TEST_F(FontDataManagerUnitTest, PrewarmFamilyCachesTypeface) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
+#if BUILDFLAG(IS_WIN)
+  base::cstring_view family_name = "Segoe UI";
+#else
+  base::cstring_view family_name = "Arimo";
+#endif
+  InitializePrewarmer();
+
+  base::RunLoop run_loop;
+  skia_font_manager_->PrewarmFamilyForTesting(
+      blink::WebString::FromUtf8(family_name), run_loop.QuitClosure());
+  run_loop.Run();
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+
+  sk_sp<SkTypeface> result =
+      skia_font_manager_->matchFamilyStyle(family_name.data(), SkFontStyle());
+  EXPECT_TRUE(result);
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+}
+
+TEST_F(FontDataManagerUnitTest, FailedPrewarmDoesNotCacheFailure) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
+#if BUILDFLAG(IS_WIN)
+  base::cstring_view family_name = "Segoe UI";
+#else
+  base::cstring_view family_name = "Arimo";
+#endif
+  InitializePrewarmer();
+  test_font_data_service_app_.set_fail_match_family(true);
+
+  base::RunLoop run_loop;
+  skia_font_manager_->PrewarmFamilyForTesting(
+      blink::WebString::FromUtf8(family_name), run_loop.QuitClosure());
+  run_loop.Run();
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+
+  test_font_data_service_app_.set_fail_match_family(false);
+  sk_sp<SkTypeface> result =
+      skia_font_manager_->matchFamilyStyle(family_name.data(), SkFontStyle());
+  EXPECT_TRUE(result);
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 2u);
+}
+
+TEST_F(FontDataManagerDeathTest, PrewarmingRequiresEnabledFeature) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(features::kFontDataManagerPrewarming);
+
+  EXPECT_DEATH_IF_SUPPORTED(
+      skia_font_manager_->PrewarmFamilyForTesting(
+          blink::WebString::FromUtf8("Unused Font"), base::OnceClosure()),
+      "");
+}
 
 TEST_F(FontDataManagerUnitTest, MatchFamilyStyle) {
   SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
@@ -279,6 +412,130 @@ TEST_F(FontDataManagerUnitTest, MatchFamilyStyle) {
   result->getFamilyName(&result_family_name);
   EXPECT_STREQ(result_family_name.c_str(), family_name.data());
   EXPECT_EQ(test_font_data_service_app_.legacy_make_typeface_call_count(), 1u);
+}
+
+TEST_F(FontDataManagerUnitTest, MatchFamilyStyleCacheIgnoresAsciiCase) {
+  const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
+#if BUILDFLAG(IS_WIN)
+  constexpr char kFamilyName[] = "Segoe UI";
+#else
+  constexpr char kFamilyName[] = "Arimo";
+#endif
+
+  const sk_sp<SkTypeface> mixed_case_result =
+      skia_font_manager_->matchFamilyStyle(kFamilyName, style);
+  ASSERT_TRUE(mixed_case_result);
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+
+  const std::string lowercase_family = base::ToLowerASCII(kFamilyName);
+  ASSERT_NE(lowercase_family, kFamilyName);
+
+  const sk_sp<SkTypeface> lowercase_result =
+      skia_font_manager_->matchFamilyStyle(lowercase_family.c_str(), style);
+  ASSERT_TRUE(lowercase_result);
+  EXPECT_EQ(lowercase_result->uniqueID(), mixed_case_result->uniqueID());
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+}
+
+TEST_F(FontDataManagerUnitTest, MatchFamilyStyleCacheIgnoresUnicodeCase) {
+  const SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
+  constexpr char kUppercaseFamilyName[] = "СКОРБЬ СХОДИТ ЩЕДРОТ";
+  constexpr char kLowercaseFamilyName[] = "скорбь сходит щедрот";
+#if BUILDFLAG(IS_WIN)
+  test_font_data_service_app_.set_matched_family_name("Segoe UI");
+#else
+  test_font_data_service_app_.set_matched_family_name("Arimo");
+#endif
+
+  const sk_sp<SkTypeface> uppercase_result =
+      skia_font_manager_->matchFamilyStyle(kUppercaseFamilyName, style);
+  ASSERT_TRUE(uppercase_result);
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+  EXPECT_EQ(test_font_data_service_app_.last_match_family_name(),
+            kUppercaseFamilyName);
+
+  const sk_sp<SkTypeface> lowercase_result =
+      skia_font_manager_->matchFamilyStyle(kLowercaseFamilyName, style);
+  ASSERT_TRUE(lowercase_result);
+  EXPECT_EQ(lowercase_result->uniqueID(), uppercase_result->uniqueID());
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+}
+
+// A family the service has no font for is remembered by name, so asking for
+// it again in another style does not go back to the service. Families it can
+// find are still requested once per style.
+TEST_F(FontDataManagerUnitTest, UnmatchedFamilyIsCachedForAllStyles) {
+  test_font_data_service_app_.set_unmatched_family("Font From Elsewhere");
+  SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
+  SkFontStyle bold_style(700, 5, SkFontStyle::kUpright_Slant);
+  SkFontStyle italic_style(400, 5, SkFontStyle::kItalic_Slant);
+
+  EXPECT_FALSE(
+      skia_font_manager_->matchFamilyStyle("Font From Elsewhere", style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+  EXPECT_FALSE(
+      skia_font_manager_->matchFamilyStyle("Font From Elsewhere", style));
+  EXPECT_FALSE(
+      skia_font_manager_->matchFamilyStyle("Font From Elsewhere", bold_style));
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle("Font From Elsewhere",
+                                                    italic_style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+
+#if BUILDFLAG(IS_WIN)
+  base::cstring_view family_name = "Segoe UI";
+#else
+  base::cstring_view family_name = "Arimo";
+#endif
+  EXPECT_TRUE(skia_font_manager_->matchFamilyStyle(family_name.data(), style));
+  EXPECT_TRUE(
+      skia_font_manager_->matchFamilyStyle(family_name.data(), bold_style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 3u);
+}
+
+// kNoMatch only concerns the requested style; other styles of the family are
+// still asked for.
+TEST_F(FontDataManagerUnitTest, NoMatchIsCachedPerStyle) {
+  test_font_data_service_app_.set_fail_match_family(true);
+  SkFontStyle style(400, 5, SkFontStyle::kUpright_Slant);
+  SkFontStyle bold_style(700, 5, SkFontStyle::kUpright_Slant);
+
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle("Some Family", style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle("Some Family", bold_style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 2u);
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle("Some Family", style));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 2u);
+}
+
+TEST_F(FontDataManagerUnitTest, UnmatchedFamilyCacheIgnoresCase) {
+  test_font_data_service_app_.set_unmatched_family("Font From Elsewhere");
+
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle(
+      "Font From Elsewhere", SkFontStyle(400, 5, SkFontStyle::kUpright_Slant)));
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle(
+      "font from elsewhere", SkFontStyle(700, 5, SkFontStyle::kItalic_Slant)));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+}
+
+TEST_F(FontDataManagerUnitTest, PrewarmSkipsUnmatchedFamily) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(features::kFontDataManagerPrewarming);
+  InitializePrewarmer();
+  test_font_data_service_app_.set_unmatched_family("Font From Elsewhere");
+
+  base::RunLoop first;
+  skia_font_manager_->PrewarmFamilyForTesting(
+      blink::WebString::FromUtf8("Font From Elsewhere"), first.QuitClosure());
+  first.Run();
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
+
+  base::RunLoop second;
+  skia_font_manager_->PrewarmFamilyForTesting(
+      blink::WebString::FromUtf8("Font From Elsewhere"), second.QuitClosure());
+  second.Run();
+  EXPECT_FALSE(skia_font_manager_->matchFamilyStyle(
+      "Font From Elsewhere", SkFontStyle(700, 5, SkFontStyle::kUpright_Slant)));
+  EXPECT_EQ(test_font_data_service_app_.match_family_call_count(), 1u);
 }
 
 TEST_F(FontDataManagerUnitTest, LegacyMakeTypefaceNullFamilyName) {
@@ -409,8 +666,6 @@ TEST_F(FontDataManagerUnitTest, GetFamilyName) {
   skia_font_manager_->getFamilyName(2, &empty_family_name);
   EXPECT_TRUE(empty_family_name.isEmpty());
 }
-
-using FontDataManagerDeathTest = FontDataManagerUnitTest;
 
 // Methods are unused in FontDataManager.
 TEST_F(FontDataManagerDeathTest, CreateStyleSet) {

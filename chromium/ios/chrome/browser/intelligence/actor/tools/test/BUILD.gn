@@ -12,14 +12,20 @@ source_set("eg_app_support+eg2") {
   deps = [
     "//base",
     "//base/test:test_support",
+    "//components/autofill/core/browser",
+    "//components/autofill/core/common",
+    "//components/autofill/ios/browser",
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//ios/chrome/browser/intelligence/actor/model",
+    "//ios/chrome/browser/intelligence/actor/model:tab_helper",
+    "//ios/chrome/browser/intelligence/actor/public:actor_control_state",
     "//ios/chrome/browser/intelligence/actor/tools/model:actor_tool_interface",
-    "//ios/chrome/browser/intelligence/actor/tools/model:click_tool",
     "//ios/chrome/browser/intelligence/actor/tools/model:java_script_features",
     "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/proto_wrappers",
+    "//ios/chrome/browser/shared/model/browser",
     "//ios/chrome/browser/shared/model/profile",
+    "//ios/chrome/browser/shared/model/web_state_list",
     "//ios/chrome/test/app:test_support",
     "//ios/web/public",
     "//ios/web/public/js_messaging",
@@ -44,13 +50,25 @@ source_set("eg_test_support+eg2") {
 source_set("eg2_tests") {
   configs += [ "//build/config/ios:xctest_config" ]
   testonly = true
-  sources = [ "actor_tools_egtest.mm" ]
+  sources = [
+    "actor_attempt_form_filling_tool_egtest.mm",
+    "actor_attempt_login_tool_egtest.mm",
+    "actor_browser_tools_egtest.mm",
+    "actor_page_stability_egtest.mm",
+    "actor_tools_base_test_case.h",
+    "actor_tools_base_test_case.mm",
+    "actor_web_tools_egtest.mm",
+  ]
   deps = [
     ":eg_test_support+eg2",
     "//base",
+    "//base/test:test_support",
+    "//components/autofill/core/common",
     "//components/optimization_guide/proto:optimization_guide_proto",
     "//components/password_manager/core/browser/features:password_features",
+    "//ios/chrome/browser/autofill/ui_bundled:eg_test_support+eg2",
     "//ios/chrome/browser/device_reauth/test:eg_test_support+eg2",
+    "//ios/chrome/browser/intelligence/actor/tools/public",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/passwords/model:eg_test_support+eg2",
     "//ios/chrome/test:eg_test_support+eg2",

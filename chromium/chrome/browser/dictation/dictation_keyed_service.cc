@@ -4,6 +4,8 @@
 
 #include "chrome/browser/dictation/dictation_keyed_service.h"
 
+#include <optional>
+
 #include "base/check.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -18,15 +20,19 @@
 #include "chrome/browser/dictation/session_controller.h"
 #include "chrome/browser/dictation/session_ui_impl.h"
 #include "chrome/browser/dictation/target.h"
-//#include "chrome/browser/glic/host/guest_util.h"
+#include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/views/controls/webview/webview.h"
+#include "ui/views/focus/focus_manager.h"
+#include "ui/views/view_utils.h"
 
 namespace dictation {
 
@@ -34,6 +40,25 @@ namespace {
 constexpr int kVoiceTypingSettingsDisabled = 2;
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+content::WebContents* GetWebContentsForHotkey(
+    BrowserWindowInterface* active_browser,
+    tabs::TabInterface* active_tab) {
+  if (auto* const browser_view =
+          BrowserView::GetBrowserViewForBrowser(active_browser)) {
+    if (views::FocusManager* const focus_manager =
+            browser_view->GetFocusManager()) {
+      if (auto* const web_view = views::AsViewClass<views::WebView>(
+              focus_manager->GetFocusedView())) {
+        if (content::WebContents* const guest_contents =
+                glic::GetGlicGuestWebContents(web_view->web_contents())) {
+          return guest_contents;
+        }
+      }
+    }
+  }
+  return active_tab->GetContents();
+}
+
 tabs::TabInterface* GetActiveTabFromGlic(content::WebContents* web_contents) {
   if (!glic::IsGlicGuest(web_contents)) {
     return nullptr;
@@ -77,6 +102,28 @@ tabs::TabInterface* GetTabFromTargetId(
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   return nullptr;
+}
+
+std::optional<DictationUrlCategory> GetUrlCategoryFromTargetId(
+    const content::GlobalDOMNodeId& target_id) {
+  content::RenderFrameHost* rfh = target_id.document.AsRenderFrameHostIfValid();
+  if (!rfh) {
+    return std::nullopt;
+  }
+
+  content::WebContents* web_contents =
+      content::WebContents::FromRenderFrameHost(rfh);
+  if (!web_contents) {
+    return std::nullopt;
+  }
+
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  if (glic::IsGlicGuest(web_contents) || glic::IsGlicWebUI(web_contents)) {
+    return DictationUrlCategory::kGlic;
+  }
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+  return DictationUrlCategory::kWeb;
 }
 
 }  // namespace
@@ -145,6 +192,28 @@ std::unique_ptr<SessionUi> DictationKeyedService::CreateUi(
   return std::make_unique<SessionUiImpl>(*tab, controller);
 }
 
+bool DictationKeyedService::ConsumeShowReviewingPageStatus() const {
+  return reviewing_page_status_ui_controller_.ConsumeShowReviewingPageStatus(
+      GetActiveDictationTab());
+}
+
+void DictationKeyedService::SetReviewingPageStatusEnabledForTesting(
+    bool enabled) {
+  reviewing_page_status_ui_controller_.SetEnabledForTesting(  // IN-TEST
+      enabled);
+}
+
+base::CallbackListSubscription
+DictationKeyedService::AddDictationTabChangedCallback(
+    base::RepeatingCallback<void(tabs::TabInterface*)> callback) {
+  callback.Run(GetActiveDictationTab());
+  return dictation_tab_changed_callbacks_.Add(std::move(callback));
+}
+
+tabs::TabInterface* DictationKeyedService::GetActiveDictationTab() const {
+  return session_ ? session_->tab_.get() : nullptr;
+}
+
 void DictationKeyedService::StartSession(
     tabs::TabInterface& tab,
     const TargetDetails& target_details,
@@ -159,8 +228,13 @@ void DictationKeyedService::StartSession(
   }
 
   RecordDictationSessionStartSource(entry_point);
+  if (std::optional<DictationUrlCategory> url_category =
+          GetUrlCategoryFromTargetId(target_details.target_id)) {
+    RecordDictationSessionUrlCategory(*url_category);
+  }
 
   session_.emplace(*this, tab);
+  dictation_tab_changed_callbacks_.Notify(&tab);
 
   session_->controller_.ResetUi();
 
@@ -188,6 +262,7 @@ void DictationKeyedService::StartSessionForTesting(  // IN-TEST
 
 void DictationKeyedService::EndSession() {
   session_.reset();
+  dictation_tab_changed_callbacks_.Notify(nullptr);
 }
 
 bool DictationKeyedService::ShouldShowContextMenuItem() const {
@@ -208,7 +283,8 @@ void DictationKeyedService::TriggerSession(
   } else {
     // Always stop existing stream before starting a new one.
     if (session_->controller_.attached_stream_provider()) {
-      session_->controller_.EndDictationStream();
+      session_->controller_.EndDictationStream(
+          DictationStreamEndTrigger::kNewSessionTriggered);
     }
 
     tabs::TabInterface* old_tab = session_->tab_.get();
@@ -218,6 +294,7 @@ void DictationKeyedService::TriggerSession(
       VT_LOG(profile_) << "Moving session to new tab: " << tab;
       session_->tab_ = tab->GetWeakPtr();
       session_->controller_.ResetUi();
+      dictation_tab_changed_callbacks_.Notify(tab);
     }
 
     VT_LOG(profile_) << "Starting in existing session";
@@ -245,6 +322,7 @@ void DictationKeyedService::ContextMenuHandler(
 }
 
 void DictationKeyedService::ToggleHotkeyHandler() {
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   CHECK(IsEnabledAndReady(), base::NotFatalUntil::M155);
 
   CHECK(profile_->GetPrefs()->GetBoolean(
@@ -266,12 +344,14 @@ void DictationKeyedService::ToggleHotkeyHandler() {
     bool tab_changed = (active_tab != old_tab);
 
     if (!tab_changed && session_->controller_.attached_stream_provider()) {
-      session_->controller_.EndDictationStream();
+      session_->controller_.EndDictationStream(
+          DictationStreamEndTrigger::kHotkeyToggle);
       return;
     }
   }
 
-  content::WebContents* web_contents = active_tab->GetContents();
+  content::WebContents* web_contents =
+      GetWebContentsForHotkey(active_browser, active_tab);
   if (!web_contents) {
     return;
   }
@@ -299,6 +379,7 @@ void DictationKeyedService::ToggleHotkeyHandler() {
       global_id, editable_level == content::EditableLevel::kRichlyEditable);
 
   TriggerSession(target_details, DictationSessionEntryPoint::kHotkeyToggle);
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 }
 
 bool DictationKeyedService::IsEnabledAndReady() const {

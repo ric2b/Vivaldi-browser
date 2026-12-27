@@ -15,6 +15,7 @@
 #include "base/types/expected_macros.h"
 #include "base/types/pass_key.h"
 #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
+#include "services/on_device_model/public/cpp/features.h"
 #include "services/on_device_model/public/mojom/on_device_model.mojom-blink.h"
 #include "third_party/blink/public/mojom/ai/ai_common.mojom-blink.h"
 #include "third_party/blink/public/mojom/ai/ai_language_model.mojom-blink.h"
@@ -580,9 +581,14 @@ ScriptPromise<LanguageModel> LanguageModel::create(
     return promise;
   }
 
+  auto sampling_params = std::move(sampling_params_or_exception.value());
+  if (!sampling_mode.has_value() && !sampling_params &&
+      RuntimeEnabledFeatures::AIPromptAPIParamsEnabled(execution_context)) {
+    sampling_mode = mojom::blink::AILanguageModelSamplingMode::kBalanced;
+  }
+
   MakeGarbageCollected<LanguageModelCreateClient>(
-      resolver, options, std::move(sampling_params_or_exception.value()),
-      sampling_mode);
+      resolver, options, std::move(sampling_params), sampling_mode);
   return promise;
 }
 
@@ -907,10 +913,9 @@ bool LanguageModel::ValidateInput(ScriptState* script_state,
 
   // TODO(crbug.com/411470034): Aggregate other input type sizes for UMA.
   if (input->IsString()) {
-    base::UmaHistogramCounts1M(
-        AIMetrics::GetAISessionRequestSizeMetricName(
-            AIMetrics::AISessionType::kLanguageModel),
-        static_cast<int>(input->GetAsString().CharactersSizeInBytes()));
+    base::UmaHistogramCounts1M(AIMetrics::GetAISessionRequestSizeMetricName(
+                                   AIMetrics::AISessionType::kLanguageModel),
+                               static_cast<int>(input->GetAsString().length()));
   }
 
   return true;

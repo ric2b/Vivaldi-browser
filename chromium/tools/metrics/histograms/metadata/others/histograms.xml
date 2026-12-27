@@ -318,7 +318,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BootTime.BrowserLaunchedAfterTPMOwn-Start" units="ms"
-    expires_after="2026-10-12">
+    expires_after="2027-04-12">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@google.com</owner>
   <owner>cros-sw-perf@google.com</owner>
@@ -476,7 +476,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BootTime.OnAuthSuccessAfterLoginStarted" units="ms"
-    expires_after="2026-10-12">
+    expires_after="2027-04-12">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@google.com</owner>
   <owner>cros-sw-perf@google.com</owner>
@@ -552,7 +552,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BootTime.TPMOwn-StartAfterUserProfileGotten" units="ms"
-    expires_after="2026-10-12">
+    expires_after="2027-04-12">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@google.com</owner>
   <owner>cros-sw-perf@google.com</owner>
@@ -563,7 +563,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BootTime.UserProfileGottenAfterAuthSuccess" units="ms"
-    expires_after="2026-10-12">
+    expires_after="2027-04-12">
   <owner>hidehiko@chromium.org</owner>
   <owner>junis@google.com</owner>
   <owner>cros-sw-perf@google.com</owner>
@@ -576,13 +576,13 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="BrotliFilter.CompressionPercent" units="%"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>eustas@chromium.org</owner>
   <summary>Compressed/Decompressed size ratio.</summary>
 </histogram>
 
 <histogram name="ClientHints.AcceptCHFrame" enum="AcceptCHFrameRestart"
-    expires_after="2026-12-20">
+    expires_after="2027-02-21">
   <owner>victortan@chromium.org</owner>
   <owner>miketaylr@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -595,7 +595,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ClientHints.CriticalCHRestart" enum="CriticalCHRestart"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>victortan@chromium.org</owner>
   <owner>miketaylr@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -605,7 +605,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ClientHints.FetchLatency{OperationType}" units="microseconds"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>victortan@chromium.org</owner>
   <owner>miketaylr@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -625,7 +625,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ClientHints.StoreLatency" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>victortan@chromium.org</owner>
   <owner>miketaylr@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
@@ -636,7 +636,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ClientHints.UpdateEventCount" units="count"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>victortan@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
   <summary>
@@ -646,7 +646,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ClientHints.UpdateSize" units="count"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>victortan@chromium.org</owner>
   <owner>katabolism-finch@google.com</owner>
   <summary>
@@ -678,7 +678,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ComponentUpdater.Calls" enum="ComponentUpdaterCalls"
-    expires_after="2026-12-06">
+    expires_after="2027-02-14">
   <owner>sorin@chromium.org</owner>
   <owner>src/components/component_updater/OWNERS</owner>
   <summary>
@@ -700,8 +700,51 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram
+    name="ComponentUpdater.PlatformRuntime.InstallationResult.SystemLevel"
+    enum="PlatformRuntimeInstallationResult" expires_after="2027-01-03">
+  <owner>quarz@chromium.org</owner>
+  <owner>src/chrome/browser/component_updater/OWNERS</owner>
+  <summary>
+    Records the granular result of installing the Platform Runtime component on
+    Windows for system-level installs via elevated Google Update App Command.
+  </summary>
+</histogram>
+
+<histogram name="ComponentUpdater.PlatformRuntime.InstallationResult.UserLevel"
+    enum="PlatformRuntimeInstallationResult" expires_after="2027-01-03">
+  <owner>quarz@chromium.org</owner>
+  <owner>src/chrome/browser/component_updater/OWNERS</owner>
+  <summary>
+    Records the granular result of installing the Platform Runtime component on
+    Windows for per-user installs via direct setup.exe execution.
+  </summary>
+</histogram>
+
+<histogram name="ComponentUpdater.PlatformRuntime.InstallDuration.SystemLevel"
+    units="ms" expires_after="2027-01-03">
+  <owner>quarz@chromium.org</owner>
+  <owner>src/chrome/browser/component_updater/OWNERS</owner>
+  <summary>
+    Records the total time taken to execute the elevated Google Update App
+    Command installation of the Platform Runtime component on Windows for
+    system-level installs.
+  </summary>
+</histogram>
+
+<histogram name="ComponentUpdater.PlatformRuntime.InstallDuration.UserLevel"
+    units="ms" expires_after="2027-01-03">
+  <owner>quarz@chromium.org</owner>
+  <owner>src/chrome/browser/component_updater/OWNERS</owner>
+  <summary>
+    Records the total time taken to execute the user-level setup.exe
+    installation of the Platform Runtime component on Windows for per-user
+    installs.
+  </summary>
+</histogram>
+
 <histogram name="ComponentUpdater.PlatformRuntime.InstallTrigger"
-    enum="PlatformRuntimeInstallTrigger" expires_after="2027-01-03">
+    enum="PlatformRuntimeInstallTrigger" expires_after="2027-03-07">
   <owner>marwant@google.com</owner>
   <owner>src/chrome/browser/component_updater/OWNERS</owner>
   <summary>
@@ -712,7 +755,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ComponentUpdater.PlatformRuntime.RequestHeaderIntegrityResult"
-    enum="PlatformRuntimeIntegrityResult" expires_after="2027-01-03">
+    enum="PlatformRuntimeIntegrityResult" expires_after="2027-03-07">
   <owner>quarz@chromium.org</owner>
   <owner>src/chrome/common/platform_runtime/OWNERS</owner>
   <summary>
@@ -722,7 +765,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ComponentUpdater.TranslateKit.LanguagePack.UpdateError"
-    enum="UpdateClientErrors" expires_after="2026-12-31">
+    enum="UpdateClientErrors" expires_after="2027-03-07">
   <owner>paugomez@chromium.org</owner>
   <owner>danft@chromium.org</owner>
   <owner>mardelpi@chromium.org</owner>
@@ -749,7 +792,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ComponentUpdater.TranslateKit.UpdateError"
-    enum="UpdateClientErrors" expires_after="2026-12-31">
+    enum="UpdateClientErrors" expires_after="2027-03-07">
   <owner>paugomez@chromium.org</owner>
   <owner>danft@chromium.org</owner>
   <owner>mardelpi@chromium.org</owner>
@@ -769,7 +812,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ComponentUpdater.UpdateCompleteResult" enum="BooleanError"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>sorin@chromium.org</owner>
   <owner>src/components/component_updater/OWNERS</owner>
   <summary>The result of an install or an update check.</summary>
@@ -818,14 +861,14 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DirectSockets.TCPReadableStreamError" enum="NetErrorCodes"
-    expires_after="2026-10-04">
+    expires_after="2027-02-07">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>How often tcp socket readable stream is errored.</summary>
 </histogram>
 
 <histogram name="DirectSockets.TCPServerNetworkFailures" enum="NetErrorCodes"
-    expires_after="2026-09-13">
+    expires_after="2027-09-13">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>
@@ -834,21 +877,21 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DirectSockets.TCPServerReadableStreamError"
-    enum="NetErrorCodes" expires_after="2026-09-13">
+    enum="NetErrorCodes" expires_after="2027-09-13">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>How often tcp server socket readable stream is errored.</summary>
 </histogram>
 
 <histogram name="DirectSockets.TCPWritableStreamError" enum="NetErrorCodes"
-    expires_after="2026-09-13">
+    expires_after="2027-09-13">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>How often tcp socket writable stream is errored.</summary>
 </histogram>
 
 <histogram name="DirectSockets.UDPNetworkFailures" enum="NetErrorCodes"
-    expires_after="2026-09-13">
+    expires_after="2027-09-13">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>
@@ -857,7 +900,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DirectSockets.UDPReadableStreamError" enum="NetErrorCodes"
-    expires_after="2026-11-23">
+    expires_after="2027-01-24">
   <owner>greengrape@google.com</owner>
   <owner>iwa-team@google.com</owner>
   <summary>How often udp socket readable stream is errored.</summary>
@@ -871,7 +914,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Document.BeforeUnloadDialog" enum="BeforeUnloadDialogResult"
-    expires_after="2026-12-01">
+    expires_after="2027-03-14">
   <owner>panicker@chromium.org</owner>
   <owner>chikamune@chromium.org</owner>
   <summary>
@@ -883,7 +926,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DocumentEventTiming.BeforeUnloadDialogDuration.ByNavigation"
-    units="ms" expires_after="2026-12-01">
+    units="ms" expires_after="2027-02-07">
   <owner>sullivan@chromium.org</owner>
   <owner>chikamune@chromium.org</owner>
   <summary>
@@ -926,7 +969,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DocumentScan.ScanRequested" enum="DocumentScanSaneBackend"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>bmgordon@chromium.org</owner>
   <owner>project-bolton@google.com</owner>
   <summary>
@@ -936,7 +979,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="DocumentScan.ScanSucceeded" enum="DocumentScanSaneBackend"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>bmgordon@chromium.org</owner>
   <owner>project-bolton@google.com</owner>
   <summary>
@@ -1531,6 +1574,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Feedback.DisabledDialog.ParentStatus"
+    enum="FeedbackDisabledDialogParentStatus" expires_after="2027-02-28">
+  <owner>jlebel@chromium.org</owner>
+  <owner>chrome-regionalcapabilities@google.com</owner>
+  <summary>
+    Records whether a parent window was available when attempting to show the
+    dialog informing that feedback is disabled on Desktop. Recorded every time
+    feedback is requested for a profile where feedback is disallowed and the
+    FeedbackDisabledDialog feature is enabled.
+  </summary>
+</histogram>
+
 <histogram name="Feedback.Duration.FetchSystemInformation" units="ms"
     expires_after="2027-01-30">
   <owner>xiangdongkong@google.com</owner>
@@ -1582,7 +1637,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="Feedback.HappinessTrackingSurvey.ShouldShowSurveyReason"
     enum="HappinessTrackingSurveyShouldShowSurveyReasons"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>sauski@google.com</owner>
   <owner>msramek@chromium.org</owner>
   <summary>
@@ -1593,7 +1648,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.HappinessTrackingSurvey.SurveyCompleted"
-    enum="Boolean" expires_after="2026-11-29">
+    enum="Boolean" expires_after="2027-02-07">
   <owner>ravjit@google.com</owner>
   <owner>msramek@google.com</owner>
   <summary>
@@ -1603,7 +1658,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.HappinessTrackingSurvey.{SurveyName}"
-    enum="HappinessTrackingSurvey" expires_after="2026-11-29">
+    enum="HappinessTrackingSurvey" expires_after="2027-02-07">
   <owner>zhouzj@google.com</owner>
   <owner>msramek@google.com</owner>
   <summary>
@@ -1618,7 +1673,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.NotAllowed.RequestSource" enum="FeedbackSource"
-    expires_after="2026-12-20">
+    expires_after="2027-02-28">
   <owner>jlebel@chromium.org</owner>
   <owner>chrome-regionalcapabilities@google.com</owner>
   <summary>
@@ -1690,7 +1745,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.ReportSending.Online" enum="Boolean"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>xiangdongkong@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
   <summary>
@@ -1699,7 +1754,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.ReportSending.Result"
-    enum="FeedbackReportSendingResult" expires_after="2026-11-29">
+    enum="FeedbackReportSendingResult" expires_after="2027-02-07">
   <owner>xiangdongkong@google.com</owner>
   <owner>cros-device-enablement@google.com</owner>
   <summary>
@@ -1709,7 +1764,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Feedback.RequestSource" enum="FeedbackSource"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>afakhry@chromium.org</owner>
   <owner>cros-device-enablement@google.com</owner>
   <summary>
@@ -1844,7 +1899,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="FetchKeepAlive.Requests2.{RequestState}.{Process}"
-    enum="FetchKeepAliveRequestMetricType" expires_after="2026-11-29">
+    enum="FetchKeepAliveRequestMetricType" expires_after="2027-02-07">
   <owner>mych@chromium.org</owner>
   <owner>chrome-bfcache@google.com</owner>
   <summary>
@@ -1939,6 +1994,16 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Finds.ExecutionTime" units="ms" expires_after="2027-06-01">
+  <owner>wylieb@chromium.org</owner>
+  <owner>bjfong@google.com</owner>
+  <summary>
+    Records the end-to-end time taken from receiving a request for suggestions
+    (ExecuteModelAndScheduleNotification) to delivering those suggestions back
+    to the caller.
+  </summary>
+</histogram>
+
 <histogram name="Finds.Result" enum="FindsResult" expires_after="2027-06-01">
   <owner>wylieb@chromium.org</owner>
   <owner>bjfong@google.com</owner>
@@ -1952,7 +2017,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="FirstRun.ImportBookmarksDict"
-    enum="FirstRunImportBookmarksResult" expires_after="M150">
+    enum="FirstRunImportBookmarksResult" expires_after="M160">
   <owner>atharvmaan@chromium.org</owner>
   <owner>chrome-desktop-ui-waterloo@google.com</owner>
   <summary>
@@ -2028,7 +2093,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="FirstRun.Sentinel.Created" enum="FirstRunSentinelResult"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>jlebel@chromium.org</owner>
   <owner>chrome-signin-team@google.com</owner>
   <summary>
@@ -2058,7 +2123,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="FirstRun.Stage" enum="FirstRunStageResult"
-    expires_after="2027-01-10">
+    expires_after="2027-03-14">
   <owner>tinazwang@chromium.org</owner>
   <owner>bling-get-started@google.com</owner>
   <summary>
@@ -2191,7 +2256,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Gamepad.KnownGamepadConnectedWithId"
-    enum="GamepadVendorProduct" expires_after="2027-01-03">
+    enum="GamepadVendorProduct" expires_after="2027-03-07">
   <owner>mattreynolds@chromium.org</owner>
   <owner>deviceapi-team@google.com</owner>
   <summary>
@@ -2238,7 +2303,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Gamepad.RawInputChangeEventDelay" units="microseconds"
-    expires_after="2026-09-09">
+    expires_after="2027-03-09">
   <owner>mattreynolds@google.com</owner>
   <owner>gabrielbrito@microsoft.com</owner>
   <summary>
@@ -2252,7 +2317,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Gamepad.RawInputChangeEventTimeToHandle" units="microseconds"
-    expires_after="2026-09-09">
+    expires_after="2027-03-09">
   <owner>mattreynolds@google.com</owner>
   <owner>gabrielbrito@microsoft.com</owner>
   <summary>
@@ -2370,7 +2435,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Hardware.Display.Count.OnChange" units="units"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sashamcintosh@chromium.org</owner>
   <owner>chromeos-gfx@chromium.org</owner>
   <summary>
@@ -2380,7 +2445,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Hardware.Display.Count.OnStartup" units="units"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sashamcintosh@chromium.org</owner>
   <owner>chromeos-gfx@chromium.org</owner>
   <summary>
@@ -2390,7 +2455,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Hardware.Display.SupportsHDR" enum="BooleanSupported"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>cassew@google.com</owner>
   <owner>media-dev-uma@chromium.org</owner>
   <summary>
@@ -2402,7 +2467,7 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Hardware.TotalDiskSpace" units="GB" expires_after="2027-01-17">
+<histogram name="Hardware.TotalDiskSpace" units="GB" expires_after="2027-03-21">
   <owner>zmo@chromium.org</owner>
   <owner>chrome-gpu-metric-alerts@chromium.org</owner>
   <summary>
@@ -2412,14 +2477,14 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Hwsec.Attestation.PrepareDuration" units="ms"
-    expires_after="2026-12-13">
+    expires_after="2027-02-14">
   <owner>chingkang@chromium.org</owner>
   <owner>cros-hwsec-userland-eng+uma@google.com</owner>
   <summary>The duration of preparation for enrollment in attestation.</summary>
 </histogram>
 
 <histogram name="Hwsec.Attestation.Status{AttestationOps}"
-    enum="HwsecAttestationOpsStatus" expires_after="2026-11-29">
+    enum="HwsecAttestationOpsStatus" expires_after="2027-01-31">
   <owner>chingkang@chromium.org</owner>
   <owner>cros-hwsec-userland-eng+uma@google.com</owner>
   <summary>
@@ -2470,7 +2535,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.FileReplaceResult{ImportantFileClients}"
-    enum="ImportantFileReplaceResult" expires_after="2026-11-29">
+    enum="ImportantFileReplaceResult" expires_after="2027-02-07">
   <owner>etienneb@chromium.org</owner>
   <owner>joenotcharles@google.com</owner>
   <summary>
@@ -2496,7 +2561,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.FileReplaceRetryCount2{ImportantFileClients}"
-    units="attempt count" expires_after="2026-11-29">
+    units="attempt count" expires_after="2027-02-07">
   <owner>etienneb@chromium.org</owner>
   <owner>joenotcharles@google.com</owner>
   <summary>
@@ -2510,8 +2575,24 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="ImportantFile.MissingFileRestoreResult{ImportantFileClients}"
+    enum="MissingFileRestoreResult" expires_after="2027-07-08">
+  <owner>grt@chromium.org</owner>
+  <owner>tingshao@microsoft.com</owner>
+  <summary>
+    The result of attempting to restore a missing important file (e.g. a
+    preferences file) from a leftover temporary file previously written by
+    ImportantFileWriter. Recorded only when the target file is missing at read
+    time, from ImportantFileWriter::RestoreMissingFileIfNeeded(). Note that a
+    &quot;restored&quot; result only means that a leftover temporary file was
+    moved into place. It doesn't mean that data was recovered from that file.
+
+    {ImportantFileClients}
+  </summary>
+</histogram>
+
 <histogram name="ImportantFile.SerializationDuration{ImportantFileClients}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>battre@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -2526,7 +2607,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.SerializationSize{ImportantFileClients}"
-    units="bytes" expires_after="2026-11-29">
+    units="bytes" expires_after="2027-02-07">
   <owner>asvitkine@chromium.org</owner>
   <owner>chrome-metrics-team@google.com</owner>
   <summary>
@@ -2541,7 +2622,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ImportantFile.WriteDuration{ImportantFileClients}" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>wylieb@google.com</owner>
   <owner>chrome-collections@google.com</owner>
   <summary>
@@ -2587,7 +2668,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="InstanceID.GetToken.RequestStatus.SyncInvalidations"
-    enum="GCMRegistrationRequestStatus" expires_after="2027-01-17">
+    enum="GCMRegistrationRequestStatus" expires_after="2027-03-21">
   <owner>rushans@google.com</owner>
   <owner>peter@chromium.org</owner>
   <owner>treib@chromium.org</owner>
@@ -2604,8 +2685,9 @@ chromium-metrics-reviews@google.com.
   <owner>asvitkine@chromium.org</owner>
   <owner>ntfschr@chromium.org</owner>
   <summary>
-    Logs which Chrome flags from about:flags were active on start up. Android
-    WebView supports flags differently than most platforms, see
+    Logs which Chrome flags from about:flags were active on start up, when at
+    least one non-default flag is configured. Android WebView supports flags
+    differently than most platforms, see
     https://chromium.googlesource.com/chromium/src/+/HEAD/android_webview/docs/developer-ui.md
     for details.
   </summary>
@@ -2623,17 +2705,11 @@ chromium-metrics-reviews@google.com.
     Web App. It is not recorded if Chrome is launched in other ways: by the
     installer, after an update, after a flag change, after an OS update, to
     install/uninstall/list apps, or in background mode.
-  </summary>
-</histogram>
 
-<histogram name="LoadingPredictor.IsSlowNetwork" enum="Boolean"
-    expires_after="2026-12-01">
-  <owner>chikamune@chromium.org</owner>
-  <owner>chrome-loading@google.com</owner>
-  <summary>
-    Records whether the network is considered to be slow or not. Recorded on
-    each call of LoadingPredictor::PrepareForPageLoad() function if
-    kSuppressesLoadingPredictorOnSlowNetwork feature is enabled.
+    On Windows, launches via shortcuts with an AppUserModelID that specify
+    --source-shortcut-location are categorized into kShortcutDesktop,
+    kShortcutTaskbar, or kShortcutStartMenu (or their WebApp counterparts),
+    falling back to kWithAppId if unadorned.
   </summary>
 </histogram>
 
@@ -2675,8 +2751,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="LoadingPredictor.SetLcppNavigationHint.Status"
-    enum="LcppHintStatus" expires_after="2025-04-30">
+<histogram name="LoadingPredictor.SetLCPPNavigationHint.Status"
+    enum="LcppHintStatus" expires_after="2027-02-07">
   <owner>yyanagisawa@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -2691,7 +2767,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="LoadingPredictor.SetLCPPNavigationHint.Time" units="ms"
-    expires_after="2026-12-01">
+    expires_after="2027-02-07">
   <owner>chikamune@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2703,7 +2779,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Manifest.HasProperty{ManifestProperties}" enum="Boolean"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>mgiuca@chromium.org</owner>
   <summary>
     Tracks which properties of a Manifest were present when it was parsed. If a
@@ -2805,7 +2881,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Channel.WriteMessageSize" units="bytes"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>amistry@chromium.org</owner>
   <owner>bgeffon@chromium.org</owner>
   <owner>rockot@google.com</owner>
@@ -2813,7 +2889,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Channel.WriteQueuePendingMessages2" units="count"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>pasko@chromium.org</owner>
   <owner>bgeffon@chromium.org</owner>
   <summary>
@@ -2823,7 +2899,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Channel.WriteSendMessageProcessType"
-    enum="ShortProcessType" expires_after="2027-01-17">
+    enum="ShortProcessType" expires_after="2027-03-21">
   <owner>amanvr@chromium.org</owner>
   <owner>woa-performance@google.com</owner>
   <summary>
@@ -2833,7 +2909,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.Channel.WriteToReadLatencyUs" units="microseconds"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>lizeb@chromium.org</owner>
   <owner>rockot@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2847,7 +2923,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.ChannelLinux.SharedMemoryWriteLatencyUs"
-    units="microseconds" expires_after="2027-01-03">
+    units="microseconds" expires_after="2027-03-07">
   <owner>pasko@chromium.org</owner>
   <owner>nafisabedin@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2873,7 +2949,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.DirectReceiver.AdoptPipeResult"
-    enum="MojoAdoptPipeResult" expires_after="2026-11-29">
+    enum="MojoAdoptPipeResult" expires_after="2027-02-07">
   <owner>joenotcharles@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -2886,7 +2962,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.DirectReceiver.MergePortalsResult"
-    enum="MojoMergePortalsResult" expires_after="2026-11-29">
+    enum="MojoMergePortalsResult" expires_after="2027-02-07">
   <owner>joenotcharles@google.com</owner>
   <owner>pasko@chromium.org</owner>
   <summary>
@@ -2902,7 +2978,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Mojo.EndToEndLatencyUs.{ThreadName}" units="microseconds"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>lizeb@chromium.org</owner>
   <owner>rockot@google.com</owner>
   <owner>mthiesse@chromium.org</owner>
@@ -2933,6 +3009,87 @@ chromium-metrics-reviews@google.com.
   </token>
 </histogram>
 
+<histogram name="Mojo.Ipcz.BufferPoolAllocateBlockFailureSize2"
+    enum="IpczBlockAllocationSize" expires_after="2027-02-01">
+  <owner>pasko@chromium.org</owner>
+  <owner>nafisabedin@google.com</owner>
+  <summary>
+    Logs the block size category of a failed shared memory block allocation
+    attempt in an ipcz BufferPool. Logged on every failed block allocation
+    attempt in BufferPool::AllocateBlock. Subsampled to 1/1000.
+
+    Version 2 expands bucket coverage up to 1 MB.
+  </summary>
+</histogram>
+
+<histogram name="Mojo.Ipcz.BufferPoolAllocateBlockResult" enum="BooleanSuccess"
+    expires_after="2027-02-01">
+  <owner>pasko@chromium.org</owner>
+  <owner>nafisabedin@google.com</owner>
+  <summary>
+    Logs whether an ipcz BufferPool successfully allocated a fixed-size shared
+    memory block from its block allocator pools. Logged on every block
+    allocation attempt in BufferPool::AllocateBlock. Subsampled to 1/1000.
+  </summary>
+</histogram>
+
+<histogram name="Mojo.Ipcz.BufferPoolAllocateBlockSuccessSize2"
+    enum="IpczBlockAllocationSize" expires_after="2027-02-01">
+  <owner>pasko@chromium.org</owner>
+  <owner>nafisabedin@google.com</owner>
+  <summary>
+    Logs the block size category of a successful shared memory block allocation
+    attempt in an ipcz BufferPool. Logged on every successful block allocation
+    attempt in BufferPool::AllocateBlock. Subsampled to 1/1000.
+
+    Version 2 expands bucket coverage up to 1 MB.
+  </summary>
+</histogram>
+
+<histogram name="Mojo.Ipcz.ParcelAllocateBlockFailureSize"
+    enum="IpczBlockAllocationSize" expires_after="2027-02-01">
+  <owner>nafisabedin@google.com</owner>
+  <owner>pasko@chromium.org</owner>
+  <summary>
+    Logs the block size category of a failed shared memory allocation attempt
+    for an ipcz parcel.
+
+    Logged on every failed parcel shared memory allocation attempt in
+    NodeLinkMemory::AllocateFragment. Subsampled to 1/1000. Excludes best-effort
+    allocations (e.g. from the unused BeginPut/EndPut two-phase API).
+  </summary>
+</histogram>
+
+<histogram name="Mojo.Ipcz.ParcelAllocateBlockResult" enum="BooleanSuccess"
+    expires_after="2027-02-01">
+  <owner>nafisabedin@google.com</owner>
+  <owner>pasko@chromium.org</owner>
+  <summary>
+    Logs whether an ipcz parcel successfully allocated a shared memory fragment.
+    Logged on every parcel shared memory allocation attempt in
+    NodeLinkMemory::AllocateFragment. Subsampled to 1/1000. Excludes best-effort
+    allocations (e.g. from the unused BeginPut/EndPut two-phase API).
+  </summary>
+</histogram>
+
+<histogram name="Mojo.Ipcz.ParcelAllocateBlockSuccessSize"
+    enum="IpczBlockAllocationSize" expires_after="2027-02-01">
+  <owner>nafisabedin@google.com</owner>
+  <owner>pasko@chromium.org</owner>
+  <summary>
+    Logs the block size category requested by an ipcz parcel which successfully
+    allocated a shared memory fragment.
+
+    Note that this is the size asked for, not the size handed out. A request is
+    served by the smallest existing allocator that is at least as large, so the
+    shared memory actually consumed may exceed the bucket recorded here.
+
+    Logged on every successful parcel shared memory allocation attempt in
+    NodeLinkMemory::AllocateFragment. Subsampled to 1/1000. Excludes best-effort
+    allocations (e.g. from the unused BeginPut/EndPut two-phase API).
+  </summary>
+</histogram>
+
 <histogram name="Mojo.SharedMemoryVersion.SharedMemoryAllocationSucceeded"
     enum="Boolean" expires_after="2025-11-09">
   <owner>olivierli@chromium.org</owner>
@@ -2946,7 +3103,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="MPArch.ChildProcessLauncher.{Event}" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>ajgo@chromium.org</owner>
   <owner>src/sandbox/policy/win/OWNERS</owner>
   <summary>
@@ -2966,7 +3123,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="MPArch.ChildProcessLaunchFirst" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>pasko@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2977,7 +3134,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="MPArch.ChildProcessLaunchSubsequent" units="ms"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>pasko@chromium.org</owner>
   <owner>yfriedman@chromium.org</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2987,7 +3144,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NativeSmbFileShare.AuthenticationMethod"
-    enum="NativeSmbFileShare_AuthMethod" expires_after="2026-12-16">
+    enum="NativeSmbFileShare_AuthMethod" expires_after="2027-02-14">
   <owner>simmonsjosh@google.com</owner>
   <owner>src/chrome/browser/ash/smb_client/OWNERS</owner>
   <summary>
@@ -3027,7 +3184,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="NQE.Duration.{MethodName}" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>suzukikeita@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
@@ -3045,7 +3202,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="NQE.IsPrivateHost.CacheHit" enum="BooleanCacheHit"
     expires_after="2027-04-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>bashi@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
     Counts how many times the result of NetworkQualityEstimator::IsPrivateHost
@@ -3056,7 +3213,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="NQE.IsPrivateHost.Duration" units="ms"
     expires_after="2027-04-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>bashi@chromium.org</owner>
   <owner>blink-network-stack@google.com</owner>
   <summary>
     The duration of NetworkQualityEstimator::IsPrivateHost. Recorded every time
@@ -3349,17 +3506,6 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="Ozone.Drm.GbmDeviceCount" units="devices"
-    expires_after="2027-07-02">
-  <owner>hitawala@chromium.org</owner>
-  <owner>chrome-gpu-metric-alerts@chromium.org</owner>
-  <summary>
-    The number of successfully created and cached Gbm Device contexts in
-    GbmSurfaceFactory. Recorded once during the first format texturing support
-    check (lazy initialization).
-  </summary>
-</histogram>
-
 <histogram name="Ozone.NeuralStylusReport.ActivePalmTouchCount"
     units="touch event count" expires_after="2023-06-30">
   <owner>napper@chromium.org</owner>
@@ -3631,7 +3777,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PLT.iOS.BrowserInitiatedPageLoadTime2" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>michaeldo@chromium.org</owner>
   <owner>bling-fundamentals@google.com</owner>
   <summary>
@@ -3677,7 +3823,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PLT.iOS.RendererInitiatedPageLoadTime2" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>michaeldo@chromium.org</owner>
   <owner>bling-fundamentals@google.com</owner>
   <summary>
@@ -3757,7 +3903,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Process.Sandbox.IPC.ThreadCreateRemoteThreadErrorCode"
-    enum="WinGetLastError" expires_after="2027-01-03">
+    enum="WinGetLastError" expires_after="2027-03-07">
   <owner>ajgo@chromium.org</owner>
   <owner>wfh@chromium.org</owner>
   <summary>
@@ -3806,7 +3952,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Process.Sandbox.StartSandboxedWin.{Event}Duration"
-    units="microseconds" expires_after="2026-11-29">
+    units="microseconds" expires_after="2027-02-07">
   <owner>ajgo@chromium.org</owner>
   <owner>src/sandbox/policy/win/OWNERS</owner>
   <summary>
@@ -3837,7 +3983,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PushMessaging.DeliveryStatus" enum="PushEventStatus"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>peter@chromium.org</owner>
   <owner>knollr@chromium.org</owner>
   <summary>
@@ -3873,7 +4019,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PushMessaging.PushSubscriptionChangeForNotificationPermissionChangeFired"
-    units="count" expires_after="2026-12-27">
+    units="count" expires_after="2027-02-28">
   <owner>peter@chromium.org</owner>
   <owner>antoniosartori@chromium.org</owner>
   <summary>
@@ -3929,7 +4075,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ReadingList.AddOrReplaceEntry" enum="ReadingListStorageState"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>mastiz@chromium.org</owner>
   <owner>mmrashad@google.com</owner>
   <owner>treib@chromium.org</owner>
@@ -3982,7 +4128,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ReadingList.Read.Number" units="count"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>gambard@chromium.org</owner>
   <owner>bling-team@google.com</owner>
   <summary>Number of read entries in reading list.</summary>
@@ -3998,14 +4144,14 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ReadingList.Unread.Number" units="count"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>gambard@chromium.org</owner>
   <owner>bling-team@google.com</owner>
   <summary>Number of unread entries in reading list.</summary>
 </histogram>
 
 <histogram name="ReadingList.WebUI.LoadCompletedTime" units="ms"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>corising@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -4026,7 +4172,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="ReadingList.{ReadStatus}.Count.{RecordedAt}.{StorageState}"
-    units="count" expires_after="2026-11-29">
+    units="count" expires_after="2027-02-07">
   <owner>mastiz@chromium.org</owner>
   <owner>mmrashad@google.com</owner>
   <owner>treib@chromium.org</owner>
@@ -4243,7 +4389,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SB2.DownloadChecks" enum="SB2DownloadChecks"
-    expires_after="2026-12-22">
+    expires_after="2027-02-28">
   <owner>xinghuilu@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -4255,7 +4401,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SB2.DownloadUrlCheckDuration" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>xinghuilu@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -4276,7 +4422,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="SB2.RemoteCall.CanCheckUrl.{CheckType}"
-    enum="BooleanCanCheckUrl" expires_after="2026-11-29">
+    enum="BooleanCanCheckUrl" expires_after="2027-01-31">
 <!-- Note to owner: This histogram can be renewed 1 full year if it is still
 useful for Chirp alerts (go/crca-alerts). -->
 
@@ -4395,7 +4541,7 @@ should be kept until we remove incident reporting. -->
 </histogram>
 
 <histogram name="SBIRS.UploadResult" enum="ReportProcessingResult"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
 <!-- Note to owner: This histogram can be renewed 1 full year if it is still
 useful for Chirp alerts (go/crca-alerts). -->
 
@@ -4499,7 +4645,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.BrowserExit.Time2" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>etienneb@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -4510,7 +4656,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.EndSession.Time2" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>etienneb@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -4533,7 +4679,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.OtherExit.Time2" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>etienneb@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -4544,7 +4690,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.ShutdownType2" enum="ShutdownType"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>etienneb@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -4569,7 +4715,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.Time.BrowserCloseManager.Canceled" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>aattar@google.com</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -4581,7 +4727,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.Time.BrowserCloseManager.Confirmed" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>aattar@google.com</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -4593,7 +4739,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.Time.RenderProcess.Termination" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>aattar@google.com</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -4604,7 +4750,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="Shutdown.WindowClose.Time2" units="ms"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>etienneb@chromium.org</owner>
   <owner>gab@chromium.org</owner>
   <summary>
@@ -4647,7 +4793,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SignedExchange.LoadResult2" enum="SignedExchangeLoadResult"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>ksakamoto@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
@@ -4759,7 +4905,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SiteIsolatedCodeCache.DataSize" units="bytes"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>olivierli@chromium.org</owner>
   <owner>leszeks@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
@@ -4770,7 +4916,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SiteIsolatedCodeCache.JS.Behaviour"
-    enum="SiteIsolatedCodeCacheJSBehaviour" expires_after="2026-11-22">
+    enum="SiteIsolatedCodeCacheJSBehaviour" expires_after="2027-01-24">
   <owner>awillia@chromium.org</owner>
   <owner>loading-dev@chromium.org</owner>
   <summary>
@@ -4865,6 +5011,44 @@ useful for Chirp alerts (go/crca-alerts). -->
   </summary>
 </histogram>
 
+<histogram name="SpellCheck.Android.Count.{UnderlineType}" enum="Boolean"
+    expires_after="2027-08-01">
+  <owner>hdchuong@google.com</owner>
+  <owner>essential-inputs-team@google.com</owner>
+  <summary>
+    Logged whenever a {UnderlineType} error underline is generated by the
+    Android OS spell checker.
+  </summary>
+  <token key="UnderlineType">
+    <variant name="Grammar" summary="grammar"/>
+    <variant name="Spelling" summary="spelling"/>
+  </token>
+</histogram>
+
+<histogram name="SpellCheck.Android.Request" enum="Boolean"
+    expires_after="2027-08-01">
+  <owner>hdchuong@google.com</owner>
+  <owner>essential-inputs-team@google.com</owner>
+  <summary>
+    Logged whenever a text check request is dispatched via
+    SpellCheckerSessionBridge to the Android OS spell checker on Android.
+  </summary>
+</histogram>
+
+<histogram name="SpellCheck.Android.UnderlineLength.{UnderlineType}"
+    units="code units" expires_after="2027-08-01">
+  <owner>hdchuong@google.com</owner>
+  <owner>essential-inputs-team@google.com</owner>
+  <summary>
+    Length (in character code units) of a {UnderlineType} error underline
+    returned by the Android OS spell checker.
+  </summary>
+  <token key="UnderlineType">
+    <variant name="Grammar" summary="grammar"/>
+    <variant name="Spelling" summary="spelling"/>
+  </token>
+</histogram>
+
 <histogram name="SpellCheck.api.async" units="code units"
     expires_after="2024-12-01">
   <owner>shend@chromium.org</owner>
@@ -4908,14 +5092,25 @@ useful for Chirp alerts (go/crca-alerts). -->
   </summary>
 </histogram>
 
+<histogram name="SpellCheck.Browser.InitForRendererTime" units="ms"
+    expires_after="2027-03-01">
+  <owner>sisidovski@chromium.org</owner>
+  <owner>chrome-loading@google.com</owner>
+  <summary>
+    Logs the time taken to run SpellcheckService::InitForRenderer. This is
+    recorded whenever a new renderer process is created.
+  </summary>
+</histogram>
+
 <histogram name="SpellCheck.CheckedWords" units="words"
-    expires_after="2024-12-01">
+    expires_after="2027-08-01">
   <owner>shend@chromium.org</owner>
   <owner>essential-inputs-team@google.com</owner>
   <summary>
     The number of words checked within a session.
 
-    Warning: this histogram was expired from M83 to M107; data may be missing.
+    Warning: this histogram was expired from M83 to M107 and also from 2024-12
+    to 2026-08; data may be missing.
   </summary>
 </histogram>
 
@@ -4954,29 +5149,42 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SpellCheck.MisspelledWords" units="words"
-    expires_after="2024-12-01">
+    expires_after="2027-08-01">
   <owner>shend@chromium.org</owner>
   <owner>essential-inputs-team@google.com</owner>
   <summary>
     The number of misspelled words within a session.
 
-    Warning: this histogram was expired from M83 to M107; data may be missing.
+    Warning: this histogram was expired from M83 to M107 and also from 2024-12
+    to 2026-08; data may be missing.
+  </summary>
+</histogram>
+
+<histogram name="SpellCheck.Renderer.InitializeTime" units="ms"
+    expires_after="2027-03-01">
+  <owner>sisidovski@chromium.org</owner>
+  <owner>chrome-loading@google.com</owner>
+  <summary>
+    Logs the time taken to run SpellCheck::Initialize on the renderer main
+    thread. This encompasses the construction of the custom dictionary and takes
+    place during renderer initialization.
   </summary>
 </histogram>
 
 <histogram name="SpellCheck.ReplacedWords" units="words"
-    expires_after="2024-12-01">
+    expires_after="2027-08-01">
   <owner>shend@chromium.org</owner>
   <owner>essential-inputs-team@google.com</owner>
   <summary>
     The number of misspelled-but-replaced words within a session.
 
-    Warning: this histogram was expired from M83 to M107; data may be missing.
+    Warning: this histogram was expired from M83 to M107 and also from 2024-12
+    to 2026-08; data may be missing.
   </summary>
 </histogram>
 
 <histogram name="SpellCheck.ShownSuggestions" units="suggestions"
-    expires_after="2024-12-01">
+    expires_after="2027-08-01">
   <owner>shend@chromium.org</owner>
   <owner>essential-inputs-team@google.com</owner>
   <summary>
@@ -4984,7 +5192,8 @@ useful for Chirp alerts (go/crca-alerts). -->
     This is incremented and logged when a context menu with spelling suggestions
     is shown for a misspelled word.
 
-    Warning: this histogram was expired from M83 to M107; data may be missing.
+    Warning: this histogram was expired from M83 to M107 and also from 2024-12
+    to 2026-08; data may be missing.
   </summary>
 </histogram>
 
@@ -5019,11 +5228,14 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SpellCheck.SuggestionHitRatio" units="%"
-    expires_after="2024-12-01">
+    expires_after="2027-08-01">
   <owner>shend@chromium.org</owner>
   <owner>essential-inputs-team@google.com</owner>
   <summary>
     The percentage of replacement executions within suggestion occurrences.
+
+    Warning: this histogram was expired from 2024-12 to 2026-08; data may be
+    missing.
   </summary>
 </histogram>
 
@@ -5115,20 +5327,26 @@ useful for Chirp alerts (go/crca-alerts). -->
 </histogram>
 
 <histogram name="SSORecallPromo.PromoAction" enum="SSOPromoUserAction"
-    expires_after="2026-08-02">
+    expires_after="2027-04-01">
   <owner>jlebel@chromium.org</owner>
   <owner>chrome-signin-team@google.com</owner>
   <summary>
     Action the user takes when the Single Sign On promotion is shown.
+
+    Warning: this histogram was expired from 2026-08-02 (M153) to 2026-09-23
+    (M156); data may be missing.
   </summary>
 </histogram>
 
 <histogram name="SSORecallPromo.PromoSeenCount" units="units"
-    expires_after="2026-08-02">
+    expires_after="2027-04-01">
   <owner>jlebel@chromium.org</owner>
   <owner>chrome-signin-team@google.com</owner>
   <summary>
     Number of times the promotion has been seen on the current device.
+
+    Warning: this histogram was expired from 2026-08-02 (M153) to 2026-09-23
+    (M156); data may be missing.
   </summary>
 </histogram>
 
@@ -5159,7 +5377,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.BundleFetchErrorCode"
     enum="NetErrorCodes" expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The net error code recorded when request for a subresource web bundle was
@@ -5169,7 +5387,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.ContentLength" units="bytes"
     expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The value of content length header of a subresource web bundle, or zero if
@@ -5179,14 +5397,14 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.LoadResult"
     enum="SubresourceWebBundleLoadResult" expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>The result of loading subresource web bundles.</summary>
 </histogram>
 
 <histogram name="SubresourceWebBundles.MaxMemoryUsagePerProcess" units="bytes"
     expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The max memory usage per renderer process for subresource web bundles which
@@ -5197,7 +5415,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.OriginType"
     enum="SubresourceWebBundleOriginType" expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The counts of Web Bundles origin types requested by Subresource Loading with
@@ -5208,7 +5426,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.ReceivedSize" units="bytes"
     expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The received data size of a subresource web bundle. Recorded when received
@@ -5218,7 +5436,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubresourceWebBundles.ResourceCount" units="resources"
     expires_after="2027-09-01">
-  <owner>hayato@chromium.org</owner>
+  <owner>horo@chromium.org</owner>
   <owner>webpackage-dev@chromium.org</owner>
   <summary>
     The number of resources contained in a web bundle. Recorded when bundle
@@ -5228,7 +5446,7 @@ useful for Chirp alerts (go/crca-alerts). -->
 
 <histogram name="SubscriptionEligibility.AiSubscriptionTierStatus"
     enum="SubscriptionEligibilityAiSubscriptionTierStatus"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sophiechang@chromium.org</owner>
   <owner>chrome-intelligence-core@google.com</owner>
   <summary>
@@ -5491,17 +5709,6 @@ should be kept until we use this API.  -->
   </summary>
 </histogram>
 
-<histogram name="UpdateClient.CupFallbackToEtag2" enum="Boolean"
-    expires_after="2027-07-31">
-  <owner>noahrose@google.com</owner>
-  <owner>sorin@chromium.org</owner>
-  <summary>
-    Recorded for each successful Client Update Protocol (CUP) validation.
-    Records true if the proof came from the ETag header, or false if it came
-    from the X-Cup-Server-Proof header.
-  </summary>
-</histogram>
-
 <histogram name="UpdateClient.CupValidationResult" enum="BooleanSuccess"
     expires_after="2027-07-21">
   <owner>deckerjames@google.com</owner>
@@ -5530,7 +5737,7 @@ should be kept until we use this API.  -->
 </histogram>
 
 <histogram name="UpdateClient.DownloadTime2{AppID}" units="ms"
-    expires_after="2026-12-16">
+    expires_after="2027-02-14">
   <owner>noahrose@google.com</owner>
   <owner>sorin@chromium.org</owner>
   <summary>
@@ -5545,7 +5752,7 @@ should be kept until we use this API.  -->
 </histogram>
 
 <histogram name="UpdateClient.UnzipTime{AppID}" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>noahrose@google.com</owner>
   <owner>sorin@chromium.org</owner>
   <summary>
@@ -5560,7 +5767,7 @@ should be kept until we use this API.  -->
 </histogram>
 
 <histogram name="UpgradeDetector.DaysBeforeUpgrade" units="days"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -5573,7 +5780,7 @@ should be kept until we use this API.  -->
 </histogram>
 
 <histogram name="UpgradeDetector.HoursBeforeUpgrade" units="hours"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -5829,7 +6036,7 @@ regressions. -->
 </histogram>
 
 <histogram name="VoiceInteraction.FinishEventSource"
-    enum="VoiceInteractionEventSource" expires_after="2027-01-17">
+    enum="VoiceInteractionEventSource" expires_after="2027-03-21">
   <owner>basiaz@google.com</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -5839,7 +6046,7 @@ regressions. -->
 </histogram>
 
 <histogram name="VoiceInteraction.StartEventSource"
-    enum="VoiceInteractionEventSource" expires_after="2026-12-06">
+    enum="VoiceInteractionEventSource" expires_after="2027-02-07">
   <owner>basiaz@google.com</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -5849,7 +6056,7 @@ regressions. -->
 </histogram>
 
 <histogram name="VoiceInteraction.VoiceResultConfidenceValue" units="%"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>basiaz@google.com</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -5862,7 +6069,7 @@ regressions. -->
 </histogram>
 
 <histogram name="VoiceInteraction.VoiceSearchResult" enum="BooleanSuccess"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>basiaz@google.com</owner>
   <owner>chrome-language@google.com</owner>
   <summary>
@@ -5872,7 +6079,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebContentsObserver.{Method}{FrameType}" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-02-07">
   <owner>cduvall@chromium.org</owner>
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
@@ -5903,7 +6110,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebFont.BlankTextShownTime" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>kenjibaheux@chromium.org</owner>
   <owner>ksakamoto@chromium.org</owner>
   <summary>
@@ -5914,7 +6121,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebFont.CacheHit" enum="WebFontCacheHit"
-    expires_after="2026-12-13">
+    expires_after="2027-02-14">
   <owner>hajimehoshi@chromium.org</owner>
   <owner>kenjibaheux@chromium.org</owner>
   <owner>kouhei@chromium.org</owner>
@@ -5926,20 +6133,8 @@ regressions. -->
   </summary>
 </histogram>
 
-<histogram name="WebFont.Clients.RenderBlockingFonts.ExpiredFonts"
-    units="fonts" expires_after="2024-04-28">
-  <owner>xiaochengh@chromium.org</owner>
-  <owner>chrome-rendering-core@google.com</owner>
-  <summary>
-    Recorded when render-blocking web font preloads have reached the maximum
-    blocking time, and therefore, turned into non-render-blocking. Records the
-    number of web font preloads that are still pending. This is a diagnostic
-    metric for feature RenderBlockingFonts.
-  </summary>
-</histogram>
-
 <histogram name="WebFont.DownloadTime.LoadError" units="ms"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>kenjibaheux@chromium.org</owner>
   <owner>ksakamoto@chromium.org</owner>
   <summary>
@@ -5949,7 +6144,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebFont.HadBlankText" enum="BooleanHadBlankText"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>kenjibaheux@chromium.org</owner>
   <owner>ksakamoto@chromium.org</owner>
   <summary>
@@ -5981,7 +6176,7 @@ regressions. -->
 </histogram>
 
 <histogram name="WebShare.SafeBrowsingCheck.Result"
-    enum="WebShareSafeBrowsingCheckResult" expires_after="2026-11-22">
+    enum="WebShareSafeBrowsingCheckResult" expires_after="2027-02-07">
   <owner>thefrog@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>

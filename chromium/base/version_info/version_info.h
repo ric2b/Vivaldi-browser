@@ -26,9 +26,14 @@ constexpr std::string_view GetProductName() {
 }
 
 // Returns the version number, e.g. "6.0.490.1".
+// Vivaldi
+#if BUILDFLAG(IS_ANDROID) && !defined(VIVALDI_BUILD)
+std::string_view GetVersionNumber();
+#else
 constexpr std::string_view GetVersionNumber() {
   return CHROME_PRODUCT_VERSION;
 }
+#endif
 
 // Returns the major component (aka the milestone) of the version as an int,
 // e.g. 6 when the version is "6.0.490.1".

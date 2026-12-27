@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+assert(false) # Vivaldi keep disabled
+
 import("//components/proto_extras/proto_extras.gni")
 import("//testing/test.gni")
 import("//third_party/protobuf/proto_library.gni")
@@ -80,6 +82,8 @@ source_set("private_ai") {
   public_deps = [
     ":features",
     "//components/private_ai/mojom",
+    "//components/streaming_client",
+    "//services/network/public/cpp",
   ]
   deps = [
     ":proto",
@@ -99,7 +103,6 @@ source_set("private_ai") {
     "//mojo/public/cpp/system",
     "//net",
     "//services/cert_verifier/public/mojom",
-    "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//third_party/boringssl",
     "//third_party/oak:oak_proto",
@@ -184,6 +187,7 @@ source_set("unit_tests") {
     "//components/private_ai/phosphor:unit_tests",
     "//components/private_ai/proto_utils:unit_tests",
     "//mojo/public/cpp/system",
+    "//net/traffic_annotation:test_support",
     "//services/network:test_support",
     "//services/network/public/mojom",
     "//testing/gmock",

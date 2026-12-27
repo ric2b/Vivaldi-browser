@@ -372,6 +372,7 @@ estetty</translation>
 <translation id="5166345991950198590">Näytä huippusivut</translation>
 <translation id="5191012692655103305">Noudetaan välilehtiä ja historiaa...</translation>
 <translation id="5195305454041437917">Näytä X ehdotusten poistamiseksi</translation>
+<translation id="5234764350956374838">Kuittaa nähdyksi</translation>
 <translation id="5238642303473095117">Poista tiedot</translation>
 <translation id="5245732982828228444">Löydät muistiinpanosi täältä</translation>
 <translation id="5271549068863921519">Tallenna salasana</translation>
@@ -450,6 +451,7 @@ Korjaa se astuksista.</translation>
 <translation id="6224086034182508647">Verkkosivuston ulkoasuasetukset</translation>
 <translation id="6253990869902066991">Vivaldi virkistää sivuja odottamatta</translation>
 <translation id="6257488392933423163">Näytä HTML-muodossa</translation>
+<translation id="6266023433482799297">Verkkosivu näkyy lukutilassa.</translation>
 <translation id="6275978505813092431">Syötä kuva</translation>
 <translation id="6329717714920146925">Verkkosivustot (vai katselu)</translation>
 <translation id="6346549829676591152">Käytä hakuhistoriaa</translation>
@@ -587,7 +589,7 @@ Korjaa se astuksista.</translation>
 <translation id="7801204999757211519">Onko sivulla jo tili? <ph name="BEGIN_LINK" />Kirjaudu sisään ➔<ph name="END_LINK" /></translation>
 <translation id="780301667611848630">Ei kiitos</translation>
 <translation id="7850070199083838600">Luodaanko uusi ryhmä?</translation>
-<translation id="7856347297971871396">Tahdistettujen välilehtien luettelo</translation>
+<translation id="7856347297971871396">Listaus synkronoiduista välilehdistä</translation>
 <translation id="7862984977194621600">Käytä hakuehdotuksia</translation>
 <translation id="7870765213383950011">Ensimmäinen ryhmä</translation>
 <translation id="7914995060146784406">Muokkaa muistiinpanoa</translation>
@@ -624,7 +626,7 @@ Korjaa se astuksista.</translation>
 <translation id="8289933454364510719">Alhaalla tai ylhäällä</translation>
 <translation id="8304044605002588416">Aloitussivun mukautuspainike</translation>
 <translation id="8304538706952727936">Irtaudu digijäteistä</translation>
-<translation id="8316087354921793295">Tahdistuksen ollessa aktiivinen tietosi tallentuvat Vivaldi-tilillesi.</translation>
+<translation id="8316087354921793295">Kun synkronointi on käytössä, tallennetaan tietosi Vivaldi-tilillesi.</translation>
 <translation id="8323167517179506834">Syötä URL-osoite</translation>
 <translation id="8326104954595890674">Uusi yksityisvälilehti</translation>
 <translation id="8329813750766387010">Päivitetty: <ph name="DATE" /></translation>

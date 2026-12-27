@@ -13,13 +13,20 @@
 <translation id="1626105448931436644">共有タブスタックについて詳しく見る</translation>
 <translation id="1644574205037202324">履歴</translation>
 <translation id="1829244130665387512">ページ内を検索するで</translation>
+<translation id="1839634099873376237">{NUMBER_OF_TABS, plural,
+=1 {共有タブスタックで新しいアクティビティがある <ph name="TABS_COUNT_ONE" /> 件のタブ確認}
+other {共有タブスタックで新しいアクティビティがある <ph name="TABS_COUNT_MANY" /> 件のタブ確認}
+}</translation>
 <translation id="1925021887439448749">カスタムウェブアドレス入れる</translation>
+<translation id="197242951608864241">{NUM_OTHER_MEMBERS, plural,
+=1 {<ph name="OWNER_FIRST_NAME" /> はんと他 <ph name="NUMBER_OF_OTHER_MEMBERS" /> 名のタブスタックに参加}
+other {<ph name="OWNER_FIRST_NAME" /> はんと他 <ph name="NUMBER_OF_OTHER_MEMBERS" /> 名のタブスタックに参加}
+}</translation>
 <translation id="2038563949887743358">[デスクトップ版サイトを見る] オンにしとくわ</translation>
 <translation id="2067565353468675023"><ph name="OWNER_FIRST_NAME" /> のタブスタックに入る</translation>
 <translation id="208033313373016095">ウェブページのリーダービュー</translation>
 <translation id="2149973817440762519">ブックマークいらう</translation>
 <translation id="2306442503286132111">ブックマーク、<ph name="FOLDER_NAME" /> フォルダーに保存したで</translation>
-<translation id="2433507940547922241">ええ格好つける</translation>
 <translation id="2495373685671077949">タブやスタック検索</translation>
 <translation id="2500281581698062897">「<ph name="GROUP_NAME" />」タブスタックへのアクセスはすぐほかされて、<ph name="BLOCKED_MEMBER_FULL_NAME" />（<ph name="BLOCKED_MEMBER_EMAIL" />）は各サービス上でやり取りできへんようになるで。</translation>
 <translation id="2546283357679194313">Cookieとサイトデータ</translation>
@@ -44,6 +51,10 @@
 <translation id="3298614730029636660">スタックから離れる</translation>
 <translation id="3359462099791810823">このスタックは保持して後でタブ追加することも、いらんかったらほかすこともできるで。</translation>
 <translation id="3478414204555961127">リーダービュー</translation>
+<translation id="3492241834031916806">{TAB_COUNT, plural,
+=1 {タブ <ph name="TAB_COUNT_ONE" /> 件のタブスタック（色: <ph name="COLOR_NAME" />）を、さらのバックグラウンドタブスタックとして復元}
+other {タブ <ph name="TAB_COUNT_MANY" /> 件のタブスタック（色: <ph name="COLOR_NAME" />）を、さらのバックグラウンドタブスタックとして復元}
+}</translation>
 <translation id="3504699618187058974">タブスタックする</translation>
 <translation id="3518985090088779359">OK、いこう</translation>
 <translation id="3571177741182643350">未読記事 - オフラインでも読めるで：</translation>
@@ -55,7 +66,7 @@
 <translation id="395421286877117532">タブスタックいじって「完了」タップして</translation>
 <translation id="3987993985790029246">リンクコピー</translation>
 <translation id="399014816462153200">読んだ記事：</translation>
-<translation id="4048089913902125176"><ph name="TITLE_OF_GROUP" /> タブスタック（色: <ph name="COLOR_NAME" />、サイト: <ph name="URL_LIST" />）開く</translation>
+<translation id="4048089913902125176"><ph name="TITLE_OF_GROUP" /> タブスタック（色: <ph name="COLOR_NAME" />、サイト: <ph name="URL_LIST" />）開く。</translation>
 <translation id="40716919553748435">{TAB_COUNT, plural,
           =1 {<ph name="TAB_COUNT_ONE" /> のタブ}
           other {<ph name="TAB_COUNT_MANY" /> のタブ, <ph name="TAB_COUNT_INCOGNITO" /> のプライベートタブ}}</translation>
@@ -70,6 +81,10 @@
 <translation id="4269820728363426813">リンクアドレスコピー</translation>
 <translation id="4291407919474070700"><ph name="BEGIN_LINK" />Androidの設定で画面ロック有効にする<ph name="END_LINK" /></translation>
 <translation id="4304713468139749426">パスワードマネージャー</translation>
+<translation id="4393275721087307686">{NUMBER_OF_TABS, plural,
+=1 {共有タブスタックで新しいアクティビティがある標準タブが <ph name="TABS_COUNT_ONE" /> 件あるで}
+other {共有タブスタックで新しいアクティビティがある標準タブが <ph name="TABS_COUNT_MANY" /> 件あるで}
+}</translation>
 <translation id="4445802392779002787">スタックにタブ入れる</translation>
 <translation id="451872707440238414">ブックマーク検索</translation>
 <translation id="4526803704855831732">プライベートタブ</translation>
@@ -91,6 +106,10 @@ VivaldiでGoogleがデフォルトの検索エンジンに設定されてたら�
 <translation id="4943872375798546930">見つからへんわ</translation>
 <translation id="49576331685473090">コンテンツブロッカー</translation>
 <translation id="4964059453543967592">閉じたスタックまた開く</translation>
+<translation id="4972397775068600917">{TAB_GROUP_COUNT, plural,
+=1 {<ph name="TAB_GROUPS_ONE" /> 件のタブスタック}
+other {<ph name="TAB_GROUPS_MANY" /> 件のタブスタック}
+}</translation>
 <translation id="5048396920203761159">{TAB_COUNT, plural,
           =1 {<ph name="TAB_COUNT_ONE" /> のプライベートタブ}
           other {<ph name="TAB_COUNT_NORMAL" /> のプライベートタブ}}</translation>
@@ -173,4 +192,5 @@ VivaldiでGoogleがデフォルトの検索エンジンに設定されてたら�
 <translation id="9099398755190923267">ユーザー全員「<ph name="GROUP_NAME" />」タブスタックへのアクセス即時に失って、デバイス全部からそのスタックほかされるで</translation>
 <translation id="930124987204876019">履歴、Cookie、サイトデータ、キャッシュほかす…</translation>
 <translation id="961856697154696964">閲覧履歴データほかす</translation>
+<translation id="992223576089545146">プライベートタブ検索</translation>
 </translationbundle>

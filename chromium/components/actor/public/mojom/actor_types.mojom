@@ -163,6 +163,10 @@ enum ActionResultCode {
   // inspections for sensitive data.
   kActionBlockedByEnterpriseContentScan = 51,
 
+  // The action or tool targeted a tab, window, or resource belonging to a
+  // different profile than the active task.
+  kActionTargetCrossProfile = 52,
+
   // Please see the comment above about adding new values.
 
   ///////////////////////////////////////////////////////////////////////
@@ -535,6 +539,58 @@ enum ActionResultCode {
 
   // The trigger field for OTP filling was not found.
   kOtpFieldNotFound = 1416,
+
+  ///////////////////////////////////////////////////////////////////////
+  // Codes 1500-1599: Errors for translate page.
+
+  // Translation is not available or supported for the tab.
+  kTranslateServiceUnavailable = 1500,
+
+  // The requested target language is not supported.
+  kTranslateUnsupportedLanguage = 1501,
+
+  ///////////////////////////////////////////////////////////////////////
+  // Codes 1600-1699: Errors for bookmark management.
+
+  // The BookmarkModel was not loaded or not available.
+  kBookmarkModelNotLoaded = 1600,
+
+  // Codes 1700-1799: Errors for find and highlight tool.
+
+  // The requested text could not be found or highlighted on the page.
+  kFindAndHighlightTextNotFound = 1700,
+
+  ///////////////////////////////////////////////////////////////////////
+  // Codes 1800-1899: Action results for file upload.
+
+  // The file was not authorized in the session allowlist.
+  kFileUploadUnauthorizedFile = 1800,
+
+  // No files were provided for the file upload action.
+  kFileUploadEmptyFileList = 1801,
+
+  ///////////////////////////////////////////////////////////////////////
+  // Codes 1900-1999: Errors for perform search.
+
+  // Template URL service for search was not available.
+  kSearchServiceUnavailable = 1900,
+
+  // Search could not be performed because default search provider was not set.
+  kDefaultSearchProviderNotSet = 1901,
+
+  ///////////////////////////////////////////////////////////////////////
+  // Codes 2000-2099: Errors for page search (switch tab, open known page).
+
+  // The query did not match any page.
+  kPageSearchNoMatch = 2000,
+
+  // The query matched more than one page, so the tool did not act. The message
+  // lists the candidates so the caller can disambiguate and retry.
+  kPageSearchAmbiguousMatch = 2001,
+
+  // The query only matched the currently active tab, so no tab switch was
+  // performed.
+  kPageSearchAlreadyOnMatchingTab = 2002,
 
   // Please see the comment above about adding new values.
 };

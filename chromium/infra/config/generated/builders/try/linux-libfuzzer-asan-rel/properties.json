@@ -10,7 +10,7 @@
             "builder_id": {
               "bucket": "ci",
               "builder": "Libfuzzer Upload Linux ASan",
-              "project": "chromium-m152"
+              "project": "chromium-m156"
             },
             "builder_spec": {
               "builder_group": "chromium.fuzz",
@@ -26,6 +26,9 @@
                 "target_platform": "linux"
               },
               "legacy_gclient_config": {
+                "apply_configs": [
+                  "checkout_mesa"
+                ],
                 "config": "chromium"
               }
             }
@@ -36,7 +39,7 @@
         {
           "bucket": "ci",
           "builder": "Libfuzzer Upload Linux ASan",
-          "project": "chromium-m152"
+          "project": "chromium-m156"
         }
       ]
     }

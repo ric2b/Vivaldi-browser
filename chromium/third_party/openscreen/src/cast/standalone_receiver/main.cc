@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <format>
 #include <iostream>
 #include <memory>
 #include <random>
@@ -25,7 +26,6 @@
 #include "third_party/getopt/getopt.h"
 #include "util/chrono_helpers.h"
 #include "util/string_util.h"
-#include "util/stringprintf.h"
 #include "util/trace_logging.h"
 #include "util/uuid.h"
 
@@ -85,7 +85,7 @@ options:
 
 )";
 
-  std::cerr << StringFormat(kTemplate, argv0);
+  std::cerr << std::format(kTemplate, argv0);
 }
 
 InterfaceInfo GetInterfaceInfoFromName(const char* name) {
@@ -243,7 +243,7 @@ int RunStandaloneReceiver(int argc, char* argv[]) {
   }
 
   const std::string receiver_id =
-      string_util::StrCat({"Standalone Receiver on ", args->interface_name});
+      StrCat("Standalone Receiver on ", args->interface_name);
   ErrorOr<GeneratedCredentials> creds = GenerateCredentials(
       receiver_id, args->private_key_path, args->developer_certificate_path);
   OSP_CHECK(creds.is_value()) << creds.error();
@@ -259,7 +259,7 @@ int RunStandaloneReceiver(int argc, char* argv[]) {
   RunCastService(
       task_runner,
       CastService::Configuration{
-          *task_runner, interface, std::move(creds.value()),
+          raw_ref(*task_runner), interface, std::move(creds.value()),
           Uuid::GenerateRandomV4().AsLowercaseString(), args->friendly_name,
           args->model_name, args->enable_discovery, args->enable_dscp,
           args->enable_input_events});

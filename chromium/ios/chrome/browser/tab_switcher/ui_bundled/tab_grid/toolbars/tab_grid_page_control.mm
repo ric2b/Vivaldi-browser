@@ -24,6 +24,7 @@
 // Vivaldi
 #import "app/vivaldi_apptools.h"
 #import "ios/chrome/browser/ui/tab_switcher/tab_grid/vivaldi_tab_grid_page_control_constants.h"
+#import "ios/ui/vivaldi_symbols/vivaldi_symbol_helpers.h"
 #import "vivaldi/ios/grit/vivaldi_ios_native_strings.h"
 
 using vivaldi::IsVivaldiRunning;
@@ -144,24 +145,20 @@ UIImageView* ImageViewForSymbol(NSString* symbol_name,
 }
 #else
 UIImage* SymbolForTabGridPage(TabGridPage page, bool selected) {
-  NSString* symbol_name;
-  bool is_system_symbol = false;
+  Symbol symbol;
   switch (page) {
     case TabGridPageRegularTabs:
-      symbol_name = kSquareNumberSymbol;
+      symbol = SymbolSquareNumber;
       break;
     case TabGridPageIncognitoTabs:
-      symbol_name = kIncognitoSymbol;
+      symbol = SymbolIncognito;
       break;
     case TabGridPageTabGroups:
-      symbol_name = kTabGroupsSymbol;
-      is_system_symbol = true;
+      symbol = SymbolTabGroups;
       break;
   }
   CGFloat size = selected ? kSelectedSymbolSize : kUnselectedSymbolSize;
-  return is_system_symbol
-             ? DefaultSymbolTemplateWithPointSize(symbol_name, size)
-             : CustomSymbolTemplateWithPointSize(symbol_name, size);
+  return SymbolTemplateWithPointSize(symbol, size);
 }
 
 // Returns the view for an unselected icon with the given `image`.
@@ -844,11 +841,13 @@ UIView* UnselectedIconForImage(UIImage* image) {
         self.incognitoNotSelectedIcon = iconNotSelected;
         break;
       case TabGridPageTabGroups:
-          // Use same style as not selected.
-          iconSelected = ImageViewForSymbol(kTabGroupsSymbol, /*selected=*/false,
-                                            /*is_system_symbol=*/true);
-          iconNotSelected = ImageViewForSymbol(kTabGroupsSymbol, /*selected=*/false,
-                                               /*is_system_symbol=*/true);
+        // Use same style as not selected.
+        iconSelected = [[UIImageView alloc]
+            initWithImage:SymbolTemplateWithPointSize(SymbolTabGroups,
+                                                      kUnselectedSymbolSize)];
+        iconNotSelected = [[UIImageView alloc]
+            initWithImage:SymbolTemplateWithPointSize(SymbolTabGroups,
+                                                      kUnselectedSymbolSize)];
 
         self.tabGroupsSelectedIcon = iconSelected;
         self.tabGroupsNotSelectedIcon = iconNotSelected;

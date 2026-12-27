@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import {assert} from 'chai';
+import sinon from 'sinon';
 
 import * as Common from '../../core/common/common.js';
 import * as Platform from '../../core/platform/platform.js';
@@ -13,6 +14,7 @@ import * as Bindings from '../../models/bindings/bindings.js';
 import * as Breakpoints from '../../models/breakpoints/breakpoints.js';
 import * as Persistence from '../../models/persistence/persistence.js';
 import * as Workspace from '../../models/workspace/workspace.js';
+import {raf, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {createFakeSetting, describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
 import {MockDebuggerBackend} from '../../testing/MockScopeChain.js';
 import type {TestUniverse} from '../../testing/TestUniverse.js';
@@ -153,26 +155,94 @@ describe('TabbedEditorContainer', () => {
       testUniverse = backend.universe;
       Root.DevToolsContext.setGlobalInstance(testUniverse.context as Root.DevToolsContext.WritableDevToolsContext);
       persistence = testUniverse.persistence;
+      const actionRegistryInstance = UI.ActionRegistry.ActionRegistry.instance({forceNew: true});
+      UI.ShortcutRegistry.ShortcutRegistry.instance({forceNew: true, actionRegistry: actionRegistryInstance});
       void testUniverse.networkPersistenceManager;
 
-      const delegate: Sources.TabbedEditorContainer.TabbedEditorContainerDelegate = {
-        viewForFile: uiSourceCode => {
-          let view = views.get(uiSourceCode);
-          if (!view) {
-            view = new UI.Widget.Widget();
-            views.set(uiSourceCode, view);
-          }
-          return view;
-        },
-        recycleUISourceCodeFrame: () => {},
-      };
       const setting = createFakeSetting<LocalSerializedHistoryItem[]>('previously-viewed-files', []);
-      const placeholder = document.createElement('div');
-      tabbedEditorContainer = new Sources.TabbedEditorContainer.TabbedEditorContainer(delegate, setting, placeholder);
+      tabbedEditorContainer = new Sources.TabbedEditorContainer.TabbedEditorContainer();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      tabbedEditorContainer.historyManager = {trackSourceFrameCursorJumps: () => {}} as any;
+      tabbedEditorContainer.previouslyViewedFilesSetting = setting;
+      // Hook getOrCreateSourceView for tests replacing the view caching
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      sinon.stub(tabbedEditorContainer as any, 'getOrCreateSourceView').callsFake(uiSourceCode => {
+        let view = views.get(uiSourceCode as Workspace.UISourceCode.UISourceCode);
+        if (!view) {
+          view = new UI.Widget.Widget();
+          views.set(uiSourceCode as Workspace.UISourceCode.UISourceCode, view);
+        }
+        return view;
+      });
     });
 
     afterEach(() => {
       Root.DevToolsContext.setGlobalInstance(null);
+    });
+
+    it('renders shortcuts in placeholder', async () => {
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'shortcutsForAction').callsFake(actionId => {
+        if (actionId === 'quick-open.show') {
+          return [{descriptors: [{name: 'Ctrl+P'}]}] as unknown as UI.KeyboardShortcut.KeyboardShortcut[];
+        }
+        return [];
+      });
+      sinon.stub(UI.ActionRegistry.ActionRegistry.instance(), 'getAction').callsFake(_ => {
+        return {execute: () => Promise.resolve()} as unknown as UI.ActionRegistration.Action;
+      });
+
+      const setting = createFakeSetting<LocalSerializedHistoryItem[]>('previously-viewed-files', []);
+      const container = new Sources.TabbedEditorContainer.TabbedEditorContainer();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      container.historyManager = {trackSourceFrameCursorJumps: () => {}} as any;
+      container.previouslyViewedFilesSetting = setting;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      sinon.stub(container as any, 'getOrCreateSourceView').returns(new UI.Widget.Widget());
+
+      renderElementIntoDOM(container);
+      const tabbedPane = container.tabbedPaneForTesting;
+      await raf();
+
+      (tabbedPane.getWidget() as UI.TabbedPane.TabbedPane).performUpdate();
+      const placeholder =
+          (tabbedPane.getWidget() as UI.TabbedPane.TabbedPane).contentElement?.querySelector('.sources-placeholder') as
+          HTMLElement;
+      assert.exists(placeholder);
+
+      const shortcutLines = placeholder.querySelectorAll('.shortcut-line');
+      assert.lengthOf(shortcutLines, 2);
+
+      const button = shortcutLines[0].querySelector('button');
+      assert.exists(button);
+      assert.strictEqual(button?.textContent, 'Open file');
+
+      const keys = Array.from(shortcutLines[0].querySelectorAll('.keybinds-key span')).map(span => span.textContent);
+      assert.lengthOf(keys, 1);
+
+      assert.notExists(shortcutLines[1].querySelector('button'));
+    });
+
+    it('triggers addFileSystem when select folder button is clicked', async () => {
+      const addFileSystemStub =
+          sinon.stub(Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager.instance(), 'addFileSystem')
+              .resolves(null);
+
+      renderElementIntoDOM(tabbedEditorContainer);
+      const tabbedPane = tabbedEditorContainer.tabbedPaneForTesting;
+      await raf();
+
+      (tabbedPane.getWidget() as UI.TabbedPane.TabbedPane).performUpdate();
+      const placeholder =
+          (tabbedPane.getWidget() as UI.TabbedPane.TabbedPane).contentElement?.querySelector('.sources-placeholder') as
+          HTMLElement;
+      assert.exists(placeholder);
+
+      const button = placeholder.querySelector('button');
+      assert.exists(button);
+      assert.strictEqual(button?.textContent, 'Select folder');
+
+      button?.click();
+      sinon.assert.calledOnce(addFileSystemStub);
     });
 
     it('keeps selected tab when persistence binding is created', async () => {
@@ -180,6 +250,7 @@ describe('TabbedEditorContainer', () => {
       const fsUrlfoo = urlString`file:///var/www/foo.js`;
       const fsUrlbar = urlString`file:///var/www/bar.js`;
 
+      renderElementIntoDOM(tabbedEditorContainer);
       const {uiSourceCode: networkSourceCode} = createContentProviderUISourceCode({
         url: networkUrl,
         mimeType: 'text/javascript',
@@ -207,17 +278,18 @@ describe('TabbedEditorContainer', () => {
       tabbedEditorContainer.showFile(networkSourceCode);
       tabbedEditorContainer.showFile(fsSourceCode);
 
-      const tabbedPane = tabbedEditorContainer.view as UI.TabbedPane.TabbedPane;
+      const tabbedPane = tabbedEditorContainer.tabbedPaneForTesting;
 
       // Verify initial tabs.
+      await raf();
       let tabs = tabbedPane.tabs;
       assert.lengthOf(tabs, 3);
       assert.strictEqual(tabs[0].title, 'bar.js');
-      assert.strictEqual(tabbedPane.tabView(tabs[0].id), views.get(barSourceCode));
+
       assert.strictEqual(tabs[1].title, 'foo.js');
-      assert.strictEqual(tabbedPane.tabView(tabs[1].id), views.get(networkSourceCode));
+
       assert.strictEqual(tabs[2].title, 'foo.js');
-      assert.strictEqual(tabbedPane.tabView(tabs[2].id), views.get(fsSourceCode));
+
       assert.isTrue(tabs[2].selected);
 
       // Create binding.
@@ -225,12 +297,13 @@ describe('TabbedEditorContainer', () => {
       await persistence.addBinding(binding);
 
       // Verify tabs after binding.
+      await raf();
       tabs = tabbedPane.tabs;
       assert.lengthOf(tabs, 2);
       assert.strictEqual(tabs[0].title, 'bar.js');
-      assert.strictEqual(tabbedPane.tabView(tabs[0].id), views.get(barSourceCode));
+
       assert.strictEqual(tabs[1].title, 'foo.js');
-      assert.strictEqual(tabbedPane.tabView(tabs[1].id), views.get(fsSourceCode));
+
       assert.isTrue(tabs[1].selected);
     });
 
@@ -238,6 +311,7 @@ describe('TabbedEditorContainer', () => {
       const networkUrl = urlString`http://127.0.0.1:8000/devtools/persistence/resources/foo.js`;
       const fsUrl = urlString`file:///var/www/devtools/persistence/resources/foo.js`;
 
+      renderElementIntoDOM(tabbedEditorContainer);
       const {uiSourceCode: networkSourceCode} = createContentProviderUISourceCode({
         url: networkUrl,
         mimeType: 'text/javascript',
@@ -256,27 +330,29 @@ describe('TabbedEditorContainer', () => {
       // Open the network tab.
       tabbedEditorContainer.showFile(networkSourceCode);
 
-      const tabbedPane = tabbedEditorContainer.view as UI.TabbedPane.TabbedPane;
+      const tabbedPane = tabbedEditorContainer.tabbedPaneForTesting;
 
       // Verify that the network tab is opened.
+      await raf();
       let tabs = tabbedPane.tabs;
       assert.lengthOf(tabs, 1);
-      assert.strictEqual(tabbedPane.tabView(tabs[0].id), views.get(networkSourceCode));
 
       // Create binding.
       const binding = new Persistence.Persistence.PersistenceBinding(networkSourceCode, fsSourceCode);
       await persistence.addBinding(binding);
 
       // Verify tabs after binding: network tab is replaced by the file system tab.
+      await raf();
       tabs = tabbedPane.tabs;
       assert.lengthOf(tabs, 1);
-      assert.strictEqual(tabbedPane.tabView(tabs[0].id), views.get(fsSourceCode));
+
     });
 
     it('opens filesystem UISourceCode when network UISourceCode with persistence binding is shown', async () => {
       const networkUrl = urlString`http://127.0.0.1:8000/devtools/persistence/resources/foo.js`;
       const fsUrl = urlString`file:///var/www/devtools/persistence/resources/foo.js`;
 
+      renderElementIntoDOM(tabbedEditorContainer);
       const {uiSourceCode: networkSourceCode} = createContentProviderUISourceCode({
         url: networkUrl,
         mimeType: 'text/javascript',
@@ -299,12 +375,13 @@ describe('TabbedEditorContainer', () => {
       // Show the network file.
       tabbedEditorContainer.showFile(networkSourceCode);
 
-      const tabbedPane = tabbedEditorContainer.view as UI.TabbedPane.TabbedPane;
+      const tabbedPane = tabbedEditorContainer.tabbedPaneForTesting;
 
       // Verify that the filesystem tab is opened, not the network one.
+      await raf();
       const tabs = tabbedPane.tabs;
       assert.lengthOf(tabs, 1);
-      assert.strictEqual(tabbedPane.tabView(tabs[0].id), views.get(fsSourceCode));
+
       assert.strictEqual(tabbedEditorContainer.currentFile(), fsSourceCode);
     });
   });
@@ -336,18 +413,14 @@ describeWithEnvironment('TabbedEditorContainer', () => {
       Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance({forceNew: true, workspace});
       UI.ShortcutRegistry.ShortcutRegistry.instance({forceNew: true, actionRegistry: actionRegistryInstance});
 
-      class MockDelegate implements Sources.TabbedEditorContainer.TabbedEditorContainerDelegate {
-        viewForFile(_uiSourceCode: Workspace.UISourceCode.UISourceCode) {
-          return new UI.Widget.Widget();
-        }
-        recycleUISourceCodeFrame() {
-        }
-      }
-      const delegate = new MockDelegate();
       const setting =
           createFakeSetting<Sources.TabbedEditorContainer.SerializedHistoryItem[]>('previouslyViewedFilesSetting', []);
-      const tabbedEditorContainer =
-          new Sources.TabbedEditorContainer.TabbedEditorContainer(delegate, setting, document.createElement('div'));
+      const tabbedEditorContainer = new Sources.TabbedEditorContainer.TabbedEditorContainer();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      tabbedEditorContainer.historyManager = {trackSourceFrameCursorJumps: () => {}} as any;
+      tabbedEditorContainer.previouslyViewedFilesSetting = setting;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      sinon.stub(tabbedEditorContainer as any, 'getOrCreateSourceView').returns(new UI.Widget.Widget());
 
       const {uiSourceCode: uiSourceCode1} =
           createContentProviderUISourceCode({url: urlString`http://localhost/foo.js`, mimeType: 'text/javascript'});
@@ -378,7 +451,7 @@ describeWithEnvironment('TabbedEditorContainer', () => {
       Persistence.Persistence.PersistenceImpl.instance().dispatchEventToListeners(
           Persistence.Persistence.Events.BindingCreated, binding3);
 
-      const tabbedPane = tabbedEditorContainer.view as UI.TabbedPane.TabbedPane;
+      const tabbedPane = tabbedEditorContainer.tabbedPaneForTesting;
       const tabTitles = tabbedPane.tabs.map(t => t.title);
       assert.deepEqual(tabTitles, ['foo.js', 'bar.js', 'baz.js']);
       assert.strictEqual(tabbedEditorContainer.currentFile(), fsUiSourceCode3);

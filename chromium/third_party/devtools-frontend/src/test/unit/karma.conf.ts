@@ -5,11 +5,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import * as fs from 'node:fs';
+import {createRequire} from 'node:module';
 import * as path from 'node:path';
 import type {Page, ScreenshotOptions, Target} from 'puppeteer-core';
 import puppeteer from 'puppeteer-core';
 
-import {generateExactTestId} from '../../front_end/testing/TestIdGeneration.js';
+import {formatFailedTestsSummary, generateExactTestId} from '../../front_end/testing/TestIdGeneration.js';
 import {resultAssertionsDiff} from '../../test/conductor/diff-utils.js';
 import {formatAsPatch, ResultsDBReporter} from '../../test/conductor/karma-resultsdb-reporter.js';
 import {CHECKOUT_ROOT, GEN_DIR, SOURCE_ROOT, TEST_ID_REGEX} from '../../test/conductor/paths.js';
@@ -19,7 +20,17 @@ import {getSkippedTests, isExpectedResult} from '../../test/conductor/test_expec
 import {ScreenshotError, ScreenshotErrorReporter} from '../conductor/screenshot-error.js';
 import {assertElementScreenshotUnchanged} from '../shared/screenshots.js';
 
+const require = createRequire(import.meta.url);
+
 const COVERAGE_OUTPUT_DIRECTORY = 'karma-coverage';
+
+if (TestConfig.tests.length === 0) {
+  TestConfig.tests.push(
+      path.join(GEN_DIR, 'front_end'),
+      path.join(GEN_DIR, 'inspector_overlay'),
+      path.join(GEN_DIR, 'test', 'harness', 'unit'),
+  );
+}
 
 const tests = [
   ...loadTests(path.join(GEN_DIR, 'front_end')),
@@ -29,6 +40,7 @@ const tests = [
 
 function* reporters() {
   yield 'test-expectations';
+  yield 'browser-artifact';
   if (ResultsDb.available()) {
     yield 'resultsdb';
     yield 'exact-test-id';
@@ -38,6 +50,58 @@ function* reporters() {
   }
   if (TestConfig.coverage) {
     yield 'coverage';
+  }
+  yield 'failure-summary';
+}
+
+interface LogEntry {
+  timestamp: number;
+  type: 'stdout'|'stderr'|'console';
+  text: string;
+}
+
+class TestLogAggregator {
+  private static instance: TestLogAggregator;
+  private entries: LogEntry[] = [];
+  private testArtifactsDir: string;
+  private lastTestEntryIndex = 0;
+
+  private constructor() {
+    this.testArtifactsDir = path.join(TestConfig.artifactsDir, 'test-logs');
+    fs.mkdirSync(this.testArtifactsDir, {recursive: true});
+  }
+
+  static getInstance(): TestLogAggregator {
+    if (!TestLogAggregator.instance) {
+      TestLogAggregator.instance = new TestLogAggregator();
+    }
+    return TestLogAggregator.instance;
+  }
+
+  addLog(type: 'stdout'|'stderr'|'console', text: string, timestamp = Date.now()): void {
+    this.entries.push({timestamp, type, text});
+  }
+
+  private formatEntry(entry: LogEntry): string {
+    const prefix = entry.type === 'stdout' ? '[STDOUT]' : entry.type === 'stderr' ? '[STDERR]' : '[PAGE CONSOLE]';
+    return `${prefix} ${entry.text}\n`;
+  }
+
+  recordTestResult(exactTestId: string, _status: string): {filePath: string, content: string}|undefined {
+    const testLogs = this.entries.slice(this.lastTestEntryIndex);
+    this.lastTestEntryIndex = this.entries.length;
+
+    if (testLogs.length === 0) {
+      return undefined;
+    }
+
+    const safeTestId = exactTestId.replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const artifactPath = path.join(this.testArtifactsDir, `${safeTestId}.log`);
+    const artifactContent = testLogs.map(e => this.formatEntry(e)).join('');
+
+    fs.writeFileSync(artifactPath, artifactContent);
+
+    return {filePath: artifactPath, content: artifactContent};
   }
 }
 
@@ -54,13 +118,34 @@ const CustomChrome = function(this: any, _baseBrowserDecorator: unknown, args: B
       headless: TestConfig.headless,
       executablePath: TestConfig.chromeBinary,
       defaultViewport: null,
-      dumpio: true,
+      dumpio: false,
       // We do not need to process network in unit tests.
       networkEnabled: false,
       args,
       ignoreDefaultArgs: ['--hide-scrollbars'],
     });
     this._process = browser.process();
+
+    const logAggregator = TestLogAggregator.getInstance();
+
+    const createStreamLineBuffer = (type: 'stdout'|'stderr') => {
+      let buffer = '';
+      return (data: Buffer|string) => {
+        buffer += data.toString();
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          logAggregator.addLog(type, line);
+        }
+      };
+    };
+
+    if (this._process.stdout) {
+      this._process.stdout.on('data', createStreamLineBuffer('stdout'));
+    }
+    if (this._process.stderr) {
+      this._process.stderr.on('data', createStreamLineBuffer('stderr'));
+    }
 
     this._process.on('exit', (code: unknown, signal: unknown) => {
       this._onProcessExit(code, signal, '');
@@ -231,10 +316,12 @@ const ProgressWithDiffReporter = function(
 
     browsers.forEach((browser: any) => {
       const {total, success, failed, skipped} = browser.lastResult;
-      if (total !== success + failed + skipped && !this.hasExclusiveTests) {
+      if (total !== success + failed + skipped && !this.hasExclusiveTests && !TestConfig.bail) {
         throw new Error(`Karma exited early: executed ${success + failed + skipped} out of ${total} tests`);
       }
     });
+    // eslint-disable-next-line no-console
+    console.log('\n\nRe-run with --verbose to see full logs.');
   };
 };
 ProgressWithDiffReporter.$inject =
@@ -310,6 +397,89 @@ const ExactTestIdReporter = function(this: any, baseReporterDecorator: any) {
 };
 ExactTestIdReporter.$inject = ['baseReporterDecorator'];
 
+const BrowserArtifactReporter = function(this: any, baseReporterDecorator: any) {
+  baseReporterDecorator(this);
+
+  const appendResult = (result: any) => {
+    const file = result.mocha?.file;
+    if (!file) {
+      return;
+    }
+    try {
+      const suite = result.suite || [];
+      const description = result.description;
+      const {exactTestId} = generateExactTestId(GEN_DIR, file, [...suite, description]);
+      const status = result.skipped ? 'SKIP' : result.success ? 'PASS' : 'FAIL';
+
+      const artifact = TestLogAggregator.getInstance().recordTestResult(exactTestId, status);
+      if (artifact) {
+        result.artifacts = {
+          ...(result.artifacts || {}),
+          test_log: {filePath: artifact.filePath},
+        };
+        if (TestConfig.verbose && artifact.content) {
+          this.write(`\n=== [${status}] ${exactTestId} ===\n${artifact.content}\n`);
+        }
+      }
+    } catch {
+      // Ignore if generating exactTestId fails.
+    }
+  };
+
+  this.onBrowserLog = function(_browser: any, log: string, _type: string) {
+    TestLogAggregator.getInstance().addLog('console', log);
+  };
+
+  this.specSuccess = function(_browser: any, result: any) {
+    appendResult(result);
+  };
+  this.specFailure = function(_browser: any, result: any) {
+    appendResult(result);
+  };
+  this.specSkipped = function(_browser: any, result: any) {
+    appendResult(result);
+  };
+  this.onRunComplete = function() {};
+};
+BrowserArtifactReporter.$inject = ['baseReporterDecorator'];
+
+const FailureSummaryReporter = function(this: any, baseReporterDecorator: any) {
+  baseReporterDecorator(this);
+
+  const failedTestIds = new Set<string>();
+
+  this.specFailure = function(_browser: any, result: any) {
+    const file = result.mocha?.file;
+    if (!file) {
+      return;
+    }
+    const suite = result.suite || [];
+    const description = result.description;
+    const {exactTestId} = generateExactTestId(GEN_DIR, file, [...suite, description]);
+    const isExpected = isExpectedResult({exactTestId, success: false, skipped: false});
+    if (!isExpected) {
+      failedTestIds.add(exactTestId);
+    }
+  };
+
+  this.specSuccess = function(_browser: any, result: any) {
+    const file = result.mocha?.file;
+    if (!file) {
+      return;
+    }
+    const {exactTestId} = generateExactTestId(GEN_DIR, file, [...(result.suite || []), result.description]);
+    failedTestIds.delete(exactTestId);
+  };
+
+  this.onRunComplete = function(_browsers: any, _results: any) {
+    const summary = formatFailedTestsSummary(failedTestIds);
+    if (summary) {
+      this.write(summary);
+    }
+  };
+};
+FailureSummaryReporter.$inject = ['baseReporterDecorator'];
+
 const coveragePreprocessors = TestConfig.coverage ? {
   [path.join(GEN_DIR, 'front_end/!(third_party)/**/!(*.test).{js,mjs}')]: ['coverage'],
   [path.join(GEN_DIR, 'inspector_overlay/**/*.{js,mjs}')]: ['coverage'],
@@ -341,7 +511,7 @@ function testsEntrypointMiddleware(config: any) {
 
 testsEntrypointMiddleware.$inject = ['config'];
 
-module.exports = function(config: any) {
+export default function(config: any): void {
   const targetDir = path.relative(SOURCE_ROOT, GEN_DIR);
   const devToolsRoot = path.relative(CHECKOUT_ROOT, SOURCE_ROOT);
   const options = {
@@ -353,34 +523,143 @@ module.exports = function(config: any) {
     customDebugFile: path.join(GEN_DIR, 'test/unit/debug.html'),
 
     files: [
-      {pattern: path.join(SOURCE_ROOT, 'node_modules/mocha/mocha.js'), served: true, included: true},
-      {pattern: path.join(GEN_DIR, 'test/unit/mocha-adapter-browser.js'), type: 'module', included: true},
+      {
+        pattern: path.join(SOURCE_ROOT, 'node_modules/mocha/mocha.js'),
+        served: true,
+        included: true,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'test/unit/mocha-adapter-browser.js'),
+        type: 'module',
+        included: true,
+      },
       // Global hooks in test_setup must go first
       {pattern: setupScriptPath, served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'test/unit/browser-globals.js'), type: 'module', served: true, included: false},
-      {pattern: path.join(SOURCE_ROOT, 'node_modules/chai/**/*'), served: true, included: false},
-      {pattern: path.join(SOURCE_ROOT, 'node_modules/sinon/**/*'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'test/unit/mocha-interface.js'), served: true, included: false},
-      ...tests.map(pattern => ({pattern, type: 'module', served: true, included: false})),
-      ...tests.map(pattern => ({pattern: `${pattern}.map`, served: true, included: false, watched: true})),
-      {pattern: path.join(GEN_DIR, 'front_end/Images/*.{svg,png}'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/core/i18n/locales/*.json'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/design_system_tokens.css'), served: true, included: true},
-      {pattern: path.join(GEN_DIR, 'front_end/application_tokens.css'), served: true, included: true},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.css'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.js'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.js.map'), served: true, included: false, watched: true},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.json'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.md'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.mjs'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.mjs.map'), served: true, included: false},
-      {pattern: path.join(SOURCE_ROOT, 'front_end/**/*.ts'), served: true, included: false, watched: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/fixtures/*.png'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'inspector_overlay/**/*.js'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'inspector_overlay/**/*.js.map'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/fixtures/**/*'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/**/*.snapshot.txt'), served: true, included: false},
-      {pattern: path.join(GEN_DIR, 'front_end/ui/components/docs/**/*'), served: true, included: false},
+      {
+        pattern: path.join(GEN_DIR, 'test/unit/browser-globals.js'),
+        type: 'module',
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(SOURCE_ROOT, 'node_modules/chai/**/*'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(SOURCE_ROOT, 'node_modules/sinon/**/*'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'test/unit/mocha-interface.js'),
+        served: true,
+        included: false,
+      },
+      ...tests.map(pattern => ({
+                     pattern,
+                     type: 'module',
+                     served: true,
+                     included: false,
+                   })),
+      ...tests.map(pattern => ({
+                     pattern: `${pattern}.map`,
+                     served: true,
+                     included: false,
+                     watched: true,
+                   })),
+      {
+        pattern: path.join(GEN_DIR, 'front_end/Images/*.{svg,png}'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/core/i18n/locales/*.json'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/design_system_tokens.css'),
+        served: true,
+        included: true,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/application_tokens.css'),
+        served: true,
+        included: true,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.css'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.js'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.js.map'),
+        served: true,
+        included: false,
+        watched: true,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.json'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.md'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.mjs'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.mjs.map'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(SOURCE_ROOT, 'front_end/**/*.ts'),
+        served: true,
+        included: false,
+        watched: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/fixtures/*.png'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'inspector_overlay/**/*.js'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'inspector_overlay/**/*.js.map'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/fixtures/**/*'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/**/*.snapshot.txt'),
+        served: true,
+        included: false,
+      },
+      {
+        pattern: path.join(GEN_DIR, 'front_end/ui/components/docs/**/*'),
+        served: true,
+        included: false,
+      },
     ],
 
     reporters: [...reporters()],
@@ -394,8 +673,10 @@ module.exports = function(config: any) {
     },
 
     client: {
+      captureConsole: true,
       mocha: {
         ...TestConfig.mochaGrep,
+        bail: TestConfig.bail,
         retries: TestConfig.retries,
         timeout: TestConfig.debug ? 0 : 5_000,
         expose: ['hasExclusiveTests', 'file', 'type'],
@@ -407,16 +688,22 @@ module.exports = function(config: any) {
       skippedTests: getSkippedTests(),
     },
 
+    browserConsoleLogOptions: {
+      terminal: false,
+    },
+
     plugins: [
       {'middleware:esm-entry': ['factory', testsEntrypointMiddleware]},
       {[`launcher:${CustomChrome.prototype.name}`]: ['type', CustomChrome]},
       require('karma-sourcemap-loader'),
       require('karma-coverage'),
+      {'reporter:browser-artifact': ['type', BrowserArtifactReporter]},
       {'reporter:exact-test-id': ['type', ExactTestIdReporter]},
       {'reporter:resultsdb': ['type', ResultsDBReporter]},
       {'reporter:screenshots': ['type', ScreenshotErrorReporter]},
       {'reporter:progress-diff': ['type', ProgressWithDiffReporter]},
       {'reporter:test-expectations': ['type', TestExpectationsReporter]},
+      {'reporter:failure-summary': ['type', FailureSummaryReporter]},
       {'middleware:snapshotTester': ['factory', snapshotTesterFactory]},
     ],
 
@@ -438,11 +725,7 @@ module.exports = function(config: any) {
     coverageReporter: {
       dir: path.join(TestConfig.artifactsDir, COVERAGE_OUTPUT_DIRECTORY),
       subdir: '.',
-      reporters: [
-        {type: 'json-summary'},
-        {type: 'json'},
-        {type: 'html'},
-      ],
+      reporters: [{type: 'json-summary'}, {type: 'json'}, {type: 'html'}],
     },
 
     singleRun: !TestConfig.debug,
@@ -453,11 +736,10 @@ module.exports = function(config: any) {
     mochaReporter: {
       showDiff: true,
     },
-
   };
 
   config.set(options);
-};
+}
 
 function snapshotTesterFactory() {
   return (req: any, res: any, next: any) => {

@@ -5,9 +5,13 @@
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activity_service_mediator.h"
 
 #import "base/test/metrics/histogram_tester.h"
+#import "base/test/scoped_feature_list.h"
 #import "components/prefs/pref_registry_simple.h"
 #import "components/prefs/pref_service.h"
 #import "components/prefs/testing_pref_service.h"
+#import "components/send_tab_to_self/fake_send_tab_to_self_model.h"
+#import "components/send_tab_to_self/features.h"
+#import "components/send_tab_to_self/stub_send_tab_to_self_sync_service.h"
 #import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/public/commands/bookmarks_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_commands.h"
@@ -15,6 +19,7 @@
 #import "ios/chrome/browser/shared/public/commands/find_in_page_commands.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/qr_generation_commands.h"
+#import "ios/chrome/browser/shared/public/commands/send_tab_to_self_commands.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/bookmark_activity.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/copy_activity.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/find_in_page_activity.h"
@@ -23,10 +28,10 @@
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/reading_list_activity.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/request_desktop_or_mobile_site_activity.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activities/send_tab_to_self_activity.h"
+#import "ios/chrome/browser/sharing/ui_bundled/activity_services/activity_service_histograms.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/activity_type_util.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_image_source.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_item_source.h"
-#import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_item_thumbnail_generator.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_text_source.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/chrome_activity_url_source.h"
 #import "ios/chrome/browser/sharing/ui_bundled/activity_services/data/share_image_data.h"
@@ -37,8 +42,13 @@
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 
-@protocol HandlerProtocols <FindInPageCommands>
-@end
+namespace {
+
+constexpr char kPhoneGuid[] = "e2b3c4d5-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
+constexpr char kTabletGuid[] = "b8451b6e-41d1-419b-a320-22c67420e7df";
+constexpr char kDesktopGuid[] = "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d";
+
+}  // namespace
 
 class ActivityServiceMediatorTest : public PlatformTest {
  protected:
@@ -47,25 +57,32 @@ class ActivityServiceMediatorTest : public PlatformTest {
 
     pref_service_ = std::make_unique<TestingPrefServiceSimple>();
 
-    mocked_handler_ = OCMStrictProtocolMock(@protocol(HandlerProtocols));
+    mocked_browser_handler_ =
+        OCMStrictProtocolMock(@protocol(BrowserCoordinatorCommands));
+    mocked_find_in_page_handler_ =
+        OCMStrictProtocolMock(@protocol(FindInPageCommands));
+    mocked_send_tab_to_self_handler_ =
+        OCMStrictProtocolMock(@protocol(SendTabToSelfCommands));
     mocked_bookmarks_handler_ =
         OCMStrictProtocolMock(@protocol(BookmarksCommands));
     mocked_help_handler_ = OCMStrictProtocolMock(@protocol(HelpCommands));
     mocked_qr_generation_handler_ =
         OCMStrictProtocolMock(@protocol(QRGenerationCommands));
-    mocked_thumbnail_generator_ =
-        OCMStrictClassMock([ChromeActivityItemThumbnailGenerator class]);
 
     mediator_ = [[ActivityServiceMediator alloc]
-                initWithHandler:mocked_handler_
-               bookmarksHandler:mocked_bookmarks_handler_
-                    helpHandler:mocked_help_handler_
-            qrGenerationHandler:mocked_qr_generation_handler_
-                    prefService:pref_service_.get()
-                  bookmarkModel:nil
-             baseViewController:nil
-                navigationAgent:nil
-        readingListBrowserAgent:nil];
+          initWithBrowserHandler:mocked_browser_handler_
+               findInPageHandler:mocked_find_in_page_handler_
+            sendTabToSelfHandler:mocked_send_tab_to_self_handler_
+                bookmarksHandler:mocked_bookmarks_handler_
+                     helpHandler:mocked_help_handler_
+             qrGenerationHandler:mocked_qr_generation_handler_
+                     prefService:pref_service_.get()
+                   bookmarkModel:nil
+              baseViewController:nil
+                 navigationAgent:nil
+         readingListBrowserAgent:nil
+        sendTabToSelfSyncService:nil
+                   userGivenName:nil];
 
     pref_service_->registry()->RegisterBooleanPref(prefs::kPrintingEnabled,
                                                    true);
@@ -82,11 +99,12 @@ class ActivityServiceMediatorTest : public PlatformTest {
     }
   }
 
-  id mocked_handler_;
+  id mocked_browser_handler_;
+  id mocked_find_in_page_handler_;
+  id mocked_send_tab_to_self_handler_;
   id mocked_bookmarks_handler_;
   id mocked_help_handler_;
   id mocked_qr_generation_handler_;
-  id mocked_thumbnail_generator_;
   std::unique_ptr<TestingPrefServiceSimple> pref_service_;
   base::HistogramTester histograms_tester_;
 
@@ -106,7 +124,7 @@ TEST_F(ActivityServiceMediatorTest, ActivityItemsForMulitpleDataItems_Success) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray<id<ChromeActivityItemSource>>* activityItems =
@@ -130,7 +148,7 @@ TEST_F(ActivityServiceMediatorTest,
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray<id<ChromeActivityItemSource>>* activityItems =
@@ -156,7 +174,7 @@ TEST_F(ActivityServiceMediatorTest,
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   ShareToData* data2 =
@@ -169,7 +187,7 @@ TEST_F(ActivityServiceMediatorTest,
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray<id<ChromeActivityItemSource>>* activityItems =
@@ -193,7 +211,7 @@ TEST_F(ActivityServiceMediatorTest, ActivitiesForData_NotHTTPOrHTTPS) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray* activities = [mediator_ applicationActivitiesForDataItems:@[ data ]];
@@ -214,7 +232,7 @@ TEST_F(ActivityServiceMediatorTest, ActivitiesForData_HTTP) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray* activities = [mediator_ applicationActivitiesForDataItems:@[ data ]];
@@ -240,7 +258,7 @@ TEST_F(ActivityServiceMediatorTest, ActivitiesForData_HTTPS) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray* activities = [mediator_ applicationActivitiesForDataItems:@[ data ]];
@@ -266,7 +284,7 @@ TEST_F(ActivityServiceMediatorTest, ActivitiesForMultipleDataItems) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
   ShareToData* data2 =
       [[ShareToData alloc] initWithShareURL:GURL("https://example.com")
@@ -278,7 +296,7 @@ TEST_F(ActivityServiceMediatorTest, ActivitiesForMultipleDataItems) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray* activities =
@@ -408,11 +426,10 @@ TEST_F(ActivityServiceMediatorTest, ShareFinished_Cancel) {
                           activityType:copyActivityString
                              completed:NO];
 
-  // Verify histogram is logged. Values are hardcoded as they are encapsulated
-  // away.
+  // Verify histogram is logged.
   const char histogramName[] = "Mobile.Share.TabShareButton.Actions";
-  int cancelAction = 1;
-  histograms_tester_.ExpectBucketCount(histogramName, cancelAction, 1);
+  histograms_tester_.ExpectBucketCount(
+      histogramName, static_cast<int>(ShareActionType::Cancel), 1);
 }
 
 TEST_F(ActivityServiceMediatorTest, ShareCancelled) {
@@ -422,11 +439,10 @@ TEST_F(ActivityServiceMediatorTest, ShareCancelled) {
                           activityType:nil
                              completed:NO];
 
-  // Verify histogram is logged. Values are hardcoded as they are encapsulated
-  // away.
+  // Verify histogram is logged.
   const char histogramName[] = "Mobile.Share.TabShareButton.Actions";
-  int cancelAction = 1;
-  histograms_tester_.ExpectBucketCount(histogramName, cancelAction, 1);
+  histograms_tester_.ExpectBucketCount(
+      histogramName, static_cast<int>(ShareActionType::Cancel), 1);
 }
 
 TEST_F(ActivityServiceMediatorTest, PrintPrefDisabled) {
@@ -443,7 +459,7 @@ TEST_F(ActivityServiceMediatorTest, PrintPrefDisabled) {
                            isPageSearchable:YES
                            canSendTabToSelf:YES
                                   userAgent:web::UserAgentType::MOBILE
-                         thumbnailGenerator:mocked_thumbnail_generator_
+                                  thumbnail:nil
                                linkMetadata:nil];
 
   NSArray* activities = [mediator_ applicationActivitiesForDataItems:@[ data ]];
@@ -458,4 +474,125 @@ TEST_F(ActivityServiceMediatorTest, PrintPrefDisabled) {
 
   // Verify activities' size.
   EXPECT_EQ(7U, [activities count]);
+}
+
+// Tests that the mediator dynamically populates the target device list in the
+// Share Sheet when the feature flag is enabled and devices are available,
+// formatting titles with the user's given name and capping target devices at 2.
+TEST_F(
+    ActivityServiceMediatorTest,
+    ApplicationActivitiesForDataItems_PopulatesCappedTargetDevicesWithGivenName) {
+  @autoreleasepool {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(
+        send_tab_to_self::kSendTabToSelfIOSShareSheetDeviceList);
+
+    send_tab_to_self::StubSendTabToSelfSyncService sync_service;
+    send_tab_to_self::FakeSendTabToSelfModel* model =
+        static_cast<send_tab_to_self::FakeSendTabToSelfModel*>(
+            sync_service.GetSendTabToSelfModel());
+
+    // Explicitly set target device list order using
+    // SetTargetDeviceInfoSortedList.
+    std::vector<send_tab_to_self::TargetDeviceInfo> devices = {
+        send_tab_to_self::TargetDeviceInfo(
+            "Phone", kPhoneGuid, syncer::DeviceInfo::FormFactor::kPhone,
+            syncer::DeviceInfo::OsType::kIOS, base::Time::Now()),
+        send_tab_to_self::TargetDeviceInfo(
+            "Tablet", kTabletGuid, syncer::DeviceInfo::FormFactor::kTablet,
+            syncer::DeviceInfo::OsType::kIOS, base::Time::Now()),
+        send_tab_to_self::TargetDeviceInfo(
+            "Desktop", kDesktopGuid, syncer::DeviceInfo::FormFactor::kDesktop,
+            syncer::DeviceInfo::OsType::kIOS, base::Time::Now()),
+    };
+    model->SetTargetDeviceInfoSortedList(devices);
+    model->SetIsReady(true);
+
+    ActivityServiceMediator* mediator = [[ActivityServiceMediator alloc]
+          initWithBrowserHandler:mocked_browser_handler_
+               findInPageHandler:mocked_find_in_page_handler_
+            sendTabToSelfHandler:mocked_send_tab_to_self_handler_
+                bookmarksHandler:mocked_bookmarks_handler_
+                     helpHandler:mocked_help_handler_
+             qrGenerationHandler:mocked_qr_generation_handler_
+                     prefService:pref_service_.get()
+                   bookmarkModel:nil
+              baseViewController:nil
+                 navigationAgent:nil
+         readingListBrowserAgent:nil
+        sendTabToSelfSyncService:&sync_service
+                   userGivenName:@"John"];
+
+    ShareToData* data =
+        [[ShareToData alloc] initWithShareURL:GURL("http://example.com")
+                                   visibleURL:GURL("http://example.com")
+                                        title:@"baz"
+                               additionalText:nil
+                              isOriginalTitle:YES
+                              isPagePrintable:YES
+                             isPageSearchable:YES
+                             canSendTabToSelf:YES
+                                    userAgent:web::UserAgentType::MOBILE
+                                    thumbnail:nil
+                                 linkMetadata:nil];
+
+    NSArray* activities =
+        [mediator applicationActivitiesForDataItems:@[ data ]];
+
+    // Target devices are capped at max 2 devices (Phone and Tablet).
+    VerifyTypes(activities, @[
+      [CopyActivity class], [SendTabToSelfActivity class],
+      [SendTabToSelfShareActivity class], [SendTabToSelfShareActivity class],
+      [ReadingListActivity class], [BookmarkActivity class],
+      [GenerateQrCodeActivity class], [FindInPageActivity class],
+      [RequestDesktopOrMobileSiteActivity class], [PrintActivity class]
+    ]);
+
+    SendTabToSelfShareActivity* phone_activity = activities[2];
+    SendTabToSelfShareActivity* tablet_activity = activities[3];
+
+    // Verify device titles match formatted "Name • device_name" string.
+    EXPECT_NSEQ(@"John • Phone", [phone_activity activityTitle]);
+    EXPECT_NSEQ(@"John • Tablet", [tablet_activity activityTitle]);
+
+    // Verify distinct device-specific activity types keyed by device GUID.
+    NSString* expected_phone_activity_type = [NSString
+        stringWithFormat:@"com.google.chrome.sendTabToSelfActivity.%s",
+                         kPhoneGuid];
+    NSString* expected_tablet_activity_type = [NSString
+        stringWithFormat:@"com.google.chrome.sendTabToSelfActivity.%s",
+                         kTabletGuid];
+    EXPECT_NSEQ(expected_phone_activity_type, [phone_activity activityType]);
+    EXPECT_NSEQ(expected_tablet_activity_type, [tablet_activity activityType]);
+  }
+}
+
+// Tests that completing a share flow with the generic Send Tab to Self activity
+// logs the correct SendTabToSelf bucket in Mobile.Share.<Scenario>.Actions.
+TEST_F(ActivityServiceMediatorTest, ShareFinished_SendTabToSelf) {
+  NSString* sendTabToSelfActivityString =
+      @"com.google.chrome.sendTabToSelfActivity";
+  [mediator_ shareFinishedWithScenario:SharingScenario::TabShareButton
+                          activityType:sendTabToSelfActivityString
+                             completed:YES];
+
+  const char histogramName[] = "Mobile.Share.TabShareButton.Actions";
+  histograms_tester_.ExpectBucketCount(
+      histogramName, static_cast<int>(ShareActionType::SendTabToSelf), 1);
+}
+
+// Tests that completing a share flow with a device-specific Send Tab to Self
+// activity logs the correct SendTabToSelf bucket in
+// Mobile.Share.<Scenario>.Actions.
+TEST_F(ActivityServiceMediatorTest, ShareFinished_SendTabToSelfDeviceSpecific) {
+  NSString* deviceSpecificActivityString =
+      [NSString stringWithFormat:@"com.google.chrome.sendTabToSelfActivity.%s",
+                                 kPhoneGuid];
+  [mediator_ shareFinishedWithScenario:SharingScenario::TabShareButton
+                          activityType:deviceSpecificActivityString
+                             completed:YES];
+
+  const char histogramName[] = "Mobile.Share.TabShareButton.Actions";
+  histograms_tester_.ExpectBucketCount(
+      histogramName, static_cast<int>(ShareActionType::SendTabToSelf), 1);
 }

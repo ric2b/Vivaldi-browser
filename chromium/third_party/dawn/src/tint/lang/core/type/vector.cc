@@ -41,7 +41,6 @@ namespace {
 
 core::type::Flags FlagsFrom(const Type* element) {
     core::type::Flags flags{
-        Flag::kCore,
         Flag::kConstructable,
         Flag::kCreationFixedFootprint,
         Flag::kFixedFootprint,
@@ -78,6 +77,15 @@ std::string Vector::FriendlyName() const {
         out << "__packed_";
     }
     out << "vec" << width_ << "<" << subtype_->FriendlyName() << ">";
+    return out.str();
+}
+
+std::string Vector::IdentifierName() const {
+    StringStream out;
+    if (packed_) {
+        out << "packed_";
+    }
+    out << "vec" << width_ << "_" << subtype_->IdentifierName();
     return out.str();
 }
 

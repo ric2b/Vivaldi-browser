@@ -110,7 +110,6 @@ static_library("app_mode") {
     "//chrome/browser/ash/app_mode/isolated_web_app",
     "//chrome/browser/ash/app_mode/metrics",
     "//chrome/browser/ash/app_mode/web_app",
-    "//chrome/browser/ash/browser_delegate",
     "//chrome/browser/ash/extensions",
     "//chrome/browser/ash/login",
     "//chrome/browser/ash/login/app_mode",
@@ -125,6 +124,7 @@ static_library("app_mode") {
     "//chrome/browser/net",
     "//chrome/browser/profiles:profile",
     "//chrome/common:constants",
+    "//chromeos/ash/components/browser_delegate",
     "//chromeos/ash/components/cryptohome",
     "//chromeos/ash/components/cryptohome:public",
     "//chromeos/ash/components/dbus/shill",
@@ -228,6 +228,7 @@ source_set("unit_tests") {
     "//chrome/browser/chromeos/app_mode",
     "//chrome/browser/ui",
     "//chrome/browser/ui/apps",
+    "//chrome/browser/ui/views:task_manager_view",
     "//chrome/browser/web_applications:web_applications_test_support",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
@@ -254,6 +255,7 @@ source_set("unit_tests") {
     "//chrome/browser/ash/app_mode/isolated_web_app:unit_tests",
     "//chrome/browser/ash/app_mode/metrics:unit_tests",
     "//chrome/browser/ash/app_mode/web_app:unit_tests",
+    "//chrome/test/base:testing_browser_process",
   ]
 }
 
@@ -292,7 +294,9 @@ source_set("browser_tests") {
     "//chrome/browser/extensions",
     "//chrome/browser/lifetime:termination_notification",
     "//chrome/browser/ui",
+    "//chrome/browser/ui:browser_init_state",
     "//chrome/browser/ui/ash/system_web_apps",
+    "//chrome/browser/ui/views:task_manager_view",
     "//chrome/common:constants",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",

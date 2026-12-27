@@ -23,6 +23,8 @@
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_map.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_receiver.h"
 #include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
+#include "third_party/blink/renderer/platform/wtf/base_hash_traits.h"
+#include "v8/include/v8-primitive.h"
 
 namespace blink {
 class AbortController;
@@ -47,6 +49,8 @@ class DeclarativeWebMCPTool : public GarbageCollectedMixin {
       String input_arguments,
       base::OnceCallback<void(base::expected<String, ScriptToolError>)>
           done_callback) = 0;
+
+  virtual void CancelTool() = 0;
 
   virtual String ToolName() const = 0;
 
@@ -124,6 +128,8 @@ class CORE_EXPORT ModelContext : public EventTarget,
   ModelContext(Document& document);
 
   DEFINE_ATTRIBUTE_EVENT_LISTENER(toolchange, kToolchange)
+  DEFINE_ATTRIBUTE_EVENT_LISTENER(toolactivated, kToolactivated)
+  DEFINE_ATTRIBUTE_EVENT_LISTENER(toolcancel, kToolcancel)
 
   const AtomicString& InterfaceName() const override;
 
@@ -137,17 +143,23 @@ class CORE_EXPORT ModelContext : public EventTarget,
   ScriptPromise<IDLSequence<RegisteredTool>> getTools(
       ScriptState* script_state,
       const ModelContextGetToolOptions* options = nullptr);
+  ScriptPromise<IDLNullable<IDLString>> executeTool(ScriptState* script_state,
+                                                    RegisteredTool* tool) {
+    v8::Isolate* isolate = script_state->GetIsolate();
+    return executeTool(script_state, tool,
+                       ScriptValue(isolate, v8::Object::New(isolate)));
+  }
   ScriptPromise<IDLNullable<IDLString>> executeTool(
       ScriptState* script_state,
       RegisteredTool* tool,
-      String input_arguments,
+      ScriptValue input_object,
       const ExecuteToolOptions* options = nullptr);
   void UnregisterTool(const String& name);
 
   std::optional<ScriptToolDeclaration> GetScriptToolDeclaration(
       const String& name) const;
 
-  bool ExecuteTool(const base::UnguessableToken& invocation_id,
+  bool ExecuteTool(base::UnguessableToken invocation_id,
                    const String& name,
                    const String& input_arguments,
                    ScriptToolExecutedCallback tool_executed_cb);
@@ -157,7 +169,7 @@ class CORE_EXPORT ModelContext : public EventTarget,
       const base::UnguessableToken& invocation_id,
       CrossDocumentScriptToolResultCallback result_callback);
 
-  bool CancelTool(const base::UnguessableToken& invocation_id);
+  bool CancelTool(base::UnguessableToken invocation_id);
 
   void RegisterDeclarativeTool(DeclarativeWebMCPTool* tool);
   void PauseExecution();
@@ -168,6 +180,7 @@ class CORE_EXPORT ModelContext : public EventTarget,
                          const String& name,
                          const String& input_arguments,
                          ExecuteScriptToolCallback callback) override;
+  void CancelScriptTool(const base::UnguessableToken& invocation_id) override;
 
   void DidFinishParsing();
 
@@ -195,13 +208,13 @@ class CORE_EXPORT ModelContext : public EventTarget,
   bool IsModelContextAllowed() const;
 
   bool ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
-                     const base::UnguessableToken& invocation_id,
+                     base::UnguessableToken invocation_id,
                      const String& name,
                      const String& input_arguments,
                      AbortController* abort_controller,
                      ScriptToolExecutedCallback tool_executed_cb);
   void ExecuteDeclarativeTool(DeclarativeWebMCPTool* tool,
-                              const base::UnguessableToken& invocation_id,
+                              base::UnguessableToken invocation_id,
                               const String& input_arguments,
                               AbortController* abort_controller,
                               ScriptToolExecutedCallback tool_executed_cb);
@@ -225,15 +238,10 @@ class CORE_EXPORT ModelContext : public EventTarget,
     void Trace(Visitor* visitor) const;
     String tool_name;
     ScriptToolExecutedCallback callback;
-    base::UnguessableToken invocation_id;
+    // Created for every tool execution; never null.
     Member<AbortController> abort_controller;
-    // Manages the lifetime of the abort algorithm associated with this
-    // execution's AbortSignal. Storing this here ensures the algorithm is
-    // automatically unregistered when the execution completes (i.e. is removed
-    // from `pending_executions_`).
-    std::unique_ptr<ScopedAbortState> scoped_abort_state;
   };
-  HeapHashMap<String, PendingExecution> pending_executions_;
+  HeapHashMap<base::UnguessableToken, PendingExecution> pending_executions_;
 
   Vector<CrossDocumentScriptToolResultCallback>
       cross_document_result_callbacks_;

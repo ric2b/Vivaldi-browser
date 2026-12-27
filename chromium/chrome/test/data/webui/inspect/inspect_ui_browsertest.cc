@@ -10,7 +10,6 @@
 #include "chrome/browser/devtools/device/devtools_android_bridge.h"
 #include "chrome/browser/devtools/features.h"
 #include "chrome/browser/privacy_sandbox/privacy_sandbox_settings_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
@@ -28,12 +27,12 @@
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "services/network/public/cpp/features.h"
 #include "third_party/blink/public/common/features.h"
+#include "ui/base/window_open_disposition.h"
 
 using content::WebContents;
 
@@ -153,52 +152,6 @@ IN_PROC_BROWSER_TEST_F(InspectUITest, MAYBE_LaunchUIDevtools) {
                      "assertNativeUIButtonDisabled(false);"));
 }
 
-class InspectUIFencedFrameTest : public InspectUITest {
- public:
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_helper_;
-  }
-
- protected:
-  content::test::FencedFrameTestHelper fenced_frame_helper_;
-};
-
-// TODO(crbug.com/40227465): Re-enable this test
-IN_PROC_BROWSER_TEST_F(InspectUIFencedFrameTest,
-                       DISABLED_FencedFrameInFrontEnd) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  TabStripModel* tab_strip_model = browser()->tab_strip_model();
-
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
-                                           GURL(chrome::kChromeUIInspectURL)));
-
-  const int inspect_ui_tab_idx = tab_strip_model->active_index();
-  content::WebContents* inspect_ui_contents =
-      tab_strip_model->GetActiveWebContents();
-
-  content::WebContents* front_end_tab =
-      LaunchUIDevtools(tab_strip_model->GetActiveWebContents()->GetWebUI());
-
-  tab_strip_model->ActivateTabAt(inspect_ui_tab_idx);
-
-  // Run an empty test, to load the mocha test file on the page.
-  ASSERT_TRUE(RunTestCase("Empty"));
-  // Ensure that "Inspect Native UI" button is disabled.
-  ASSERT_TRUE(ExecJs(inspect_ui_contents->GetPrimaryMainFrame(),
-                     "assertNativeUIButtonDisabled(true);"));
-
-  // Create a fenced frame into the front-end page.
-  const GURL fenced_frame_url =
-      embedded_test_server()->GetURL("/fenced_frames/title1.html");
-  ASSERT_TRUE(fenced_frame_test_helper().CreateFencedFrame(
-      front_end_tab->GetPrimaryMainFrame(), fenced_frame_url));
-
-  // Ensure that the fenced frame doesn't affect to the the front-end observer.
-  // "Inspect Native UI" button is still disabled.
-  ASSERT_TRUE(ExecJs(inspect_ui_contents->GetPrimaryMainFrame(),
-                     "assertNativeUIButtonDisabled(true);"));
-}
-
 class InspectUIRemoteDebuggingTest : public InspectUITest {
  public:
   InspectUIRemoteDebuggingTest() {
@@ -249,6 +202,38 @@ IN_PROC_BROWSER_TEST_F(InspectUIRemoteDebuggingTest,
   // After the test, the checkbox has been clicked twice, so the state is back
   // to disabled.
   EXPECT_FALSE(local_state->GetBoolean(prefs::kDevToolsRemoteDebuggingEnabled));
+}
+
+IN_PROC_BROWSER_TEST_F(InspectUIRemoteDebuggingTest, DynamicPolicyChange) {
+  PrefService* local_state = g_browser_process->local_state();
+
+  // 1. Start with remote debugging allowed and enabled.
+  local_state->SetBoolean(prefs::kDevToolsRemoteDebuggingAllowed, true);
+  local_state->SetBoolean(prefs::kDevToolsRemoteDebuggingEnabled, true);
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL(chrome::kChromeUIInspectURL)));
+  ASSERT_TRUE(RunTestCase("Empty"));
+
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+
+  EXPECT_EQ(true,
+            content::EvalJs(web_contents,
+                            "assertRemoteDebuggingCheckbox(true, false);"));
+
+  // 2. Dynamically change policy to disallowed without re-navigating.
+  local_state->SetBoolean(prefs::kDevToolsRemoteDebuggingAllowed, false);
+  EXPECT_EQ(true,
+            content::EvalJs(web_contents,
+                            "assertRemoteDebuggingCheckbox(false, true);"));
+  EXPECT_FALSE(local_state->GetBoolean(prefs::kDevToolsRemoteDebuggingEnabled));
+
+  // 3. Dynamically change policy back to allowed without re-navigating.
+  // The UI should show AllowedAndDisabled because the enabled pref was cleared.
+  local_state->SetBoolean(prefs::kDevToolsRemoteDebuggingAllowed, true);
+  EXPECT_EQ(true,
+            content::EvalJs(web_contents,
+                            "assertRemoteDebuggingCheckbox(false, false);"));
 }
 
 }  // namespace

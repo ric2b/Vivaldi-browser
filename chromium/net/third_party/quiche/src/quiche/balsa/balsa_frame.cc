@@ -161,12 +161,14 @@ inline char* ParseOneIsland(char* current, char* begin, char* end,
 //  ProcessFirstLine(begin, end, is_request, &headers, &error_code);
 //
 
-bool ParseHTTPFirstLine(char* begin, char* end, bool is_request,
+bool ParseHTTPFirstLine(char*& begin, char* end, bool is_request,
                         BalsaHeaders* headers,
                         BalsaFrameEnums::ErrorCode* error_code,
                         FirstLineValidationOption whitespace_option,
                         FirstLineValidationOption multiple_spaces_option,
-                        bool& has_multiple_spaces, bool& has_cr_tab) {
+                        bool& has_multiple_spaces, bool& has_cr_tab,
+                        bool& multiple_spaces_sanitized,
+                        bool& cr_tab_sanitized) {
   while (begin < end && (end[-1] == '\n' || end[-1] == '\r')) {
     --end;
   }
@@ -188,6 +190,7 @@ bool ParseHTTPFirstLine(char* begin, char* end, bool is_request,
       QUICHE_CODE_COUNT(sanitize_cr_tab_in_first_line_sanitized);
       std::replace_if(
           pos, end, [](char c) { return c == '\r' || c == '\t'; }, ' ');
+      cr_tab_sanitized = true;
     }
   }
   char* current = ParseOneIsland(begin, begin, end, &headers->whitespace_1_idx_,
@@ -266,6 +269,8 @@ bool ParseHTTPFirstLine(char* begin, char* end, bool is_request,
                         : BalsaFrameEnums::MULTIPLE_SPACES_IN_STATUS_LINE;
       return false;
     }
+    QUICHE_DCHECK(multiple_spaces_option ==
+                  FirstLineValidationOption::SANITIZE);
     const absl::string_view part1(
         begin + headers->non_whitespace_1_idx_,
         headers->whitespace_2_idx_ - headers->non_whitespace_1_idx_);
@@ -278,6 +283,8 @@ bool ParseHTTPFirstLine(char* begin, char* end, bool is_request,
 
     QUICHE_CODE_COUNT(sanitize_firstline_spaces_sanitized);
     headers->SetRequestFirstlineFromStringPieces(part1, part2, part3);
+    begin = headers->BeginningOfFirstLine();
+    multiple_spaces_sanitized = true;
   }
 
   return true;
@@ -384,12 +391,31 @@ bool IsValidTargetUri(absl::string_view method, absl::string_view target_uri) {
 void BalsaFrame::ProcessFirstLine(char* begin, char* end) {
   bool has_multiple_spaces = false;
   bool has_cr_tab = false;
+  bool multiple_spaces_sanitized = false;
+  bool cr_tab_sanitized = false;
   BalsaFrameEnums::ErrorCode previous_error = last_error_;
-  const bool parse_success =
-      ParseHTTPFirstLine(begin, end, is_request_, headers_, &last_error_,
-                         http_validation_policy().sanitize_cr_tab_in_first_line,
-                         http_validation_policy().sanitize_firstline_spaces,
-                         has_multiple_spaces, has_cr_tab);
+  const bool parse_success = ParseHTTPFirstLine(
+      begin, end, is_request_, headers_, &last_error_,
+      http_validation_policy().sanitize_cr_tab_in_first_line,
+      http_validation_policy().sanitize_firstline_spaces, has_multiple_spaces,
+      has_cr_tab, multiple_spaces_sanitized, cr_tab_sanitized);
+
+  if (has_multiple_spaces) {
+    QUICHE_CODE_COUNT(multiple_spaces_in_firstline_detected);
+    protocol_defects_.multiple_spaces_in_firstline = true;
+  }
+  if (has_cr_tab) {
+    QUICHE_CODE_COUNT(tab_or_cr_found_in_firstline_detected);
+    protocol_defects_.tab_or_cr_found_in_firstline = true;
+  }
+  if (multiple_spaces_sanitized) {
+    QUICHE_CODE_COUNT(multiple_spaces_in_firstline_sanitized);
+    protocol_defects_.multiple_spaces_in_firstline_sanitized = true;
+  }
+  if (cr_tab_sanitized) {
+    QUICHE_CODE_COUNT(tab_or_cr_found_in_firstline_sanitized);
+    protocol_defects_.tab_or_cr_found_in_firstline_sanitized = true;
+  }
 
   if (!parse_success) {
     parse_state_ = BalsaFrameEnums::ERROR;
@@ -415,13 +441,16 @@ void BalsaFrame::ProcessFirstLine(char* begin, char* end) {
 
   if (is_request_) {
     const bool is_method_valid = header_properties::IsValidToken(part1);
-    if (http_validation_policy().disallow_invalid_request_methods &&
-        !is_method_valid) {
-      QUICHE_CODE_COUNT(disallow_invalid_request_methods_enforced);
-      parse_state_ = BalsaFrameEnums::ERROR;
-      last_error_ = BalsaFrameEnums::INVALID_REQUEST_METHOD;
-      HandleError(last_error_);
-      return;
+    if (!is_method_valid) {
+      QUICHE_CODE_COUNT(invalid_method_in_request_first_line_detected);
+      protocol_defects_.invalid_method_in_request_first_line = true;
+      if (http_validation_policy().disallow_invalid_request_methods) {
+        QUICHE_CODE_COUNT(disallow_invalid_request_methods_enforced);
+        parse_state_ = BalsaFrameEnums::ERROR;
+        last_error_ = BalsaFrameEnums::INVALID_REQUEST_METHOD;
+        HandleError(last_error_);
+        return;
+      }
     }
 
     is_valid_target_uri_ = IsValidTargetUri(part1, part2);
@@ -446,6 +475,8 @@ void BalsaFrame::ProcessFirstLine(char* begin, char* end) {
   if (headers_->parsed_response_code_ < 100 ||
       headers_->parsed_response_code_ > 599 || has_non_digit ||
       has_leading_zero) {
+    QUICHE_CODE_COUNT(invalid_response_code_detected);
+    protocol_defects_.invalid_response_code = true;
     if (http_validation_policy().disallow_invalid_response_codes) {
       QUICHE_CODE_COUNT(disallow_invalid_response_codes_enforced);
       parse_state_ = BalsaFrameEnums::ERROR;
@@ -549,9 +580,24 @@ bool BalsaFrame::FindColonsAndParseIntoKeyValue(const Lines& lines,
       // continuation) and continuation is allowed.
       HandleWarning(is_trailer ? BalsaFrameEnums::OBS_FOLD_IN_TRAILERS
                                : BalsaFrameEnums::OBS_FOLD_IN_HEADERS);
+      if (is_trailer) {
+        QUICHE_CODE_COUNT(obs_fold_in_trailer_values_detected);
+        protocol_defects_.obs_fold_in_trailer_values = true;
+      } else {
+        QUICHE_CODE_COUNT(obs_fold_in_header_values_detected);
+        protocol_defects_.obs_fold_in_header_values = true;
+      }
       if (http_validation_policy().sanitize_obs_fold_in_header_values) {
+        QUICHE_CODE_COUNT(sanitize_obs_fold_in_header_values_enforced);
         *has_continuation_lines = true;
         header_has_continuation_line = true;
+        if (is_trailer) {
+          QUICHE_CODE_COUNT(obs_fold_in_trailer_values_sanitized);
+          protocol_defects_.obs_fold_in_trailer_values_sanitized = true;
+        } else {
+          QUICHE_CODE_COUNT(obs_fold_in_header_values_sanitized);
+          protocol_defects_.obs_fold_in_header_values_sanitized = true;
+        }
       }
     }
     const char* line_end = stream_begin + lines[i - 1].second;
@@ -581,6 +627,8 @@ bool BalsaFrame::FindColonsAndParseIntoKeyValue(const Lines& lines,
     headers->header_lines_.back().has_continuation_line =
         header_has_continuation_line;
     if (current >= line_end) {
+      QUICHE_CODE_COUNT(header_missing_colon_detected);
+      protocol_defects_.header_missing_colon = true;
       if (http_validation_policy().require_header_colon) {
         QUICHE_CODE_COUNT(require_header_colon_enforced);
         HandleError(is_trailer ? BalsaFrameEnums::TRAILER_MISSING_COLON
@@ -606,16 +654,18 @@ bool BalsaFrame::FindColonsAndParseIntoKeyValue(const Lines& lines,
         break;
       }
 
-      // Generally invalid characters were found earlier.
-      if (http_validation_policy().disallow_double_quote_in_header_name) {
-        if (header_properties::IsInvalidHeaderKeyChar(c)) {
+      if (header_properties::IsInvalidHeaderKeyChar(c)) {
+        QUICHE_CODE_COUNT(header_name_contains_double_quote_detected);
+        protocol_defects_.header_name_contains_double_quote = true;
+        if (http_validation_policy().disallow_double_quote_in_header_name) {
           QUICHE_CODE_COUNT(disallow_double_quote_in_header_name_enforced);
           HandleError(is_trailer
                           ? BalsaFrameEnums::INVALID_TRAILER_NAME_CHARACTER
                           : BalsaFrameEnums::INVALID_HEADER_NAME_CHARACTER);
           return false;
         }
-      } else if (header_properties::IsInvalidHeaderKeyCharAllowDoubleQuote(c)) {
+      }
+      if (header_properties::IsInvalidHeaderKeyCharAllowDoubleQuote(c)) {
         HandleError(is_trailer
                         ? BalsaFrameEnums::INVALID_TRAILER_NAME_CHARACTER
                         : BalsaFrameEnums::INVALID_HEADER_NAME_CHARACTER);
@@ -623,6 +673,8 @@ bool BalsaFrame::FindColonsAndParseIntoKeyValue(const Lines& lines,
       }
 
       if (IsObsTextChar(c)) {
+        QUICHE_CODE_COUNT(obs_text_found_in_header_name_detected);
+        protocol_defects_.obs_text_found_in_header_name = true;
         if (http_validation_policy().disallow_obs_text_in_field_names) {
           QUICHE_CODE_COUNT(disallow_obs_text_in_field_names_enforced);
           HandleError(is_trailer
@@ -641,6 +693,8 @@ bool BalsaFrame::FindColonsAndParseIntoKeyValue(const Lines& lines,
       // construct which is technically not allowed by the spec.
 
       // In strict mode, we do treat this invalid value-less key as an error.
+      QUICHE_CODE_COUNT(header_missing_colon_detected);
+      protocol_defects_.header_missing_colon = true;
       if (http_validation_policy().require_header_colon) {
         QUICHE_CODE_COUNT(require_header_colon_enforced);
         HandleError(is_trailer ? BalsaFrameEnums::TRAILER_MISSING_COLON
@@ -733,7 +787,7 @@ void BalsaFrame::ProcessTransferEncodingLine(HeaderLines::size_type line_idx) {
     headers_->transfer_encoding_is_chunked_ = false;
     return;
   }
-
+  protocol_defects_.unknown_transfer_encoding = true;
   if (http_validation_policy().validate_transfer_encoding) {
     HandleError(BalsaFrameEnums::UNKNOWN_TRANSFER_ENCODING);
   }
@@ -754,6 +808,8 @@ bool BalsaFrame::CheckHeaderLinesForInvalidChars(const Lines& lines,
       return true;
     }
     if (*c == '\r' && c + 1 < stream_end && *(c + 1) != '\n') {
+      QUICHE_CODE_COUNT(lone_cr_in_request_headers_detected);
+      protocol_defects_.lone_cr_in_request_headers = true;
       if (http_validation_policy().disallow_lone_cr_in_request_headers) {
         QUICHE_CODE_COUNT(disallow_lone_cr_in_request_headers_enforced);
         return true;
@@ -857,43 +913,60 @@ void BalsaFrame::ProcessHeaderLines(const Lines& lines, bool is_trailer,
       // Optionally, reject this per the RFC or simply keep one value.
       if (headers->content_length_status_ ==
           BalsaHeadersEnums::VALID_CONTENT_LENGTH) {
+        QUICHE_CODE_COUNT(multiple_content_length_keys_detected);
+        protocol_defects_.multiple_content_length_keys = true;
         if (http_validation_policy().disallow_multiple_content_length) {
           QUICHE_CODE_COUNT(disallow_multiple_content_length_enforced);
           HandleError(BalsaFrameEnums::MULTIPLE_CONTENT_LENGTH_KEYS);
           return;
         }
       }
+
       continue;
     }
     if (absl::EqualsIgnoreCase(key, kTransferEncoding)) {
-      if (http_validation_policy().validate_transfer_encoding &&
-          transfer_encoding_idx != 0) {
-        QUICHE_CODE_COUNT(multiple_transfer_encoding_keys_rejected);
-        HandleError(BalsaFrameEnums::MULTIPLE_TRANSFER_ENCODING_KEYS);
-        return;
+      if (transfer_encoding_idx != 0) {
+        protocol_defects_.multiple_transfer_encoding_keys = true;
+        if (http_validation_policy().validate_transfer_encoding) {
+          QUICHE_CODE_COUNT(multiple_transfer_encoding_keys_rejected);
+          HandleError(BalsaFrameEnums::MULTIPLE_TRANSFER_ENCODING_KEYS);
+          return;
+        }
       }
       transfer_encoding_idx = i + 1;
     }
   }
 
   if (!is_trailer) {
-    if (content_length_idx != 0 && transfer_encoding_idx != 0) {
-      if (http_validation_policy().validate_transfer_encoding &&
-          http_validation_policy()
-              .disallow_transfer_encoding_with_content_length) {
-        QUICHE_CODE_COUNT(
-            disallow_transfer_encoding_with_content_length_enforced);
-        HandleError(BalsaFrameEnums::BOTH_TRANSFER_ENCODING_AND_CONTENT_LENGTH);
-        return;
-      }
+    if (!is_request_) {
+      const int response_code = headers->parsed_response_code_;
+      const bool response_code_forbids_body =
+          !BalsaHeaders::ResponseCanHaveBody(response_code);
     }
 
     if (headers->transfer_encoding_is_chunked_) {
+      // Verify this code block is never reached as
+      // headers->transfer_encoding_is_chunked_ is supposed to be false before
+      // the call to ProcessTransferEncodingLine.
+      QUICHE_CODE_COUNT(chunked_transfer_encoding_detected);
       headers->content_length_ = 0;
       headers->content_length_status_ = BalsaHeadersEnums::NO_CONTENT_LENGTH;
       content_length_remaining_ = 0;
     }
     if (transfer_encoding_idx != 0) {
+      if (content_length_idx != 0) {
+        QUICHE_CODE_COUNT(transfer_encoding_and_content_length_detected);
+        protocol_defects_.transfer_encoding_and_content_length = true;
+        if (http_validation_policy().validate_transfer_encoding &&
+            http_validation_policy()
+                .disallow_transfer_encoding_with_content_length) {
+          QUICHE_CODE_COUNT(
+              disallow_transfer_encoding_with_content_length_enforced);
+          HandleError(
+              BalsaFrameEnums::BOTH_TRANSFER_ENCODING_AND_CONTENT_LENGTH);
+          return;
+        }
+      }
       ProcessTransferEncodingLine(transfer_encoding_idx - 1);
     }
   }
@@ -1367,6 +1440,17 @@ size_t BalsaFrame::ProcessInput(const char* input, size_t size) {
             HandleError(BalsaFrameEnums::INVALID_CHUNK_EXTENSION);
             return current - input;
           }
+          if (!found_semicolon || extension_is_empty) {
+            QUICHE_CODE_COUNT(missing_semicolon_in_chunk_extension_detected);
+          }
+          protocol_defects_.missing_semicolon_in_chunk_extension =
+              !found_semicolon || extension_is_empty;
+          if (found_semicolon && found_non_bws_before_semicolon) {
+            QUICHE_CODE_COUNT(
+                token_before_semicolon_in_chunk_extension_detected);
+          }
+          protocol_defects_.token_before_semicolon_in_chunk_extension =
+              found_semicolon && found_non_bws_before_semicolon;
         }
 
         chunk_length_character_extracted_ = false;
@@ -1426,6 +1510,8 @@ size_t BalsaFrame::ProcessInput(const char* input, size_t size) {
           // Right after the chunk should be a \r then a \n.
           if (c == '\r') {
             if (saw_slash_r_after_chunk_) {
+              QUICHE_CODE_COUNT(stray_data_after_chunk_detected);
+              protocol_defects_.stray_data_after_chunk = true;
               if (http_validation_policy().disallow_stray_data_after_chunk) {
                 QUICHE_CODE_COUNT(disallow_stray_data_after_chunk_enforced);
                 HandleError(BalsaFrameEnums::STRAY_DATA_AFTER_CHUNK);
@@ -1439,6 +1525,8 @@ size_t BalsaFrame::ProcessInput(const char* input, size_t size) {
             // Can't use last_char_was_slash_r_ because a \r might've been part
             // of the chunk data.
             if (!saw_slash_r_after_chunk_) {
+              QUICHE_CODE_COUNT(stray_data_after_chunk_detected);
+              protocol_defects_.stray_data_after_chunk = true;
               if (http_validation_policy().disallow_stray_data_after_chunk) {
                 QUICHE_CODE_COUNT(disallow_stray_data_after_chunk_enforced);
                 HandleError(BalsaFrameEnums::STRAY_DATA_AFTER_CHUNK);
@@ -1449,6 +1537,8 @@ size_t BalsaFrame::ProcessInput(const char* input, size_t size) {
             }
             break;
           } else {
+            QUICHE_CODE_COUNT(stray_data_after_chunk_detected);
+            protocol_defects_.stray_data_after_chunk = true;
             if (http_validation_policy().disallow_stray_data_after_chunk) {
               QUICHE_CODE_COUNT(disallow_stray_data_after_chunk_enforced);
               HandleError(BalsaFrameEnums::STRAY_DATA_AFTER_CHUNK);
@@ -1488,6 +1578,9 @@ size_t BalsaFrame::ProcessInput(const char* input, size_t size) {
             ++current;
 
             if (framing_found != kValidTerm1) {
+              QUICHE_CODE_COUNT(
+                  chunked_body_does_not_end_with_crlf_crlf_detected);
+              protocol_defects_.chunked_body_does_not_end_with_crlf_crlf = true;
               if (http_validation_policy()
                       .require_chunked_body_end_with_crlf_crlf) {
                 QUICHE_CODE_COUNT(

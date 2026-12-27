@@ -18,24 +18,16 @@ component("fido") {
     "attested_credential_data.h",
     "authenticator_data.cc",
     "authenticator_data.h",
-    "cbor_extract.cc",
-    "cbor_extract.h",
-    "ed25519_public_key.cc",
-    "ed25519_public_key.h",
-    "fido_parsing_utils.cc",
-    "fido_parsing_utils.h",
+    "cbor_util.cc",
+    "cbor_util.h",
     "fido_user_verification_requirement.cc",
     "fido_user_verification_requirement.h",
     "opaque_attestation_statement.cc",
     "opaque_attestation_statement.h",
-    "p256_public_key.cc",
-    "p256_public_key.h",
     "prf_input.cc",
     "prf_input.h",
     "public_key.cc",
     "public_key.h",
-    "rsa_public_key.cc",
-    "rsa_public_key.h",
   ]
 
   defines = [ "IS_DEVICE_FIDO_IMPL" ]
@@ -47,6 +39,7 @@ component("fido") {
     "//components/cbor",
     "//components/device_event_log",
     "//crypto",
+    "//crypto:cose",
     "//third_party/boringssl",
   ]
 
@@ -325,6 +318,7 @@ if (use_blink) {
   }
 
   static_library("cablev2_authenticator") {
+    testonly = true
     sources = [
       "cable/v2_authenticator.cc",
       "cable/v2_authenticator.h",
@@ -335,7 +329,6 @@ if (use_blink) {
       "//components/device_event_log",
       "//services/network/public/cpp",
       "//services/network/public/mojom",
-      "//third_party/blink/public/mojom:authenticator_mojo_bindings",
     ]
     configs += [ "//build/config/compiler:wexit_time_destructors" ]
   }
@@ -357,7 +350,6 @@ if (use_blink) {
       "//services/network/public/mojom",
       "//testing/gmock",
       "//testing/gtest",
-      "//third_party/blink/public/mojom:authenticator_mojo_bindings",
     ]
   }
 

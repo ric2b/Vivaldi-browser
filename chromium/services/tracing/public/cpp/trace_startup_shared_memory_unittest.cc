@@ -24,6 +24,10 @@
 #include "testing/gtest/include/gtest/gtest.h"
 #include "testing/multiprocess_func_list.h"
 
+#if BUILDFLAG(IS_WIN)
+#include <shlobj.h>
+#endif
+
 namespace tracing {
 namespace {
 
@@ -88,7 +92,8 @@ MULTIPROCESS_TEST_MAIN(InitFromLaunchParameters) {
 class TraceStartupSharedMemoryTest : public ::testing::TestWithParam<bool> {
  protected:
   void Initialize() {
-    startup_config_ = base::WrapUnique(new TraceStartupConfig());
+    startup_config_ = base::WrapUnique(
+        new TraceStartupConfig(*base::CommandLine::ForCurrentProcess()));
   }
 
   std::unique_ptr<TraceStartupConfig> startup_config_;
@@ -122,6 +127,9 @@ TEST_P(TraceStartupSharedMemoryTest, PassSharedMemoryRegion) {
 #if BUILDFLAG(IS_WIN)
   launch_options.start_hidden = true;
   launch_options.elevated = GetParam();
+  if (launch_options.elevated && !::IsUserAnAdmin()) {
+    GTEST_SKIP() << "This test must be run by an admin user";
+  }
 #endif
 
   // Update the launch parameters.

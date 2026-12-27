@@ -9,6 +9,7 @@
 #import "components/send_tab_to_self/target_device_info.h"
 #import "components/strings/grit/components_strings.h"
 #import "components/sync_device_info/device_info.h"
+#import "ios/chrome/browser/send_tab_to_self/ui/send_tab_to_self_constants.h"
 #import "ios/chrome/browser/send_tab_to_self/ui/send_tab_to_self_modal_delegate.h"
 #import "ios/chrome/browser/shared/ui/bottom_sheet/table_view_bottom_sheet_view_controller+subclassing.h"
 #import "ios/chrome/browser/shared/ui/symbols/symbols.h"
@@ -23,12 +24,6 @@
 
 namespace {
 constexpr CGFloat kSymbolSize = 22;
-NSString* const kSendTabToSelfModalSendButton =
-    @"kSendTabToSelfModalSendButton";
-NSString* const kSendTabToSelfModalCancelButton =
-    @"kSendTabToSelfModalCancelButton";
-NSString* const kSendTabToSelfModalMenuButton =
-    @"kSendTabToSelfModalMenuButton";
 }  // namespace
 
 @interface SendTabToSelfBottomSheetViewController () <
@@ -163,14 +158,18 @@ NSString* const kSendTabToSelfModalMenuButton =
   }
 
   NSInteger index = [self selectedRow];
-  if (index >= 0 && index < static_cast<NSInteger>(_targetDeviceList.size())) {
-    const send_tab_to_self::TargetDeviceInfo& device = _targetDeviceList[index];
-
-    NSString* deviceName = base::SysUTF8ToNSString(device.device_name);
-    [_delegate sendTabToTargetDeviceCacheGUID:base::SysUTF8ToNSString(
-                                                  device.cache_guid)
-                             targetDeviceName:deviceName];
+  if (index < 0 || index >= static_cast<NSInteger>(_targetDeviceList.size())) {
+    return;
   }
+
+  const send_tab_to_self::TargetDeviceInfo& device = _targetDeviceList[index];
+
+  [self showLoadingState];
+
+  [_delegate
+      sendTabToTargetDeviceCacheGUID:base::SysUTF8ToNSString(device.cache_guid)
+                    targetDeviceName:base::SysUTF8ToNSString(
+                                         device.device_name)];
 }
 
 #pragma mark - TableViewBottomSheetViewController
@@ -199,6 +198,14 @@ NSString* const kSendTabToSelfModalMenuButton =
 }
 
 #pragma mark - Private
+
+// Transitions the primary action button to a loading spinner state and
+// disables user interaction on the sheet while sending is pending.
+- (void)showLoadingState {
+  [self setLoading:YES];
+  self.modalInPresentation = YES;
+  self.view.userInteractionEnabled = NO;
+}
 
 - (void)closeButtonTapped {
   [_delegate dismissViewControllerAnimated];

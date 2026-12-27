@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,15 +73,14 @@ namespace {
 
 const char kServerHostname[] = "test.example.com";
 const uint16_t kServerPort = 443;
-constexpr absl::string_view kTlsVersion = "TLS_VERSION_1_3";
 
 struct TestParams {
   ParsedQuicVersion version;
   bool disable_resumption;
 };
 
-ABSL_ATTRIBUTE_UNUSED  // Used by ::testing::PrintToStringParamName().
-    std::string PrintToString(const TestParams& p) {
+[[maybe_unused]]  // Used by ::testing::PrintToStringParamName().
+std::string PrintToString(const TestParams& p) {
   return absl::StrCat(ParsedQuicVersionToString(p.version), "AndResumption",
                       (p.disable_resumption ? "Disabled" : "Enabled"));
 }
@@ -1045,7 +1045,7 @@ TEST_P(TlsServerHandshakerTest, ConnectionClosedOnTlsError) {
   QuicConnection::ScopedPacketFlusher flusher(server_connection_);
   server_stream()->crypto_message_parser()->ProcessInput(
       absl::string_view(bogus_handshake_message,
-                        ABSL_ARRAYSIZE(bogus_handshake_message)),
+                        std::size(bogus_handshake_message)),
       ENCRYPTION_INITIAL);
 
   EXPECT_FALSE(server_stream()->one_rtt_keys_available());
@@ -1647,7 +1647,7 @@ TEST_P(TlsServerHandshakerTest, AlpsUseNewCodepoint) {
       {true},
       {false},
   };
-  for (size_t i = 0; i < ABSL_ARRAYSIZE(tests); i++) {
+  for (size_t i = 0; i < std::size(tests); i++) {
     SCOPED_TRACE(absl::StrCat("Test #", i));
     const auto& test = tests[i];
     client_crypto_config_->set_alps_use_new_codepoint(
@@ -1758,11 +1758,7 @@ TEST_P(TlsServerHandshakerTest, GetCredentialExData) {
           // Verify that the extension data is present and non-null.
           const CredentialExData* ex_data = GetCredentialExData(*cred);
 
-          if (GetQuicRestartFlag(quic_set_credential_ex_data)) {
-            ASSERT_NE(ex_data, nullptr);
-          } else {
-            ASSERT_EQ(ex_data, nullptr);
-          }
+          ASSERT_NE(ex_data, nullptr);
           credential_ex_data_verified = true;
         }
       });
@@ -1797,7 +1793,6 @@ TEST_P(TlsServerHandshakerTest, CachedSslInfoAfterResetSsl) {
   EXPECT_NE(cipher_string, "");
   EXPECT_NE(tls_group_id, 0);
   EXPECT_NE(tls_group_string, "");
-  EXPECT_EQ(server_stream()->TlsVersion(), kTlsVersion);
 
   // Call ResetSsl. This should cache the SSL info.
   TlsServerHandshaker* handshaker =
@@ -1813,7 +1808,6 @@ TEST_P(TlsServerHandshakerTest, CachedSslInfoAfterResetSsl) {
   EXPECT_EQ(server_stream()->CiphersuiteString(), cipher_string);
   EXPECT_EQ(server_stream()->TlsGroupId(), tls_group_id);
   EXPECT_EQ(server_stream()->TlsGroupString(), tls_group_string);
-  EXPECT_EQ(server_stream()->TlsVersion(), kTlsVersion);
 }
 
 }  // namespace

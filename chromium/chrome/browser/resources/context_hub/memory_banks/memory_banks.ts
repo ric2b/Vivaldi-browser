@@ -2,18 +2,53 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-import '//resources/cr_elements/cr_icon/cr_icon.js';
+import '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
 import '//resources/cr_elements/cr_button/cr_button.js';
 import '//resources/cr_elements/cr_checkbox/cr_checkbox.js';
+import '//resources/cr_elements/cr_icon/cr_icon.js';
+import '//resources/cr_elements/cr_icon_button/cr_icon_button.js';
 import '//resources/cr_elements/cr_search_field/cr_search_field.js';
+import '//resources/cr_elements/icons.html.js';
+import '../icons.html.js';
+import './memory_banks_edit_dialog.js';
 
+import type {CrActionMenuElement} from '//resources/cr_elements/cr_action_menu/cr_action_menu.js';
+import type {CrSearchFieldElement} from '//resources/cr_elements/cr_search_field/cr_search_field.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
+import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
 
 import {browserProxyFactory, EntryType} from '../context_hub.mojom-webui.js';
 import type {MemoryBankEntry} from '../context_hub.mojom-webui.js';
 
 import {getCss} from './memory_banks.css.js';
 import {getHtml} from './memory_banks.html.js';
+import type {EntryAnnotationsUpdatedDetail} from './memory_banks_edit_dialog.js';
+import {computeSuggestions, matchesMemoryBankEntry, parseSearchQuery} from './memory_banks_search.js';
+import type {SearchSuggestion} from './memory_banks_search.js';
+
+function downloadFile(
+    filename: string, content: string,
+    mimeType: string = 'text/plain;charset=utf-8') {
+  if (!content) {
+    return;
+  }
+  const blob = new Blob([content], {type: mimeType});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+
+export interface MemoryBanksElement {
+  $: {
+    actionMenu: CrActionMenuElement,
+  };
+}
 
 export class MemoryBanksElement extends CrLitElement {
   static get is() {
@@ -33,16 +68,80 @@ export class MemoryBanksElement extends CrLitElement {
       entries: {type: Array},
       selectedIds: {type: Object},
       searchQuery: {type: String},
+      selectedCollections_: {type: Object, state: true},
+      selectedTags_: {type: Object, state: true},
+      activeFilterMenu_: {type: String, state: true},
+      availableCollections_: {type: Array, state: true},
+      availableTags_: {type: Array, state: true},
+      filteredEntries_: {type: Array, state: true},
+      geminiResponse_: {type: String, state: true},
+      isAskingGemini_: {type: Boolean, state: true},
+      showGeminiPanel_: {type: Boolean, state: true},
+      editingEntry_: {type: Object, state: true},
+      searchSuggestions_: {type: Array, state: true},
+      highlightedSuggestionIndex_: {type: Number, state: true},
     };
   }
 
   accessor entries: MemoryBankEntry[] = [];
   accessor selectedIds: Set<bigint> = new Set();
   accessor searchQuery: string = '';
+  // The collections / tags checked in the chip filters; when non-empty, only
+  // entries matching at least one selected value are shown. `''` is the
+  // "No collection" / "No tags" bucket. Everything starts out unchecked
+  // (no filter applied, all entries shown).
+  protected accessor selectedCollections_: Set<string> = new Set();
+  protected accessor selectedTags_: Set<string> = new Set();
+  protected accessor activeFilterMenu_: 'collections'|'tags'|null = null;
+  protected accessor availableCollections_: string[] = [];
+  protected accessor availableTags_: string[] = [];
+  protected accessor filteredEntries_: MemoryBankEntry[] = [];
+  protected accessor geminiResponse_: string = '';
+  protected accessor isAskingGemini_: boolean = false;
+  protected accessor showGeminiPanel_: boolean = false;
+  protected accessor editingEntry_: MemoryBankEntry|null = null;
+  protected accessor searchSuggestions_: SearchSuggestion[] = [];
+  protected accessor highlightedSuggestionIndex_: number = -1;
+  private activeMenuEntry_: MemoryBankEntry|null = null;
 
   override connectedCallback() {
     super.connectedCallback();
     this.fetchEntries();
+    document.addEventListener('pointerdown', this.onDocumentPointerDown_);
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    document.removeEventListener('pointerdown', this.onDocumentPointerDown_);
+  }
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    super.willUpdate(changedProperties);
+    const changedPrivateProperties =
+        changedProperties as Map<PropertyKey, unknown>;
+    if (changedProperties.has('entries')) {
+      this.availableCollections_ = this.computeAvailableCollections_();
+      this.availableTags_ = this.computeAvailableTags_();
+      this.selectedCollections_ = new Set(this.availableCollections_.filter(
+          c => this.selectedCollections_.has(c)));
+      this.selectedTags_ =
+          new Set(this.availableTags_.filter(t => this.selectedTags_.has(t)));
+    }
+
+    if (changedProperties.has('entries') ||
+        changedProperties.has('searchQuery') ||
+        changedPrivateProperties.has('selectedCollections_') ||
+        changedPrivateProperties.has('selectedTags_')) {
+      this.filteredEntries_ = this.computeFilteredEntries_();
+      // Drop selections that are no longer visible, so bulk actions (copy,
+      // download, delete, Ask Gemini) never act on entries the user can't see.
+      const visibleIds = new Set(this.filteredEntries_.map(entry => entry.id));
+      const nextSelectedIds = new Set(
+          Array.from(this.selectedIds).filter(id => visibleIds.has(id)));
+      if (nextSelectedIds.size !== this.selectedIds.size) {
+        this.selectedIds = nextSelectedIds;
+      }
+    }
   }
 
   private async fetchEntries() {
@@ -51,21 +150,199 @@ export class MemoryBanksElement extends CrLitElement {
     this.entries = entries;
   }
 
-  protected get recentlySaved_(): MemoryBankEntry[] {
-    return this.entries.slice(0, 3);
+  private computeAvailableCollections_(): string[] {
+    const set = new Set<string>();
+    let hasUncollected = false;
+    for (const entry of this.entries) {
+      if (entry.collection) {
+        set.add(entry.collection);
+      } else {
+        hasUncollected = true;
+      }
+    }
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b));
+    if (hasUncollected) {
+      sorted.unshift('');
+    }
+    return sorted;
   }
 
-  protected getFilteredEntries_(): MemoryBankEntry[] {
-    if (!this.searchQuery) {
-      return this.entries;
+  private computeAvailableTags_(): string[] {
+    const set = new Set<string>();
+    let hasUntagged = false;
+    for (const entry of this.entries) {
+      if (!entry.tags || entry.tags.length === 0) {
+        hasUntagged = true;
+      } else {
+        for (const tag of entry.tags) {
+          if (tag) {
+            set.add(tag);
+          }
+        }
+      }
     }
-    const query = this.searchQuery.toLowerCase();
-    return this.entries.filter(entry => {
-      return entry.tabTitle.toLowerCase().includes(query) ||
-          entry.url.toLowerCase().includes(query) ||
-          (entry.selectedText &&
-           entry.selectedText.toLowerCase().includes(query));
-    });
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b));
+    if (hasUntagged) {
+      sorted.unshift('');
+    }
+    return sorted;
+  }
+
+  private computeFilteredEntries_(): MemoryBankEntry[] {
+    const query = this.searchQuery.trim();
+    if (query) {
+      const parsed = parseSearchQuery(query);
+      return this.entries.filter(
+          entry => matchesMemoryBankEntry(entry, parsed));
+    }
+
+    let result = this.entries;
+
+    // `''` represents the "No collection" / "No tags" bucket for entries
+    // without those annotations.
+    if (this.isCollectionFilterActive_()) {
+      result = result.filter(
+          entry => this.selectedCollections_.has(entry.collection || ''));
+    }
+
+    if (this.isTagFilterActive_()) {
+      result = result.filter(
+          entry => !entry.tags || entry.tags.length === 0 ?
+              this.selectedTags_.has('') :
+              entry.tags.some(tag => this.selectedTags_.has(tag)));
+    }
+
+    return result;
+  }
+
+  protected onFilterChipClick_(e: MouseEvent) {
+    e.stopPropagation();
+    const target = e.currentTarget as HTMLElement;
+    const type = target.dataset['type'] as 'collections' | 'tags';
+    this.activeFilterMenu_ = this.activeFilterMenu_ === type ? null : type;
+  }
+
+  protected getSelectedCollectionCount_(): number {
+    return this.selectedCollections_.size;
+  }
+
+  protected isCollectionFilterActive_(): boolean {
+    return this.selectedCollections_.size > 0;
+  }
+
+  protected isAllCollectionsSelected_(): boolean {
+    return this.selectedCollections_.size === 0;
+  }
+
+  protected isCollectionSelected_(collection: string): boolean {
+    return this.selectedCollections_.has(collection);
+  }
+
+  protected onToggleAllCollectionsChange_(e: Event) {
+    const checkbox = e.currentTarget as HTMLElement & {checked: boolean};
+    checkbox.checked = true;
+    this.selectedCollections_ = new Set();
+  }
+
+  protected onCollectionCheckboxChange_(e: Event) {
+    const checkbox = e.currentTarget as HTMLElement & {checked: boolean};
+    const collection = checkbox.dataset['collection'] ?? '';
+    const updated = new Set(this.selectedCollections_);
+    if (checkbox.checked) {
+      updated.add(collection);
+    } else {
+      updated.delete(collection);
+    }
+    this.selectedCollections_ = updated;
+  }
+
+  protected getSelectedTagCount_(): number {
+    return this.selectedTags_.size;
+  }
+
+  protected isTagFilterActive_(): boolean {
+    return this.selectedTags_.size > 0;
+  }
+
+  protected isAllTagsSelected_(): boolean {
+    return this.selectedTags_.size === 0;
+  }
+
+  protected isTagSelected_(tag: string): boolean {
+    return this.selectedTags_.has(tag);
+  }
+
+  protected onToggleAllTagsChange_(e: Event) {
+    const checkbox = e.currentTarget as HTMLElement & {checked: boolean};
+    checkbox.checked = true;
+    this.selectedTags_ = new Set();
+  }
+
+  protected onTagCheckboxChange_(e: Event) {
+    const checkbox = e.currentTarget as HTMLElement & {checked: boolean};
+    const tag = checkbox.dataset['tag'] ?? '';
+    const updated = new Set(this.selectedTags_);
+    if (checkbox.checked) {
+      updated.add(tag);
+    } else {
+      updated.delete(tag);
+    }
+    this.selectedTags_ = updated;
+  }
+
+  protected onFilterDropdownKeydown_(e: KeyboardEvent) {
+    if (e.key === 'Escape' && this.activeFilterMenu_) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.activeFilterMenu_ = null;
+    }
+  }
+
+  private onDocumentPointerDown_ = (e: PointerEvent) => {
+    if (!this.activeFilterMenu_) {
+      return;
+    }
+    const isInsideChipWrapper = e.composedPath().some(
+        el => el instanceof HTMLElement &&
+            el.classList.contains('filter-chip-wrapper'));
+    if (!isInsideChipWrapper) {
+      this.activeFilterMenu_ = null;
+    }
+  };
+
+  protected onMoreActionsClick_(entry: MemoryBankEntry, e: MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    this.activeMenuEntry_ = entry;
+    const target = e.currentTarget as HTMLElement;
+    this.$.actionMenu.showAt(target);
+  }
+
+  protected onMenuEditClick_() {
+    this.$.actionMenu.close();
+    this.editingEntry_ = this.activeMenuEntry_;
+    this.activeMenuEntry_ = null;
+  }
+
+  protected async onMenuDeleteClick_() {
+    this.$.actionMenu.close();
+    if (this.activeMenuEntry_) {
+      const id = this.activeMenuEntry_.id;
+      this.activeMenuEntry_ = null;
+      await this.deleteEntries_([id]);
+    }
+  }
+
+  protected onEditDialogClose_() {
+    this.editingEntry_ = null;
+  }
+
+  protected onEntryAnnotationsUpdated_(
+      e: CustomEvent<EntryAnnotationsUpdatedDetail>) {
+    const {id, collection, note, tags} = e.detail;
+    this.entries = this.entries.map(
+        entry => entry.id === id ? {...entry, collection, note, tags} : entry);
+    this.editingEntry_ = null;
   }
 
   convertMojoTimeToDate(mojoTime: {internalValue: bigint}): Date {
@@ -84,7 +361,7 @@ export class MemoryBanksElement extends CrLitElement {
   }
 
   protected isAllSelected_(): boolean {
-    const filtered = this.getFilteredEntries_();
+    const filtered = this.filteredEntries_;
     return filtered.length > 0 &&
         filtered.every(entry => this.selectedIds.has(entry.id));
   }
@@ -93,7 +370,7 @@ export class MemoryBanksElement extends CrLitElement {
     if (this.selectedIds.size === 0) {
       return false;
     }
-    const filtered = this.getFilteredEntries_();
+    const filtered = this.filteredEntries_;
     const filteredSelected =
         filtered.filter(entry => this.selectedIds.has(entry.id));
     return filteredSelected.length > 0 &&
@@ -107,26 +384,122 @@ export class MemoryBanksElement extends CrLitElement {
   onCheckboxChange(e: Event) {
     const checkbox = e.target as HTMLElement & {checked: boolean};
     const id = BigInt(checkbox.dataset['id']!);
+    const updated = new Set(this.selectedIds);
     if (checkbox.checked) {
-      this.selectedIds.add(id);
+      updated.add(id);
     } else {
-      this.selectedIds.delete(id);
+      updated.delete(id);
     }
-    this.selectedIds = new Set(this.selectedIds);
+    this.selectedIds = updated;
   }
 
   protected onSelectAllChange_(e: Event) {
     const checkbox = e.target as HTMLElement & {checked: boolean};
     if (checkbox.checked) {
-      this.selectedIds =
-          new Set(this.getFilteredEntries_().map(entry => entry.id));
+      this.selectedIds = new Set(this.filteredEntries_.map(entry => entry.id));
     } else {
       this.selectedIds = new Set();
     }
   }
 
+  private get searchField_(): CrSearchFieldElement|null {
+    return this.shadowRoot?.querySelector<CrSearchFieldElement>(
+               '#search-field') ??
+        null;
+  }
+
+  protected updateSuggestions_(input: string = this.searchQuery) {
+    this.searchSuggestions_ = computeSuggestions(
+        input, this.availableTags_.filter(Boolean),
+        this.availableCollections_.filter(Boolean));
+    this.highlightedSuggestionIndex_ = -1;
+  }
+
+  private closeSuggestions_() {
+    this.searchSuggestions_ = [];
+    this.highlightedSuggestionIndex_ = -1;
+  }
+
+  protected onSearchFocusin_() {
+    this.updateSuggestions_();
+  }
+
+  protected onSearchFocusout_(e: FocusEvent) {
+    const relatedTarget = e.relatedTarget as Node | null;
+    if (relatedTarget && this.shadowRoot?.contains(relatedTarget)) {
+      return;
+    }
+    this.closeSuggestions_();
+  }
+
   protected onSearchChanged_(e: CustomEvent<string>) {
     this.searchQuery = e.detail;
+    this.selectedIds = new Set();
+    this.updateSuggestions_(this.searchQuery);
+  }
+
+  protected onSearchKeydown_(e: KeyboardEvent) {
+    if (this.searchSuggestions_.length === 0) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        this.updateSuggestions_();
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      // Highlight the next suggestion. If unselected (-1), highlights the first
+      // item (0). If at the bottom, wraps back to the top.
+      this.highlightedSuggestionIndex_ =
+          (this.highlightedSuggestionIndex_ + 1) %
+          this.searchSuggestions_.length;
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      // Highlight the previous suggestion. If unselected (-1) or already at
+      // the top (0), wraps around to the last item.
+      this.highlightedSuggestionIndex_ = this.highlightedSuggestionIndex_ <= 0 ?
+          this.searchSuggestions_.length - 1 :
+          this.highlightedSuggestionIndex_ - 1;
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      const selected =
+          this.searchSuggestions_[this.highlightedSuggestionIndex_];
+      if (selected) {
+        e.preventDefault();
+        this.applySuggestion_(selected);
+      } else if (e.key === 'Enter') {
+        this.closeSuggestions_();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      this.closeSuggestions_();
+    }
+  }
+
+  protected async applySuggestion_(suggestion: SearchSuggestion) {
+    this.setSearchQuery_(suggestion.query);
+    if (suggestion.query.trim().endsWith(':')) {
+      this.updateSuggestions_(suggestion.query);
+    } else {
+      this.closeSuggestions_();
+    }
+
+    await this.updateComplete;
+    this.searchField_?.getSearchInput().focus();
+  }
+
+  protected onSuggestionMousedown_(e: MouseEvent) {
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    const index = Number(target.dataset['index']);
+    const suggestion = this.searchSuggestions_[index];
+    if (suggestion) {
+      this.applySuggestion_(suggestion);
+    }
+  }
+
+  private setSearchQuery_(newQuery: string) {
+    this.searchQuery = newQuery;
+    this.searchField_?.setValue(newQuery, /*noEvent=*/ true);
     this.selectedIds = new Set();
   }
 
@@ -139,27 +512,65 @@ export class MemoryBanksElement extends CrLitElement {
     }
   }
 
-  protected onDownloadClick_() {
-    const textToDownload = this.getSelectedEntriesAsText_();
-    const blob = new Blob([textToDownload], {type: 'text/plain;charset=utf-8'});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'memory_banks_entries.txt';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  protected onDownloadSelectedEntriesClick_() {
+    downloadFile('memory_banks_entries.txt', this.getSelectedEntriesAsText_());
+  }
+
+  protected onDownloadGeminiResponseClick_() {
+    downloadFile(
+        'gemini_response.md', this.geminiResponse_,
+        'text/markdown;charset=utf-8');
   }
 
   protected async onDeleteClick_() {
-    const ids = Array.from(this.selectedIds);
+    await this.deleteEntries_(Array.from(this.selectedIds));
+  }
+
+  private async deleteEntries_(ids: bigint[]) {
     await browserProxyFactory.getInstance().handler.deleteMemoryBankEntries(
         ids);
-    this.selectedIds = new Set();
+    const updated = new Set(this.selectedIds);
+    for (const id of ids) {
+      updated.delete(id);
+    }
+    this.selectedIds = updated;
     await this.fetchEntries();
   }
 
+  protected onAskGeminiClick_() {
+    this.showGeminiPanel_ = !this.showGeminiPanel_;
+  }
+
+  protected onClosePanelClick_() {
+    this.showGeminiPanel_ = false;
+    this.geminiResponse_ = '';
+  }
+
+  protected onCloseResponseClick_() {
+    this.geminiResponse_ = '';
+  }
+
+  protected async onQuickOptionClick_(e: Event) {
+    const target = e.currentTarget as HTMLElement;
+    const action = target.dataset['option'];
+    if (!action || this.selectedIds.size === 0 || this.isAskingGemini_) {
+      return;
+    }
+    this.isAskingGemini_ = true;
+    this.geminiResponse_ = '';
+    const memoryBankEntryIds = Array.from(this.selectedIds);
+    try {
+      const {response} =
+          await browserProxyFactory.getInstance().handler.askGeminiWithContext(
+              action, memoryBankEntryIds, /*save_to_history=*/ false);
+      this.geminiResponse_ = response ? response.content : '';
+    } catch (err) {
+      console.error('Failed to ask Gemini:', err);
+      this.geminiResponse_ = 'Error generating response from Gemini.';
+    } finally {
+      this.isAskingGemini_ = false;
+    }
+  }
 
   private getSelectedEntriesAsText_(): string {
     return this.entries.filter(entry => this.selectedIds.has(entry.id))
@@ -174,6 +585,15 @@ export class MemoryBanksElement extends CrLitElement {
             `Title: ${entry.tabTitle}`,
             `URL: ${entry.url}`,
           ];
+          if (entry.collection) {
+            lines.push(`Collection: ${entry.collection}`);
+          }
+          if (entry.tags && entry.tags.length > 0) {
+            lines.push(`Tags: ${entry.tags.join(', ')}`);
+          }
+          if (entry.note) {
+            lines.push(`Note: "${entry.note}"`);
+          }
           if (entry.selectedText) {
             lines.push(`Content: "${entry.selectedText}"`);
           }

@@ -137,7 +137,6 @@ using CtorConvIntrinsic = wgsl::intrinsic::CtorConv;
 using OverloadFlag = core::intrinsic::OverloadFlag;
 
 constexpr uint32_t kMaxStatementDepth = 127;
-constexpr size_t kMaxNestDepthOfCompositeType = 255;
 
 }  // namespace
 
@@ -920,14 +919,16 @@ sem::Function* Resolver::Function(const ast::Function* decl) {
         }
     }
 
-    if (auto* str = const_cast<core::type::Struct*>(return_type->As<core::type::Struct>())) {
-        if (!ApplyAddressSpaceUsageToType(core::AddressSpace::kUndefined, str,
+    if (decl->return_type && return_type->IsConstructible()) {
+        if (!ApplyAddressSpaceUsageToType(core::AddressSpace::kUndefined, return_type,
                                           decl->return_type->source)) {
             AddNote(decl->return_type)
                 << "while instantiating return type for " << decl->name->symbol.NameView();
             return nullptr;
         }
+    }
 
+    if (auto* str = const_cast<core::type::Struct*>(return_type->As<core::type::Struct>())) {
         switch (decl->PipelineStage()) {
             case ast::PipelineStage::kVertex:
                 str->AddUsage(core::type::PipelineStageUsage::kVertexOutput);
@@ -1570,19 +1571,8 @@ void Resolver::RegisterSubgroupMatrixAccess(const sem::Call* call, wgsl::Builtin
     const core::type::SubgroupMatrix* mat_ty = nullptr;
     if (fn == wgsl::BuiltinFn::kSubgroupMatrixLoad) {
         TINT_ASSERT(templated_ident);
-        // Don't validate deprecated variant.
-        // TODO(b/529415904): remove this after deprecated variant is removed.
-        if (templated_ident->arguments.Length() != 2) {
-            return;
-        }
         mat_ty = call->Target()->ReturnType()->As<core::type::SubgroupMatrix>();
     } else {
-        // Don't validate deprecated variant.
-        // TODO(b/529415904): remove this after deprecated variant is removed.
-        if (!templated_ident) {
-            return;
-        }
-        TINT_ASSERT(templated_ident->arguments.Length() == 1);
         mat_ty = call->Arguments()[2]->Type()->As<core::type::SubgroupMatrix>();
     }
 
@@ -2023,10 +2013,17 @@ sem::ValueExpression* Resolver::IndexAccessor(const ast::IndexAccessorExpression
         return nullptr;
     }
 
-    // If we're extracting from a memory view that will need to be loaded, we return a reference.
-    if (memory_view && !memory_view->Is<core::type::SwizzleView>()) {
-        ty =
-            b.create<core::type::Reference>(memory_view->AddressSpace(), ty, memory_view->Access());
+    // If we're extracting from a memory view, we return a reference (which will need to be loaded)
+    // or a swizzle view (which acts as a virtualized assignment target).
+    if (memory_view) {
+        if (memory_view->Is<core::type::SwizzleView>()) {
+            ty = b.create<core::type::SwizzleView>(
+                memory_view->AddressSpace(), ty, memory_view->Access(),
+                storage_ty->As<core::type::Vector>()->Width(), 1u);
+        } else {
+            ty = b.create<core::type::Reference>(memory_view->AddressSpace(), ty,
+                                                 memory_view->Access());
+        }
     }
 
     const core::constant::Value* val = nullptr;
@@ -3558,19 +3555,17 @@ sem::ValueExpression* Resolver::MemberAccessor(const ast::MemberAccessorExpressi
                 // A single element swizzle is just the type of the vector.
                 ty = vec->Type();
 
-                // If we're extracting from a memory view that will need to be loaded, we return a
-                // reference.
-                if (memory_view && !memory_view->Is<core::type::SwizzleView>()) {
-                    ty = b.create<core::type::Reference>(memory_view->AddressSpace(), ty,
-                                                         memory_view->Access());
-                } else if (memory_view && memory_view->Is<core::type::SwizzleView>() &&
-                           allowed_features_.features.contains(
-                               wgsl::LanguageFeature::kSwizzleAssignment)) {
-                    // If the swizzle assignment language feature is enabled, a single element
-                    // swizzle into a swizzle view must also be a swizzle view.
-                    ty = b.create<core::type::SwizzleView>(memory_view->AddressSpace(), ty,
-                                                           memory_view->Access(), vec->Width(),
-                                                           static_cast<uint32_t>(size));
+                // If we're extracting from a swizzle view, we return a swizzle view. If extracting
+                // from another memory view, we return a reference (which will need to be loaded).
+                if (memory_view) {
+                    if (memory_view->Is<core::type::SwizzleView>()) {
+                        ty = b.create<core::type::SwizzleView>(memory_view->AddressSpace(), ty,
+                                                               memory_view->Access(), vec->Width(),
+                                                               static_cast<uint32_t>(size));
+                    } else {
+                        ty = b.create<core::type::Reference>(memory_view->AddressSpace(), ty,
+                                                             memory_view->Access());
+                    }
                 }
             } else {
                 if (memory_view) {
@@ -4207,9 +4202,9 @@ sem::Array* Resolver::Array(const Source& array_source,
     // Maximum nesting depth of composite types
     //  https://gpuweb.github.io/gpuweb/wgsl/#limits
     const size_t nest_depth = 1 + NestDepth(el_ty);
-    if (nest_depth > kMaxNestDepthOfCompositeType) {
+    if (nest_depth > internal_limits::kMaxNestDepthOfCompositeType) {
         AddError(array_source) << "array has nesting depth of " << nest_depth << ", maximum is "
-                               << kMaxNestDepthOfCompositeType;
+                               << internal_limits::kMaxNestDepthOfCompositeType;
         return nullptr;
     }
     nest_depth_.Add(out, nest_depth);
@@ -4465,10 +4460,10 @@ sem::Struct* Resolver::Structure(const ast::Struct* str) {
     // Maximum nesting depth of composite types
     //  https://gpuweb.github.io/gpuweb/wgsl/#limits
     const size_t nest_depth = 1 + members_nest_depth;
-    if (nest_depth > kMaxNestDepthOfCompositeType) {
+    if (nest_depth > internal_limits::kMaxNestDepthOfCompositeType) {
         AddError(str) << style::Keyword("struct ") << style::Type(struct_name())
                       << " has nesting depth of " << nest_depth << ", maximum is "
-                      << kMaxNestDepthOfCompositeType;
+                      << internal_limits::kMaxNestDepthOfCompositeType;
         return nullptr;
     }
     nest_depth_.Add(out, nest_depth);
@@ -4617,6 +4612,12 @@ sem::Statement* Resolver::AssignmentStatement(const ast::AssignmentStatement* st
             rhs = Load(Materialize(rhs, lhs_type));
         } else {
             rhs = Load(rhs);
+            if (rhs && rhs->Type()->UnwrapRef()->IsConstructible()) {
+                if (!ApplyAddressSpaceUsageToType(core::AddressSpace::kUndefined, rhs->Type(),
+                                                  stmt->rhs->source)) {
+                    return false;
+                }
+            }
         }
 
         TINT_RET_IF(!rhs);

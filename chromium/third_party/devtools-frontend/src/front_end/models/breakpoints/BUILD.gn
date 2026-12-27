@@ -7,10 +7,10 @@ import("../../../scripts/build/ninja/devtools_module.gni")
 import("../../../scripts/build/typescript/typescript.gni")
 import("../visibility.gni")
 
-devtools_module("breakpoints") {
+devtools_foundation_module("breakpoints") {
   sources = [ "BreakpointManager.ts" ]
 
-  deps = [
+  ts_deps = [
     "../../core/common:bundle",
     "../../core/platform:bundle",
     "../../core/root:bundle",
@@ -27,7 +27,7 @@ devtools_module("breakpoints") {
 devtools_entrypoint("bundle") {
   entrypoint = "breakpoints.ts"
 
-  deps = [ ":breakpoints" ]
+  ts_deps = [ ":breakpoints" ]
 
   visibility = [
     ":*",
@@ -48,12 +48,12 @@ devtools_entrypoint("bundle") {
   visibility += devtools_models_visibility
 }
 
-ts_library("unittests") {
+devtools_foundation_module("foundation_unittests") {
   testonly = true
 
   sources = [ "BreakpointManager.test.ts" ]
 
-  deps = [
+  ts_deps = [
     ":bundle",
     "../../../extension-api",
     "../../core/common:bundle",
@@ -64,6 +64,7 @@ ts_library("unittests") {
     "../../generated",
     "../../testing",
     "../bindings:bundle",
+    "../formatter:bundle",
     "../persistence:bundle",
     "../workspace:bundle",
   ]

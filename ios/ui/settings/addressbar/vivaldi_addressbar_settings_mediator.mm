@@ -27,6 +27,7 @@
   PrefBackedBoolean* _historyEnabled;
   PrefBackedBoolean* _directMatchEnabled;
   PrefBackedBoolean* _directMatchPrioritizationEnabled;
+  PrefBackedBoolean* _calculatorEnabled;
 }
 @end
 
@@ -111,6 +112,13 @@
                    prefName:vivaldiprefs::kAddressBarSearchDirectMatchBoosted];
     [_directMatchPrioritizationEnabled setObserver:self];
     [self booleanDidChange:_directMatchPrioritizationEnabled];
+
+    _calculatorEnabled = [[PrefBackedBoolean alloc]
+        initWithPrefService:originalPrefService
+                   prefName:vivaldiprefs::
+                                kAddressBarOmniboxShowVivaldiCalculator];
+    [_calculatorEnabled setObserver:self];
+    [self booleanDidChange:_calculatorEnabled];
   }
   return self;
 }
@@ -159,6 +167,10 @@
   [_directMatchPrioritizationEnabled stop];
   [_directMatchPrioritizationEnabled setObserver:nil];
   _directMatchPrioritizationEnabled = nil;
+
+  [_calculatorEnabled stop];
+  [_calculatorEnabled setObserver:nil];
+  _calculatorEnabled = nil;
 
   [_addressBarSwipeGestureEnabled stop];
   [_addressBarSwipeGestureEnabled setObserver:nil];
@@ -253,6 +265,13 @@
   return [_directMatchPrioritizationEnabled value];
 }
 
+- (BOOL)isCalculatorEnabled {
+  if (!_calculatorEnabled) {
+    return NO;
+  }
+  return [_calculatorEnabled value];
+}
+
 #pragma mark - Properties
 
 - (void)setConsumer:(id<VivaldiAddressBarSettingsConsumer>)consumer {
@@ -279,6 +298,7 @@
   [self.consumer setPreferenceForEnableDirectMatch:[self isDirectMatchEnabled]];
   [self.consumer setPreferenceForEnableDirectMatchPrioritization:
                      [self isDirectMatchPrioritizationEnabled]];
+  [self.consumer setPreferenceForEnableCalculator:[self isCalculatorEnabled]];
   [self.consumer setPreferenceForEnableAddressBarSwipeGesture:
                      [self isAddressBarSwipeGestureEnabled]];
 }
@@ -344,6 +364,11 @@
     [_directMatchPrioritizationEnabled setValue:enable];
 }
 
+- (void)setPreferenceForEnableCalculator:(BOOL)enable {
+  if (enable != [self isCalculatorEnabled])
+    [_calculatorEnabled setValue:enable];
+}
+
 #pragma mark - BooleanObserver
 
 - (void)booleanDidChange:(id<ObservableBoolean>)observableBoolean {
@@ -377,6 +402,8 @@
     [self.consumer
         setPreferenceForEnableDirectMatchPrioritization:[observableBoolean
                                                             value]];
+  } else if (observableBoolean == _calculatorEnabled) {
+    [self.consumer setPreferenceForEnableCalculator:[observableBoolean value]];
   } else if (observableBoolean == _addressBarSwipeGestureEnabled) {
     [self.consumer
         setPreferenceForEnableAddressBarSwipeGesture:[observableBoolean value]];

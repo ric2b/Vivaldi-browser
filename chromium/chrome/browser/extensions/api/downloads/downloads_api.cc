@@ -53,7 +53,8 @@
 #include "chrome/browser/icon_manager.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/extensions/extensions_dialogs.h"
+#include "chrome/browser/ui/extensions/download_danger_dialog.h"
+#include "chrome/browser/ui/extensions/download_open_dialog.h"
 #include "chrome/common/extensions/api/downloads.h"
 #include "components/download/public/common/download_danger_type.h"
 #include "components/download/public/common/download_interrupt_reasons.h"
@@ -96,14 +97,17 @@
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/safe_browsing/core/common/features.h"
 #endif
 
 #include "app/vivaldi_apptools.h"
 #include "extensions/browser/guest_view/web_view/web_view_guest.h"
+// Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
 #include "extensions/helper/mail_attachments_utils.h"
+#endif
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -601,7 +605,8 @@ void InitializeDownloadHistory(content::BrowserContext* context) {
   DownloadCoreService* service =
       DownloadCoreServiceFactory::GetForBrowserContext(context);
   if (service) {
-    service->InitializeHistory();
+    service->InitializeHistory(
+        DownloadCoreService::DownloadHistoryLoadTrigger::kExtensionApi);
   }
 }
 
@@ -614,6 +619,9 @@ DownloadItem* GetDownload(content::BrowserContext* context,
   DownloadItem* download_item = manager->GetDownload(id);
   if (!download_item && incognito_manager) {
     download_item = incognito_manager->GetDownload(id);
+  }
+  if (download_item && !ShouldExport(*download_item)) {
+    return nullptr;
   }
   return download_item;
 }
@@ -1269,8 +1277,12 @@ ExtensionFunction::ResponseAction DownloadsDownloadFunction::RunInternal() {
             base::as_byte_span(*options.body)));
   }
 
-  const base::FilePath mail_attachment_path = vivaldi::GetMailAttachmentSavePath(
+  // Vivaldi VAB-13437
+  base::FilePath mail_attachment_path;
+#if !BUILDFLAG(IS_ANDROID)
+  mail_attachment_path = vivaldi::GetMailAttachmentSavePath(
       options.path, creator_suggested_filename);
+#endif
   download_params->set_callback(base::BindOnce(
       &DownloadsDownloadFunction::OnStarted, this, creator_suggested_filename,
       options.conflict_action, mail_attachment_path));
@@ -1293,9 +1305,12 @@ void DownloadsDownloadFunction::OnStarted(
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
   VLOG(1) << __func__ << " " << item << " " << interrupt_reason;
 
+  // Vivaldi VAB-13437
+#if !BUILDFLAG(IS_ANDROID)
   if (item && !mail_attachment_folder_path.empty()) {
     vivaldi::SetMailAttachmentDownloadPath(item, mail_attachment_folder_path);
   }
+#endif
 
   if (item) {
     DCHECK_EQ(download::DOWNLOAD_INTERRUPT_REASON_NONE, interrupt_reason);
@@ -1794,9 +1809,9 @@ ExtensionFunction::ResponseAction DownloadsSetShelfEnabledFunction::Run() {
     // using this API is still compatible with the new download bubble. This
     // API will eventually be deprecated (replaced by the SetUiOptions API
     // below).
-    Browser* browser = window->GetBrowser();
+    BrowserWindowInterface* browser = window->GetBrowser();
     BrowserWindow* browser_window = BrowserWindow::FromBrowser(browser);
-    if (browser_window->GetDownloadBubbleUIController()) {
+    if (browser_window && browser_window->GetDownloadBubbleUIController()) {
       browser_window->GetDownloadBubbleUIController()->HideDownloadUi();
     }
 #endif
@@ -1845,9 +1860,9 @@ ExtensionFunction::ResponseAction DownloadsSetUiOptionsFunction::Run() {
     }
 
 #if !BUILDFLAG(IS_CHROMEOS) && BUILDFLAG(ENABLE_EXTENSIONS)
-    Browser* browser = window->GetBrowser();
+    BrowserWindowInterface* browser = window->GetBrowser();
     BrowserWindow* browser_window = BrowserWindow::FromBrowser(browser);
-    if (browser_window->GetDownloadBubbleUIController()) {
+    if (browser_window && browser_window->GetDownloadBubbleUIController()) {
       browser_window->GetDownloadBubbleUIController()->HideDownloadUi();
     }
 #endif

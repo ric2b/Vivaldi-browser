@@ -10,10 +10,11 @@
 #include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-//#include "chrome/browser/glic/host/glic.mojom.h"                    // nogncheck
-//#include "chrome/browser/glic/public/glic_keyed_service_factory.h"  // nogncheck
+//#include "chrome/browser/glic/host/glic.mojom-forward.h"            // nogncheck
+#include "chrome/browser/glic/public/glic_keyed_service_factory.h"  // nogncheck
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 
+class BrowserWindowInterface;
 class GURL;
 
 namespace tab_groups {
@@ -28,7 +29,7 @@ namespace chrome {
 
 class BrowserTabStripModelDelegate : public TabStripModelDelegate {
  public:
-  explicit BrowserTabStripModelDelegate(Browser* browser);
+  explicit BrowserTabStripModelDelegate(BrowserWindowInterface* browser);
 
   BrowserTabStripModelDelegate(const BrowserTabStripModelDelegate&) = delete;
   BrowserTabStripModelDelegate& operator=(const BrowserTabStripModelDelegate&) =
@@ -43,9 +44,10 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
                 bool foreground,
                 std::optional<tab_groups::TabGroupId> group,
                 bool pinned) override;
-  Browser* CreateNewStripWithTabs(std::vector<NewStripContents> tabs,
-                                  const gfx::Rect& window_bounds,
-                                  bool maximize) override;
+  BrowserWindowInterface* CreateNewStripWithTabs(
+      std::vector<NewStripContents> tabs,
+      const gfx::Rect& window_bounds,
+      bool maximize) override;
   void WillAddWebContents(content::WebContents* contents) override;
   int GetDragActions() const override;
   bool CanDuplicateContentsAt(int index) override;
@@ -94,13 +96,17 @@ class BrowserTabStripModelDelegate : public TabStripModelDelegate {
       base::span<const tabs::TabHandle> tab_handles) override;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
+  void CloseTab(const tabs::TabInterface* tab,
+                CloseTabSource source,
+                base::OnceCallback<void(CloseTabSource)> on_approved) override;
+
   void CloseFrame();
 
   // Returns whether the browser has the right conditions for creating
   // historical tabs or groups.
   bool BrowserSupportsHistoricalEntries();
 
-  const raw_ptr<Browser> browser_;
+  const raw_ptr<BrowserWindowInterface> browser_;
 
   // The following factory is used to close the frame at a later time.
   base::WeakPtrFactory<BrowserTabStripModelDelegate> weak_factory_{this};

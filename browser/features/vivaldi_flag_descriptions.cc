@@ -23,6 +23,13 @@ const char kDoubleClickMenuDescription[] =
     "Use a double click anywhere in the page to show its context menu. "
     "Requires a restart of Vivaldi to take effect.";
 
+const char kFollowThemeInternalName[] = "vivaldi-follow-theme";
+const char kFollowThemeName[] = "Enable Follow Theme";
+const char kFollowThemeDescription[] =
+    "The website color scheme option \"Follow Theme\" (formerly Auto) "
+    "resolves the page color scheme from the current Vivaldi theme instead "
+    "of the operating system setting.";
+
 const char kHorizontalPinnedTabsInternalName[] =
     "vivaldi-horizontal-pinned-tabs";
 const char kHorizontalPinnedTabsName[] =
@@ -39,23 +46,23 @@ extern const char kInternalPageReaderModeDescription[] =
     "Should give better results on most pages but is lacking in translation "
     "features.";
 
-const char kLocalCalculatorInternalName[] = "vivaldi-local-calculator";
-const char kLocalCalculatorName[] = "Local Calculator";
-const char kLocalCalculatorDescription[] = "Local Omnibox Calculator";
-
 const char kNoteEditorName[] = "vivaldi-note-editor";
 const char kNoteEditorOption[] = "Use the new note editor";
 const char kNoteEditorDescription[] =
     "Give access to a new note editor with more features.";
 
-const char kSettings20InternalName[] = "vivaldi-settings20";
-const char kSettings20Name[] = "Settings 2.0";
-const char kSettings20Description[] = "New layout and features for Settings";
+const char kSettings30InternalName[] = "vivaldi-settings30";
+const char kSettings30Name[] = "Settings 3.0";
+const char kSettings30Description[] = "New layout and features for Settings. It override settings 2.0 flag.";
 
 extern const char kToolbarOverflowInternalName[] = "vivaldi-toolbar-overflow";
 extern const char kToolbarOverflowName[] = "Toolbar Overflow";
 extern const char kToolbarOverflowDescription[] =
     "Put toolbar buttons that can't be displayed in a single button";
+
+const char kVivaldiStackMappingInternalName[] = "vivaldi-stack-mapping";
+const char kVivaldiStackMappingName[] = "Vivaldi stack to Chromium group mapping";
+const char kVivaldiStackMappingDescription[] = "The Chromium group API sees Vivaldi stacks as groups.";
 
 #if BUILDFLAG(IS_IOS)
 // iOS specific feature flags should be delcared within this block.

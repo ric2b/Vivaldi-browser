@@ -17,6 +17,7 @@
 #include "chrome/grit/aim_eligibility_extension_resources.h"
 #include "chrome/grit/browser_resources.h"
 #include "chrome/grit/component_extension_resources.h"
+#include "chrome/grit/contextual_tasks_extension_resources.h"
 #include "extensions/buildflags/buildflags.h"
 #include "extensions/common/constants.h"
 #include "printing/buildflags/buildflags.h"
@@ -25,7 +26,6 @@
 #include "ash/constants/ash_extension_constants.h"
 #include "ash/keyboard/ui/grit/keyboard_resources.h"
 #include "chrome/browser/ash/input_method/component_extension_ime_manager_delegate_impl.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "ui/file_manager/grit/file_manager_resources.h"
 #endif
 
@@ -37,6 +37,7 @@ namespace extensions {
 
 bool IsComponentExtensionAllowlisted(const std::string& extension_id) {
   constexpr auto kAllowed = base::MakeFixedFlatSet<std::string_view>({
+      extension_misc::kAimEligibilityExtensionId,
       extension_misc::kContextualTasksExtensionId,
       extension_misc::kGlicExtensionId,
       extension_misc::kInAppPaymentsSupportAppId,
@@ -62,7 +63,6 @@ bool IsComponentExtensionAllowlisted(const std::string& extension_id) {
       extension_misc::kComponentUpdaterTTSEngineExtensionId,
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 #if !BUILDFLAG(IS_ANDROID)
-      extension_misc::kAimEligibilityExtensionId,
       extension_misc::kIndigoExtensionId,
       extension_misc::kDictationConnectorExtensionId,
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -73,8 +73,7 @@ bool IsComponentExtensionAllowlisted(const std::string& extension_id) {
   }
 
 #if BUILDFLAG(IS_CHROMEOS)
-  if (chromeos::features::IsUploadOfficeToCloudEnabled() &&
-      extension_id == extension_misc::kODFSExtensionId) {
+  if (extension_id == extension_misc::kODFSExtensionId) {
     return true;
   }
 
@@ -97,7 +96,7 @@ bool IsComponentExtensionAllowlisted(int manifest_resource_id) {
     case IDR_HANGOUT_SERVICES_MANIFEST_V3:
 #endif
     case IDR_AIM_ELIGIBILITY_EXTENSION_MANIFEST_JSON:
-    case IDR_CONTEXTUAL_TASKS_EXTENSION_MANIFEST:
+    case IDR_CONTEXTUAL_TASKS_EXTENSION_MANIFEST_JSON:
     case IDR_GLIC_EXTENSION_MANIFEST:
     case IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST:
     case IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST_MV3:
@@ -116,7 +115,11 @@ bool IsComponentExtensionAllowlisted(int manifest_resource_id) {
     case IDR_DESK_API_MANIFEST:
     case IDR_ECHO_MANIFEST:
 #endif  // BUILDFLAG(IS_CHROMEOS)
+    // VAB-12623: VIVALDI_MANIFEST_JS (the vivapp bundle) is only built when
+    // `not is_android and not is_ios` (see vivaldi_native_unscaled.grd).
+#if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
     case VIVALDI_MANIFEST_JS:
+#endif
     case VIVALDI_PIP_MANIFEST:
     case VIVALDI_THEMESTORE_MANIFEST:
       return true;

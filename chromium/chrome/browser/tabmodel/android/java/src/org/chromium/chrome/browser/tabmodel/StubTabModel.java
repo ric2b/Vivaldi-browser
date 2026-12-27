@@ -121,8 +121,7 @@ public class StubTabModel extends EmptyTabModel {
     }
 
     @Override
-    public void mergeTabsToGroup(
-            int sourceTabId, int destinationTabId, boolean skipUpdateTabModel) {
+    public void mergeTabsToGroup(int sourceTabId, int destinationTabId) {
         throw error();
     }
 
@@ -162,5 +161,31 @@ public class StubTabModel extends EmptyTabModel {
         if (active) {
             throw error();
         }
+    }
+
+    @Override
+    public void notifyWillActiveStateChange(boolean active) {
+        // The logic here should be consistent with setActive().
+        if (active) {
+            throw error();
+        }
+    }
+
+    @Override
+    public void notifyDidActiveStateChange(boolean active) {
+        // The logic here should be consistent with setActive().
+        if (active) {
+            throw error();
+        }
+    }
+
+    @Override
+    public void notifyWillRemoveTabGroup(Token tabGroupId) {
+        throw error();
+    }
+
+    @Override
+    public @Nullable Tab getHierarchicalNextTab(Tab closingTab, List<Tab> closingTabs) {
+        throw error();
     }
 }

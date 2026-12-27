@@ -16,10 +16,19 @@
 #include "chrome/browser/ui/waap/waap_ui_metrics_service_factory.h"
 #include "components/startup_metric_utils/browser/startup_metric_utils.h"
 #include "components/startup_metric_utils/common/startup_metric_utils.h"
+#include "third_party/blink/public/common/features.h"
 #include "third_party/perfetto/include/perfetto/tracing/tracing.h"
 #include "third_party/perfetto/include/perfetto/tracing/track.h"
 
 namespace {
+
+// Tracks process-wide startup metrics. Startup metrics must be recorded at
+// most once per browser process lifecycle across all windows and profiles.
+// Declared in the anonymous namespace so `ResetForTesting()` can reset state
+// between tests.
+bool g_is_browser_window_first_paint_recorded = false;
+bool g_is_first_paint_recorded = false;
+bool g_is_first_contentful_paint_recorded = false;
 
 std::string_view CreationSourceToString(waap::NewWindowCreationSource source) {
   switch (source) {
@@ -50,10 +59,24 @@ std::string_view ExistingWindowToString(bool with_existing_window) {
   return with_existing_window ? "WithExistingWindow" : "WithoutExistingWindow";
 }
 
+const char* GetSurfaceSyncSuffix() {
+  return base::FeatureList::IsEnabled(blink::features::kInitialWebUISurfaceSync)
+             ? ".SurfaceSyncEnabled"
+             : ".SurfaceSyncDisabled";
+}
+
 // Helper to construct the full histogram name for ReloadButton metrics
 std::string BuildReloadButtonHistogramName(std::string_view base,
                                            std::string_view slice = "") {
   return base::StrCat({"InitialWebUI.ReloadButton.", base, slice});
+}
+
+void RecordReloadButtonPaintDuration(std::string_view name,
+                                     base::TimeDelta delta,
+                                     std::string_view slice = "") {
+  base::UmaHistogramCustomTimes(BuildReloadButtonHistogramName(name, slice),
+                                std::max(base::TimeDelta(), delta),
+                                base::Milliseconds(1), base::Minutes(3), 100);
 }
 
 // These values are persisted to logs. Entries should not be renumbered and
@@ -202,9 +225,16 @@ void WaapUIMetricsService::OnReloadButtonRendererProcessCreatedAndLaunched(
   }
 }
 
+// static
+void WaapUIMetricsService::ResetForTesting() {
+  g_is_browser_window_first_paint_recorded = false;
+  g_is_first_paint_recorded = false;
+  g_is_first_contentful_paint_recorded = false;
+  startup_metric_utils::GetBrowser().ResetSessionForTesting();
+}
+
 void WaapUIMetricsService::OnBrowserWindowFirstPresentation(
     base::TimeTicks time) {
-  static bool is_first_call = true;
   // It is possible for the presentation feedback to have a null timestamp even
   // if the presentation was considered successful (e.g. if the OS/driver
   // confirmed the swap but didn't provide a timestamp). In this case, we simply
@@ -215,8 +245,8 @@ void WaapUIMetricsService::OnBrowserWindowFirstPresentation(
   if (time.is_null()) {
     return;
   }
-  CHECK(is_first_call);
-  is_first_call = false;
+  CHECK(!g_is_browser_window_first_paint_recorded);
+  g_is_browser_window_first_paint_recorded = true;
 
   base::TimeTicks time_origin =
       startup_metric_utils::GetBrowser().GetApplicationStartTicksForStartup();
@@ -224,15 +254,14 @@ void WaapUIMetricsService::OnBrowserWindowFirstPresentation(
 }
 
 void WaapUIMetricsService::OnFirstPaint(base::TimeTicks time) {
-  static bool is_first_call = true;
   // See https://crbug.com/464980749#comment10 for why we skip for null.
   if (time.is_null()) {
     return;
   }
-  if (!is_first_call) {
+  if (g_is_first_paint_recorded) {
     return;
   }
-  is_first_call = false;
+  g_is_first_paint_recorded = true;
 
   // For early experiment, this is ReloadButton only.
   // TODO(crbug.com/448794588): Switch to general name after initial phase.
@@ -242,15 +271,14 @@ void WaapUIMetricsService::OnFirstPaint(base::TimeTicks time) {
 }
 
 void WaapUIMetricsService::OnFirstContentfulPaint(base::TimeTicks time) {
-  static bool is_first_call = true;
   // See https://crbug.com/464980749#comment10 for why we skip for null.
   if (time.is_null()) {
     return;
   }
-  if (!is_first_call) {
+  if (g_is_first_contentful_paint_recorded) {
     return;
   }
-  is_first_call = false;
+  g_is_first_contentful_paint_recorded = true;
 
   // For early experiment, this is ReloadButton only.
   // TODO(crbug.com/448794588): Switch to general name after initial phase.
@@ -322,6 +350,47 @@ void WaapUIMetricsService::OnNewWindowBrowserWindowToReloadButtonFirstPaintGap(
                              reload_button_paint_time);
 }
 
+void WaapUIMetricsService::OnReloadButtonPaintedAtBrowserFirstPaint(
+    bool reload_button_painted) {
+  base::UmaHistogramBoolean(
+      BuildReloadButtonHistogramName("PaintedAtBrowserFirstPaint",
+                                     GetSurfaceSyncSuffix()),
+      reload_button_painted);
+}
+
+void WaapUIMetricsService::
+    OnReloadButtonPaintedWithin10SecondsAfterBrowserPaint(
+        bool painted_within_10s) {
+  base::UmaHistogramBoolean(
+      BuildReloadButtonHistogramName("PaintedWithin10SecondsAfterBrowserPaint",
+                                     GetSurfaceSyncSuffix()),
+      painted_within_10s);
+}
+
+void WaapUIMetricsService::OnInitialWebUISurfaceSyncResult(
+    waap::InitialWebUISurfaceSyncResult result) {
+  base::UmaHistogramEnumeration(
+      BuildReloadButtonHistogramName("SurfaceSync.Result"), result);
+}
+
+void WaapUIMetricsService::OnSurfaceSyncTimeToPaintAfterDeadline(
+    base::TimeDelta delta) {
+  RecordReloadButtonPaintDuration("SurfaceSync.TimeToPaintAfterDeadline",
+                                  delta);
+}
+
+void WaapUIMetricsService::OnBrowserPaintToReloadButtonPaint(
+    base::TimeDelta delta) {
+  RecordReloadButtonPaintDuration("BrowserPaintToReloadButtonPaint", delta,
+                                  GetSurfaceSyncSuffix());
+}
+
+void WaapUIMetricsService::OnReloadButtonBrowserWindowClosedBeforePaint(
+    base::TimeDelta delta) {
+  RecordReloadButtonPaintDuration("BrowserWindowClosedBeforePaint", delta,
+                                  GetSurfaceSyncSuffix());
+}
+
 void WaapUIMetricsService::OnStartupBrowserWindowShowRequestedToFirstPaint(
     base::TimeTicks request_time,
     base::TimeTicks paint_time) {
@@ -335,8 +404,8 @@ void WaapUIMetricsService::OnNewWindowBrowserWindowShowRequestedToFirstPaint(
     base::TimeTicks request_time,
     base::TimeTicks paint_time) {
   RecordNewWindowPaintMetric(
-      "BrowserWindow.ShowRequestedToFirstPaint.FromConstructor2", source,
-      with_existing_window, request_time, paint_time);
+        "BrowserWindow.ShowRequestedToFirstPaint2", source,
+        with_existing_window, request_time, paint_time);
 }
 
 void WaapUIMetricsService::OnStartupBrowserWindowClosedBeforeFirstPaint(

@@ -20,9 +20,9 @@ import type {MetricsTracker} from 'chrome://webui-test/metrics_test_support.js';
 import type {TestMock} from 'chrome://webui-test/test_mock.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 
-import {installMock} from '../test_support.js';
+import {createFuseboxAction, installMock} from '../test_support.js';
 
-export {MockInputState};
+export {createFuseboxAction, MockInputState};
 
 export const FAKE_TOKEN_STRING = '00000000000000001234567890ABCDEF';
 export const FAKE_TOKEN_STRING_2 = '00000000000000001234567890ABCDEE';
@@ -250,7 +250,9 @@ export async function verifyFileUpload(
   assertDeepEquals(fileData.bytes, fileArray);
 }
 
-export async function addTab(testProxy: ComposeboxTestElement): Promise<string> {
+export async function addTab(
+    testProxy: ComposeboxTestElement,
+    delayUpload: boolean = false): Promise<string> {
   testProxy.searchboxHandler.setPromiseResolveFor(
       ADD_TAB_CONTEXT_FN, FAKE_TOKEN_STRING);
 
@@ -261,7 +263,7 @@ export async function addTab(testProxy: ComposeboxTestElement): Promise<string> 
   assertTrue(!!contextMenuButton);
   const sampleTabTitle = 'Sample Tab';
   contextMenuButton.dispatchEvent(new CustomEvent('add-tab-context', {
-    detail: {id: 1, title: sampleTabTitle},
+    detail: {id: 1, title: sampleTabTitle, delayUpload},
     bubbles: true,
     composed: true,
   }));

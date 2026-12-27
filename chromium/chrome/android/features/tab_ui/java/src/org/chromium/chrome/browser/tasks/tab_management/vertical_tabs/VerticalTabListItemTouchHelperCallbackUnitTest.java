@@ -13,8 +13,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -32,7 +34,6 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.core.app.ApplicationProvider;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -43,10 +44,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSystemClock;
 
+import org.chromium.base.Callback;
 import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabmodel.TabGroupMergeNotificationType;
@@ -62,13 +67,13 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.SimpleRecyclerViewAdapter;
 import org.chromium.ui.recyclerview.widget.ItemTouchHelper2;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
 
 /** Unit tests for {@link VerticalTabListItemTouchHelperCallback}. */
 @RunWith(BaseRobolectricTestRunner.class)
 @Config(
-        manifest = Config.NONE,
         instrumentedPackages = {
             "androidx.recyclerview.widget.RecyclerView" // required to mock final.
         })
@@ -91,6 +96,7 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
 
     @Mock private TabGridItemLongPressOrchestrator mOrchestrator;
     @Mock private VerticalTabListItemTouchHelperCallback.OnDragOutListener mOnDragOutListener;
+    @Mock private Callback<Boolean> mDragStateChangedCallback;
     @Mock private UndoBarThrottle mUndoBarThrottle;
     @Mock private Canvas mCanvas;
     @Mock private View mItemView;
@@ -106,19 +112,24 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     private TabListModel mModel;
     private SimpleRecyclerViewAdapter.ViewHolder mViewHolder;
     private SimpleRecyclerViewAdapter.ViewHolder mTargetViewHolder;
+    private RecyclerView.ViewHolder mNonTabViewHolder;
 
     private VerticalTabListItemTouchHelperCallback mCallback;
     private PropertyModel mPropertyModel;
     private PropertyModel mTargetPropertyModel;
 
+    private Context mContext;
+
     @Before
     public void setUp() {
-        Context context = ApplicationProvider.getApplicationContext();
+        mContext = ApplicationProvider.getApplicationContext();
 
         when(mCurrentTabModelSupplier.get()).thenReturn(mTabModel);
         when(mTabModel.getTabUngrouper()).thenReturn(mTabUngrouper);
-        when(mRecyclerView.getContext()).thenReturn(context);
+        when(mRecyclerView.getContext()).thenReturn(mContext);
         when(mRecyclerView.getOverlay()).thenReturn(mViewGroupOverlay);
+
+        mNonTabViewHolder = new RecyclerView.ViewHolder(mItemView) {};
 
         // Set up the mocked property model for the dragged view holder.
         mPropertyModel =
@@ -152,12 +163,11 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
 
         mCallback =
                 new VerticalTabListItemTouchHelperCallback(
-                        context, mModel, mCurrentTabModelSupplier, mUndoBarThrottle);
+                        mContext, mModel, mCurrentTabModelSupplier, mUndoBarThrottle);
         mCallback.setRecyclerView(mRecyclerView);
     }
 
     @Test
-    @SmallTest
     public void testGetMovementFlags_RegularTab() {
         // Regular tabs can only move UP or DOWN.
         mPropertyModel.set(TabProperties.IS_PINNED, false);
@@ -172,7 +182,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetMovementFlags_PinnedTab() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.PINNED_TAB);
 
@@ -192,7 +201,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCanDropOver_SameType() {
         // Both tabs are regular: drop allowed.
         mPropertyModel.set(TabProperties.IS_PINNED, false);
@@ -208,7 +216,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testSetOnLongPressTabItemEventListener_WiresCallbackCorrectly() {
         mCallback.setOnLongPressTabItemEventListener(mOnLongPressListener);
 
@@ -220,7 +227,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_DragStateTriggersOrchestrator() {
         // Set up the callback with a mock orchestrator so we can verify the execution.
         mCallback.setTabGridItemLongPressOrchestratorForTesting(mOrchestrator);
@@ -246,7 +252,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCanDropOver_MixedType() {
         // Pinned dragging over regular: drop denied.
         mPropertyModel.set(TabProperties.IS_PINNED, true);
@@ -262,7 +267,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_StandaloneTab() {
         // Verify onMove appropriately moves the tab in the TabModel based on bounds constraints.
         mPropertyModel.set(TabProperties.TAB_ID, 1);
@@ -284,7 +288,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_StandaloneTabToGroupHeader_Downward_Groups() {
         mPropertyModel.set(TabProperties.TAB_ID, 1);
         mPropertyModel.set(TabProperties.TAB_GROUP_ID, null);
@@ -310,7 +313,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_StandaloneTabToLowestGroupTab_Upward_Groups() {
         mPropertyModel.set(TabProperties.TAB_ID, 1);
         mPropertyModel.set(TabProperties.TAB_GROUP_ID, null);
@@ -340,7 +342,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_ChildTab() {
         // Verify onMove appropriately moves the tab in the TabModel based on bounds constraints.
         mPropertyModel.set(TabProperties.TAB_ID, 1);
@@ -357,8 +358,8 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
 
         when(mTabModel.getTabById(1)).thenReturn(mTab1);
         when(mTabModel.getTabById(2)).thenReturn(mTab2);
-        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1));
-        when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab2));
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
+        when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab1, mTab2));
 
         when(mTabModel.indexOf(mTab2)).thenReturn(5);
         when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(0);
@@ -369,7 +370,32 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
+    public void testOnMove_SolitaryChildTab() {
+        // Solitary child tab (group of 1) should move as a group via moveRelatedTabs.
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        Token groupId = new Token(1L, 2L);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, groupId);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+
+        when(mTab1.getIsPinned()).thenReturn(false);
+        when(mTab2.getIsPinned()).thenReturn(false);
+
+        when(mTab1.getTabGroupId()).thenReturn(groupId);
+
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1));
+        when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab2));
+
+        when(mTabModel.indexOf(mTab2)).thenReturn(5);
+        when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(0);
+
+        assertTrue(mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder));
+
+        verify(mTabModel).moveRelatedTabs(1, 5);
+    }
+
+    @Test
     public void testOnMove_ChildTab_InsideGroup() {
         // Verify onMove appropriately moves the tab in the TabModel when swapping with another
         // child tab in the same group that has more tabs.
@@ -412,7 +438,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_ChildTabToDifferentGroup_Ungroups() {
         mPropertyModel.set(TabProperties.TAB_ID, 1);
         Token groupId1 = new Token(1L, 2L);
@@ -437,7 +462,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIsLongPressDragEnabled() {
         // Mouse input disables long press requirement for instant dragging.
         mCallback.setIsMouseInputSource(true);
@@ -449,7 +473,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_Drag() {
         // Dragging highlights the selected card and activates it.
         when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
@@ -464,11 +487,25 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
                 TabListModel.AnimationStatus.SELECTED_CARD_ZOOM_IN,
                 mPropertyModel.get(TabListModel.CardProperties.CARD_ANIMATION_STATUS));
         assertEquals(0.8f, mPropertyModel.get(TabListModel.CardProperties.CARD_ALPHA), 0.01f);
-        verify(mTabModel).setIndex(0, TabSelectionType.FROM_USER);
+        verify(mTabModel).setIndex(0, TabSelectionType.FROM_DRAG);
     }
 
     @Test
-    @SmallTest
+    @EnableFeatures({ChromeFeatureList.ANDROID_VERTICAL_TABS})
+    public void testOnSelectedChanged_Drag_ClearsMultiSelection() {
+        when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
+
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        when(mTabModel.index()).thenReturn(1);
+        when(mTabModel.getMultiSelectedTabsCount()).thenReturn(2);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+
+        verify(mTabModel, org.mockito.Mockito.atLeastOnce()).clearMultiSelection(true);
+    }
+
+    @Test
     public void testOnSelectedChanged_StartsUndoBarThrottling() {
         when(mUndoBarThrottle.startThrottling()).thenReturn(THROTTLE_TOKEN);
 
@@ -478,7 +515,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnInterceptTouchEvent_ActionUp_StopsUndoBarThrottling() {
         when(mUndoBarThrottle.startThrottling()).thenReturn(THROTTLE_TOKEN);
 
@@ -495,7 +531,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnInterceptTouchEvent_ActionUpWhenNotThrottled_NeverCallsStopThrottling() {
         RecyclerView.OnItemTouchListener listener =
                 VerticalTabListItemTouchHelperCallback.createBeforeOnItemTouchListener(mCallback);
@@ -506,7 +541,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testClearView_StopsUndoBarThrottling() {
         when(mUndoBarThrottle.startThrottling()).thenReturn(THROTTLE_TOKEN);
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
@@ -517,7 +551,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_Idle_StopsUndoBarThrottling() {
         when(mUndoBarThrottle.startThrottling()).thenReturn(THROTTLE_TOKEN);
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
@@ -528,7 +561,59 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
+    public void testOnSelectedChanged_NotifiesOnDragStateChangedCallback() {
+        mCallback.setOnDragStateChangedCallback(mDragStateChangedCallback);
+
+        // Transition to drag state.
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        verify(mDragStateChangedCallback).onResult(true);
+
+        // Transition to idle state.
+        mCallback.onSelectedChanged(null, ItemTouchHelper.ACTION_STATE_IDLE);
+        verify(mDragStateChangedCallback).onResult(false);
+    }
+
+    @Test
+    public void testClearView_AbortedByEsc_RevertsSingleTab() {
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+
+        // Mimic a drag -> cancel (ESC key).
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.markDragAbortedByEsc();
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        verify(mTabModel).moveTab(1, 0);
+    }
+
+    @Test
+    public void testClearView_AbortedByEsc_RevertsTabGroup() {
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(2);
+
+        // Mimic a drag -> cancel (ESC key).
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.markDragAbortedByEsc();
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        verify(mTabModel).moveRelatedTabs(1, 2);
+    }
+
+    @Test
+    public void testClearView_NotAbortedByEsc_DoesNotRevertTab() {
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+
+        // Mimic a drag without cancelling.
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        verify(mTabModel, never()).moveTab(anyInt(), anyInt());
+        verify(mTabModel, never()).moveRelatedTabs(anyInt(), anyInt());
+    }
+
+    @Test
     public void testOnSelectedChanged_Idle() {
         // Setup initial drag state.
         when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
@@ -549,7 +634,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_updatesSelectedTabIndex() {
         // Setup initial drag state.
         when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
@@ -581,7 +665,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCreateMouseDragDetector_ActionDownSelectsTab() {
         RecyclerView.OnItemTouchListener listener =
                 mCallback.createMouseDragDetector(mItemTouchHelper);
@@ -604,13 +687,37 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
+    @EnableFeatures({ChromeFeatureList.ANDROID_VERTICAL_TABS})
+    public void testCreateMouseDragDetector_ActionDownSelectsTab_ClearsMultiSelection() {
+        RecyclerView.OnItemTouchListener listener =
+                mCallback.createMouseDragDetector(mItemTouchHelper);
+
+        MotionEvent event = createMouseEvent(MotionEvent.ACTION_DOWN, 10f, 10f);
+
+        when(mRecyclerView.findChildViewUnder(10f, 10f)).thenReturn(mChildView);
+        when(mRecyclerView.getChildViewHolder(mChildView)).thenReturn(mViewHolder);
+
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        when(mTabModel.index()).thenReturn(1);
+        when(mTabModel.getMultiSelectedTabsCount()).thenReturn(2);
+
+        assertFalse(listener.onInterceptTouchEvent(mRecyclerView, event));
+        verify(mTabModel).setIndex(0, TabSelectionType.FROM_USER);
+        verify(mTabModel, org.mockito.Mockito.atLeastOnce()).clearMultiSelection(true);
+
+        event.recycle();
+    }
+
+    @Test
     public void testCreateMouseDragDetector_ActionMoveTriggersDrag() {
-        Context context = ApplicationProvider.getApplicationContext();
-        int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
 
         RecyclerView.OnItemTouchListener listener =
                 mCallback.createMouseDragDetector(mItemTouchHelper);
+
+        Runnable dragStartCallback = Mockito.mock(Runnable.class);
+        mCallback.setOnDragStartCallback(dragStartCallback);
 
         // 1. ACTION_DOWN.
         MotionEvent downEvent = createMouseEvent(MotionEvent.ACTION_DOWN, 10f, 10f);
@@ -626,19 +733,58 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
 
         // 2. ACTION_MOVE (exceeding slop).
         float moveY = 10f + (touchSlop / 4f) + 5f;
-        MotionEvent moveEvent = createMouseEvent(MotionEvent.ACTION_MOVE, 10f, moveY);
+        MotionEvent moveEvent = createMouseEvent(MotionEvent.ACTION_MOVE, /* x= */ 10f, moveY);
 
-        boolean intercepted = listener.onInterceptTouchEvent(mRecyclerView, moveEvent);
-
-        assertFalse(intercepted);
+        assertFalse(listener.onInterceptTouchEvent(mRecyclerView, moveEvent));
         verify(mItemTouchHelper).startDrag(mViewHolder);
+        verify(dragStartCallback).run();
 
         downEvent.recycle();
         moveEvent.recycle();
     }
 
     @Test
-    @SmallTest
+    public void testOnChildDraw_TriggersDragStartCallbackOnDisplacement() {
+        Runnable dragStartCallback = Mockito.mock(Runnable.class);
+        mCallback.setOnDragStartCallback(dragStartCallback);
+        mCallback.setTabGridItemLongPressOrchestratorForTesting(mOrchestrator);
+
+        // Displacement within threshold (e.g. 1dp <= threshold).
+        mCallback.onChildDraw(
+                mCanvas,
+                mRecyclerView,
+                mViewHolder,
+                /* dX= */ 1f,
+                /* dY= */ 1f,
+                ItemTouchHelper.ACTION_STATE_DRAG,
+                /* isCurrentlyActive= */ true);
+        verify(dragStartCallback, never()).run();
+
+        // Displacement exceeding threshold (> cancel threshold).
+        float largeDisplacement = mCallback.getLongPressDpCancelThresholdForTesting() + 5f;
+        mCallback.onChildDraw(
+                mCanvas,
+                mRecyclerView,
+                mViewHolder,
+                /* dX= */ 0f,
+                /* dY= */ largeDisplacement,
+                ItemTouchHelper.ACTION_STATE_DRAG,
+                /* isCurrentlyActive= */ true);
+        verify(dragStartCallback).run();
+
+        // Subsequent onChildDraw calls should not re-trigger the callback (one-shot latch).
+        mCallback.onChildDraw(
+                mCanvas,
+                mRecyclerView,
+                mViewHolder,
+                /* dX= */ 0f,
+                /* dY= */ largeDisplacement + 10f,
+                ItemTouchHelper.ACTION_STATE_DRAG,
+                /* isCurrentlyActive= */ true);
+        verify(dragStartCallback, times(1)).run();
+    }
+
+    @Test
     public void testCreateMouseDragDetector_CloseButtonClickNoDragNoSelect() {
         RecyclerView.OnItemTouchListener listener =
                 mCallback.createMouseDragDetector(mItemTouchHelper);
@@ -672,7 +818,8 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
         when(mActionButton.getHeight()).thenReturn(50);
 
         // Click at (120, 120) relative to RecyclerView (inside the close button).
-        MotionEvent downEvent = createMouseEvent(MotionEvent.ACTION_DOWN, 120f, 120f);
+        MotionEvent downEvent =
+                createMouseEvent(MotionEvent.ACTION_DOWN, /* x= */ 120f, /* y= */ 120f);
 
         when(mRecyclerView.findChildViewUnder(120f, 120f)).thenReturn(mChildView);
         when(mRecyclerView.getChildViewHolder(mChildView)).thenReturn(mViewHolder);
@@ -681,13 +828,13 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
         boolean intercepted = listener.onInterceptTouchEvent(mRecyclerView, downEvent);
         assertFalse(intercepted);
 
-        // Verify NO tab selection occurred.
+        // Verify no tab selection occurred.
         verify(mTabModel, never()).setIndex(anyInt(), anyInt());
 
         // ACTION_MOVE (should not drag).
-        Context context = ApplicationProvider.getApplicationContext();
-        int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        MotionEvent moveEvent = createMouseEvent(MotionEvent.ACTION_MOVE, 120f, 120f + touchSlop);
+        int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
+        MotionEvent moveEvent =
+                createMouseEvent(MotionEvent.ACTION_MOVE, /* x= */ 120f, /* y= */ 120f + touchSlop);
         listener.onInterceptTouchEvent(mRecyclerView, moveEvent);
 
         verify(mItemTouchHelper, never()).startDrag(any());
@@ -697,10 +844,8 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCreateMouseDragDetector_GroupHeaderNoSelectButDrags() {
-        Context context = ApplicationProvider.getApplicationContext();
-        int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        int touchSlop = ViewConfiguration.get(mContext).getScaledTouchSlop();
 
         RecyclerView.OnItemTouchListener listener =
                 mCallback.createMouseDragDetector(mItemTouchHelper);
@@ -737,7 +882,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCreateMouseDragDetector_RightClickIgnored() {
         RecyclerView.OnItemTouchListener listener =
                 mCallback.createMouseDragDetector(mItemTouchHelper);
@@ -762,7 +906,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCanDropOver_GroupHeaderOnChild() {
         // Current is a group header.
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
@@ -786,7 +929,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_GroupHeader_Downward() {
         mPropertyModel.set(TabProperties.TAB_ID, 1);
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
@@ -816,7 +958,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnMove_GroupHeader_Upward() {
         mPropertyModel.set(TabProperties.TAB_ID, 1);
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
@@ -846,7 +987,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_DragGroupHeader_HighlightsChildren() {
         setupDragGroupHeaderState();
 
@@ -858,7 +998,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_DragGroupHeader_PreservesSelection() {
         when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
@@ -885,7 +1024,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnSelectedChanged_Idle_ClearsHighlight() {
         setupDragGroupHeaderState();
 
@@ -897,7 +1035,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnChildDraw_DragsGroupChildren() {
         when(mRecyclerView.getPaddingTop()).thenReturn(0);
         when(mRecyclerView.getPaddingBottom()).thenReturn(0);
@@ -944,7 +1081,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testClearView_RestoresChildren() {
         when(mRecyclerView.getPaddingTop()).thenReturn(0);
         when(mRecyclerView.getPaddingBottom()).thenReturn(0);
@@ -989,7 +1125,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testCanDropOver_StandaloneTabOnGroupChild_ReturnsTrue() {
         mPropertyModel.set(TabProperties.IS_PINNED, false);
         mTargetPropertyModel.set(TabProperties.IS_PINNED, false);
@@ -1006,7 +1141,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetBoundingBox_DraggingGroup_ExpandsTargetGroup() {
         // Initialize mRecyclerViewSupplier in callback.
         mCallback.getMovementFlags(mRecyclerView, mViewHolder);
@@ -1046,7 +1180,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testGetBoundingBox_DraggingTab_DoesNotExpandTargetGroup() {
         // Initialize mRecyclerViewSupplier in callback.
         mCallback.getMovementFlags(mRecyclerView, mViewHolder);
@@ -1086,7 +1219,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testChooseDropTarget_VerticalDrag_SwapsAtCenter() {
         // Setup currently dragged item (mViewHolder) as a normal tab.
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
@@ -1133,7 +1265,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testChooseDropTarget_VerticalDrag_StandaloneTabToGroupLowestTab_SwapsAt25Percent() {
         // Setup currently dragged item (mViewHolder) as a normal standalone tab.
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
@@ -1180,14 +1311,12 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_GroupHeader() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
         assertFalse(mCallback.hasDragEscapedBounds(mRecyclerView, mViewHolder, 0, 0, 0, 0));
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_StandaloneTab() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         mPropertyModel.set(TabProperties.TAB_GROUP_ID, null);
@@ -1195,7 +1324,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_SolitaryChild() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         Token groupId = new Token(1L, 2L);
@@ -1210,7 +1338,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_FirstChild_DragUp_ThresholdMet() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         Token groupId = new Token(1L, 2L);
@@ -1234,7 +1361,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_FirstChild_DragUp_ThresholdNotMet() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         Token groupId = new Token(1L, 2L);
@@ -1256,7 +1382,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_LastChild_DragDown_ThresholdMet() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         Token groupId = new Token(1L, 2L);
@@ -1280,7 +1405,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testHasDragEscapedBounds_MiddleChild_DragUpOrDown() {
         when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
         Token groupId = new Token(1L, 2L);
@@ -1309,7 +1433,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnChildDraw_TriggersOnDragOutListener() {
         mCallback.setOnDragOutListener(mOnDragOutListener);
 
@@ -1356,7 +1479,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnChildDraw_ClampsVerticalDisplacement() {
         when(mRecyclerView.getPaddingTop()).thenReturn(10);
         when(mRecyclerView.getPaddingBottom()).thenReturn(20);
@@ -1412,7 +1534,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnChildDraw_ClampsHorizontalDisplacement_PinnedTab() {
         // Set the tab as pinned.
         mPropertyModel.set(TabProperties.IS_PINNED, true);
@@ -1465,7 +1586,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnChildDraw_LocksHorizontalDisplacement_RegularTab() {
         // Regular tab should always lock translationX to 0f, regardless of dX.
         mPropertyModel.set(TabProperties.IS_PINNED, false);
@@ -1589,12 +1709,15 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testDragDropResult_Aborted() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Android.VerticalTabs.DragDropResult",
                         VerticalTabListItemTouchHelperCallback.DragDropResult.ABORTED_NO_CHANGE);
+
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
 
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
         mCallback.clearView(mRecyclerView, mViewHolder);
@@ -1603,7 +1726,6 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testDragDropResult_Reordered() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -1618,18 +1740,48 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
         when(mTabModel.getTabById(2)).thenReturn(mTab2);
         when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1));
         when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab2));
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
         when(mTabModel.indexOf(mTab2)).thenReturn(5);
         when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(0);
 
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
         mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+        when(mTabModel.indexOf(mTab1)).thenReturn(5);
         mCallback.clearView(mRecyclerView, mViewHolder);
 
         histogramWatcher.assertExpected();
     }
 
     @Test
-    @SmallTest
+    public void testDragDropResult_ReorderedBackToStart_Aborted() {
+        var histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.DragDropResult",
+                        VerticalTabListItemTouchHelperCallback.DragDropResult.ABORTED_NO_CHANGE);
+
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+        when(mTab1.getIsPinned()).thenReturn(false);
+        when(mTab2.getIsPinned()).thenReturn(false);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1));
+        when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab2));
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        when(mTabModel.indexOf(mTab2)).thenReturn(1);
+        when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(0);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+
+        // Tab was moved back to original index 0 before drop.
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
     public void testDragDropResult_Grouped() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -1645,18 +1797,19 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
         when(mTargetViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
         when(mTabModel.getTabById(1)).thenReturn(mTab1);
         when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
         when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
         when(mTargetViewHolder.getBindingAdapterPosition()).thenReturn(1);
 
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
         mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+        when(mTab1.getTabGroupId()).thenReturn(destGroupId);
         mCallback.clearView(mRecyclerView, mViewHolder);
 
         histogramWatcher.assertExpected();
     }
 
     @Test
-    @SmallTest
     public void testDragDropResult_Ungrouped() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
@@ -1672,29 +1825,1246 @@ public class VerticalTabListItemTouchHelperCallbackUnitTest {
         when(mTab1.getTabGroupId()).thenReturn(groupId);
         when(mTab2.getTabGroupId()).thenReturn(groupId);
         when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
         when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
         when(mViewHolder.itemView.getHeight()).thenReturn(100);
         when(mViewHolder.itemView.getTop()).thenReturn(200);
 
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
         assertTrue(mCallback.hasDragEscapedBounds(mRecyclerView, mViewHolder, 0, 140, 0, -10));
+        when(mTab1.getTabGroupId()).thenReturn(null);
         mCallback.clearView(mRecyclerView, mViewHolder);
 
         histogramWatcher.assertExpected();
     }
 
     @Test
-    @SmallTest
+    public void testDragDropTimeToUngroup_RecordedWhenUngroupedAfterGroup() {
+        var timeToUngroupWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.DragDropTimeToUngroup");
+
+        // 1. Group Tab 1.
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, null);
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+        Token destGroupId = new Token(1L, 2L);
+        mTargetPropertyModel.set(TabProperties.TAB_GROUP_HEADER_ID, destGroupId);
+        when(mTargetViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
+        when(mTargetViewHolder.getBindingAdapterPosition()).thenReturn(1);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+        when(mTab1.getTabGroupId()).thenReturn(destGroupId);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        // 2. Ungroup Tab 1.
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, destGroupId);
+        when(mTab1.getId()).thenReturn(1);
+        when(mTab2.getId()).thenReturn(2);
+        when(mTab2.getTabGroupId()).thenReturn(destGroupId);
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
+        when(mViewHolder.itemView.getHeight()).thenReturn(100);
+        when(mViewHolder.itemView.getTop()).thenReturn(200);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        assertTrue(mCallback.hasDragEscapedBounds(mRecyclerView, mViewHolder, 0, 140, 0, -10));
+        when(mTab1.getTabGroupId()).thenReturn(null);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        timeToUngroupWatcher.assertExpected();
+    }
+
+    @Test
+    public void testDragDropTimeToUngroup_NotRecordedWhenUngroupedWithoutPriorGroup() {
+        var timeToUngroupWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Android.VerticalTabs.DragDropTimeToUngroup")
+                        .build();
+
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        Token groupId = new Token(1L, 2L);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, groupId);
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        when(mTab1.getId()).thenReturn(1);
+        when(mTab2.getId()).thenReturn(2);
+        when(mTab1.getTabGroupId()).thenReturn(groupId);
+        when(mTab2.getTabGroupId()).thenReturn(groupId);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
+        when(mViewHolder.itemView.getHeight()).thenReturn(100);
+        when(mViewHolder.itemView.getTop()).thenReturn(200);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        assertTrue(mCallback.hasDragEscapedBounds(mRecyclerView, mViewHolder, 0, 140, 0, -10));
+        when(mTab1.getTabGroupId()).thenReturn(null);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        timeToUngroupWatcher.assertExpected();
+    }
+
+    @Test
+    @Config(shadows = {ShadowSystemClock.class})
+    public void testDragDropTimeToUngroup_ExpiredAfter3Minutes_NotRecorded() {
+        var timeToUngroupWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Android.VerticalTabs.DragDropTimeToUngroup")
+                        .build();
+
+        // 1. Group Tab 1.
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, null);
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+        Token destGroupId = new Token(1L, 2L);
+        mTargetPropertyModel.set(TabProperties.TAB_GROUP_HEADER_ID, destGroupId);
+        when(mTargetViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+        when(mViewHolder.getBindingAdapterPosition()).thenReturn(0);
+        when(mTargetViewHolder.getBindingAdapterPosition()).thenReturn(1);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+        when(mTab1.getTabGroupId()).thenReturn(destGroupId);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        // Advance clock past 3 minutes (e.g. 4 minutes).
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(4));
+
+        // 2. Ungroup Tab 1.
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, destGroupId);
+        when(mTab1.getId()).thenReturn(1);
+        when(mTab2.getId()).thenReturn(2);
+        when(mTab2.getTabGroupId()).thenReturn(destGroupId);
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
+        when(mViewHolder.itemView.getHeight()).thenReturn(100);
+        when(mViewHolder.itemView.getTop()).thenReturn(200);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        assertTrue(mCallback.hasDragEscapedBounds(mRecyclerView, mViewHolder, 0, 140, 0, -10));
+        when(mTab1.getTabGroupId()).thenReturn(null);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        timeToUngroupWatcher.assertExpected();
+    }
+
+    @Test
     public void testDragDropResult_DraggedOut() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Android.VerticalTabs.DragDropResult",
                         VerticalTabListItemTouchHelperCallback.DragDropResult.DRAGGED_OUT);
 
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.indexOf(mTab1)).thenReturn(0);
+
         mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
-        when(mViewHolder.getBindingAdapterPosition()).thenReturn(RecyclerView.NO_POSITION);
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
         mCallback.clearView(mRecyclerView, mViewHolder);
 
         histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testDragDropResult_NonTabItem_NoRecord() {
+        var histogramWatcher =
+                HistogramWatcher.newBuilder()
+                        .expectNoRecords("Android.VerticalTabs.DragDropResult")
+                        .build();
+
+        mCallback.onSelectedChanged(mNonTabViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.clearView(mRecyclerView, mNonTabViewHolder);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testDragDropResult_ReorderedWithinGroup() {
+        var histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.DragDropResult",
+                        VerticalTabListItemTouchHelperCallback.DragDropResult.REORDERED);
+
+        Token groupId = new Token(1L, 2L);
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, groupId);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+        mTargetPropertyModel.set(TabProperties.TAB_GROUP_ID, groupId);
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        when(mTargetViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        when(mTab1.getTabGroupId()).thenReturn(groupId);
+        when(mTab2.getTabGroupId()).thenReturn(groupId);
+        when(mTab1.getIsPinned()).thenReturn(false);
+        when(mTab2.getIsPinned()).thenReturn(false);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab2));
+        when(mTabModel.getRelatedTabList(2)).thenReturn(List.of(mTab1, mTab2));
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
+        when(mTabModel.indexOf(mTab2)).thenReturn(2);
+        when(mTabModel.findFirstNonPinnedTabIndex()).thenReturn(0);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        mCallback.onMove(mRecyclerView, mViewHolder, mTargetViewHolder);
+        when(mTabModel.indexOf(mTab1)).thenReturn(2);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testDragDropResult_MovedBetweenGroups_Grouped() {
+        var histogramWatcher =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.VerticalTabs.DragDropResult",
+                        VerticalTabListItemTouchHelperCallback.DragDropResult.GROUPED);
+
+        Token sourceGroupId = new Token(1L, 2L);
+        Token destGroupId = new Token(3L, 4L);
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mPropertyModel.set(TabProperties.TAB_GROUP_ID, sourceGroupId);
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+        mTargetPropertyModel.set(TabProperties.TAB_GROUP_HEADER_ID, destGroupId);
+        when(mTargetViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        when(mTab1.getId()).thenReturn(1);
+        when(mTab2.getId()).thenReturn(2);
+        when(mTab1.getTabGroupId()).thenReturn(sourceGroupId);
+        when(mTabModel.getTabById(1)).thenReturn(mTab1);
+        when(mTabModel.getTabById(2)).thenReturn(mTab2);
+        when(mTabModel.indexOf(mTab1)).thenReturn(1);
+        when(mTabModel.getRelatedTabList(1)).thenReturn(List.of(mTab1, mTab3));
+        when(mViewHolder.getBindingAdapterPosition()).thenReturn(1);
+        when(mTargetViewHolder.getBindingAdapterPosition()).thenReturn(5);
+
+        mCallback.onSelectedChanged(mViewHolder, ItemTouchHelper.ACTION_STATE_DRAG);
+        when(mTab1.getTabGroupId()).thenReturn(destGroupId);
+        mCallback.clearView(mRecyclerView, mViewHolder);
+
+        histogramWatcher.assertExpected();
+    }
+
+    @Test
+    public void testFindLiveViewHolder_Tab() {
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(mItemView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(mTargetItemView);
+        when(mRecyclerView.getChildViewHolder(mItemView)).thenReturn(mViewHolder);
+        when(mRecyclerView.getChildViewHolder(mTargetItemView)).thenReturn(mTargetViewHolder);
+
+        mPropertyModel.set(TabProperties.TAB_ID, 1);
+        mTargetPropertyModel.set(TabProperties.TAB_ID, 2);
+
+        // Searching for tab ID 2 should find mTargetViewHolder
+        SimpleRecyclerViewAdapter.ViewHolder detachedHolder =
+                spy(
+                        new SimpleRecyclerViewAdapter.ViewHolder(
+                                new View(ApplicationProvider.getApplicationContext()), null));
+        PropertyModel detachedModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(TabProperties.TAB_ID, 2)
+                        .build();
+        detachedHolder.model = detachedModel;
+
+        RecyclerView.ViewHolder found = mCallback.findLiveViewHolder(mRecyclerView, detachedHolder);
+        assertEquals(mTargetViewHolder, found);
+    }
+
+    @Test
+    public void testFindLiveViewHolder_GroupHeader() {
+        Token groupId = new Token(1L, 2L);
+        mPropertyModel.set(TabProperties.TAB_GROUP_HEADER_ID, groupId);
+        when(mViewHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+
+        when(mRecyclerView.getChildCount()).thenReturn(1);
+        when(mRecyclerView.getChildAt(0)).thenReturn(mItemView);
+        when(mRecyclerView.getChildViewHolder(mItemView)).thenReturn(mViewHolder);
+
+        SimpleRecyclerViewAdapter.ViewHolder detachedHeader =
+                spy(
+                        new SimpleRecyclerViewAdapter.ViewHolder(
+                                new View(ApplicationProvider.getApplicationContext()), null));
+        PropertyModel detachedHeaderModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        detachedHeader.model = detachedHeaderModel;
+        when(detachedHeader.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+
+        RecyclerView.ViewHolder found = mCallback.findLiveViewHolder(mRecyclerView, detachedHeader);
+        assertEquals(mViewHolder, found);
+    }
+
+    @Test
+    public void testCollapseAndRestoreDraggedItem() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        params.topMargin = 10;
+        params.bottomMargin = 20;
+        params.setMarginStart(5);
+        params.setMarginEnd(8);
+        realView.setLayoutParams(params);
+        realView.setAlpha(1.0f);
+
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        assertFalse(mCallback.isDraggedItemCollapsed());
+
+        // Collapse dragged item
+        mCallback.collapseDraggedItem(realHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, realView.getVisibility());
+        assertEquals(0f, realView.getAlpha(), 0.0f);
+        RecyclerView.LayoutParams collapsedParams =
+                (RecyclerView.LayoutParams) realView.getLayoutParams();
+        assertEquals(0, collapsedParams.width);
+        assertEquals(0, collapsedParams.height);
+        assertEquals(0, collapsedParams.topMargin);
+        assertEquals(0, collapsedParams.bottomMargin);
+        assertEquals(0, collapsedParams.getMarginStart());
+        assertEquals(0, collapsedParams.getMarginEnd());
+
+        // Restore dragged item immediately
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(1.0f, realView.getAlpha(), 0.0f);
+        RecyclerView.LayoutParams restoredParams =
+                (RecyclerView.LayoutParams) realView.getLayoutParams();
+        assertEquals(100, restoredParams.width);
+        assertEquals(200, restoredParams.height);
+        assertEquals(10, restoredParams.topMargin);
+        assertEquals(20, restoredParams.bottomMargin);
+        assertEquals(5, restoredParams.getMarginStart());
+        assertEquals(8, restoredParams.getMarginEnd());
+    }
+
+    @Test
+    public void testRestoreDraggedItem_OSNewWindowDrop() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        mCallback.collapseDraggedItem(realHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Restore with OS new window drop (delayed)
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, realView.getVisibility());
+
+        // Run delayed runnable
+        assertNotNull(mCallback.mDelayedExternalItemRestorationRunnable);
+        mCallback.mDelayedExternalItemRestorationRunnable.run();
+
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        RecyclerView.LayoutParams restoredParams =
+                (RecyclerView.LayoutParams) realView.getLayoutParams();
+        assertEquals(100, restoredParams.width);
+        assertEquals(200, restoredParams.height);
+    }
+
+    @Test
+    public void testRestoreDraggedItem_OSNewWindowDrop_DetachedBeforeDelay_CancelsRestoration() {
+        android.widget.FrameLayout parent =
+                new android.widget.FrameLayout(ApplicationProvider.getApplicationContext());
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        parent.addView(realView);
+
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        mCallback.collapseDraggedItem(realHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Restore with OS new window drop (delayed)
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, realView.getVisibility());
+        assertNotNull(mCallback.mDelayedExternalItemRestorationRunnable);
+
+        // When tab is removed upon reparenting, RecyclerView detaches the view.
+        parent.removeView(realView);
+        mCallback
+                .getDelayedExternalItemRestorationDetachListenerForTesting()
+                .onViewDetachedFromWindow(realView);
+
+        // Delayed runnable should be cancelled and null.
+        assertNull(mCallback.mDelayedExternalItemRestorationRunnable);
+        // The view must be restored to VISIBLE and original dimensions before recycling.
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCancelDelayedExternalItemRestoration() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        mCallback.collapseDraggedItem(realHolder);
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
+        assertNotNull(mCallback.mDelayedExternalItemRestorationRunnable);
+
+        mCallback.cancelDelayedExternalItemRestoration();
+
+        assertNull(mCallback.mDelayedExternalItemRestorationRunnable);
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testOnExternalDragItemRebound_WhenCollapsed() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        mCallback.collapseDraggedItem(realHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        View newItemView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams newParams = new RecyclerView.LayoutParams(100, 200);
+        newItemView.setLayoutParams(newParams);
+        SimpleRecyclerViewAdapter.ViewHolder newHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(newItemView, null));
+        newHolder.model = mPropertyModel;
+
+        mCallback.onExternalDragItemRebound(realHolder, newHolder);
+
+        assertEquals(View.GONE, newItemView.getVisibility());
+        assertEquals(0f, newItemView.getAlpha(), 0.0f);
+        RecyclerView.LayoutParams reboundParams =
+                (RecyclerView.LayoutParams) newItemView.getLayoutParams();
+        assertEquals(0, reboundParams.width);
+        assertEquals(0, reboundParams.height);
+
+        // Verify that upon re-entering the tabstrip, the rebound ViewHolder is properly restored
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.VISIBLE, newItemView.getVisibility());
+        assertEquals(1.0f, newItemView.getAlpha(), 0.0f);
+        assertEquals(100, newItemView.getLayoutParams().width);
+        assertEquals(200, newItemView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseAndRestore_MultipleCycles() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        realView.setAlpha(1.0f);
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(1);
+        when(mRecyclerView.getChildAt(0)).thenReturn(realView);
+        when(mRecyclerView.getChildViewHolder(realView)).thenReturn(realHolder);
+
+        // Cycle 1: Collapse -> Restore
+        mCallback.collapseDraggedItem(realHolder);
+        assertEquals(View.GONE, realView.getVisibility());
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+
+        // Cycle 2: Secondary Exit (pass null to resolve live holder) -> Restore
+        mCallback.collapseDraggedItem(null);
+        assertEquals(View.GONE, realView.getVisibility());
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+
+        // Cycle 3: Tertiary Exit -> Restore
+        mCallback.collapseDraggedItem(null);
+        assertEquals(View.GONE, realView.getVisibility());
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testRestoreDraggedItem_OSNewWindowDrop_Detached_RestoresViewProperties() {
+        View realView = new View(ApplicationProvider.getApplicationContext());
+        RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(100, 200);
+        realView.setLayoutParams(params);
+        realView.setAlpha(1.0f);
+        SimpleRecyclerViewAdapter.ViewHolder realHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(realView, null));
+        realHolder.model = mPropertyModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(1);
+        when(mRecyclerView.getChildAt(0)).thenReturn(realView);
+        when(mRecyclerView.getChildViewHolder(realView)).thenReturn(realHolder);
+
+        // 1. Collapse the item
+        mCallback.collapseDraggedItem(realHolder);
+        assertEquals(View.GONE, realView.getVisibility());
+        assertEquals(0f, realView.getAlpha(), 0.0f);
+        assertEquals(0, realView.getLayoutParams().width);
+        assertEquals(0, realView.getLayoutParams().height);
+
+        // 2. Schedule delayed restoration for OS new window drop
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
+
+        // 3. Tab is removed from TabModel -> view is detached from window before delay completes
+        View.OnAttachStateChangeListener detachListener =
+                mCallback.getDelayedExternalItemRestorationDetachListenerForTesting();
+        detachListener.onViewDetachedFromWindow(realView);
+
+        // 4. Verify the detached view is immediately restored so it enters RecycledViewPool cleanly
+        assertEquals(View.VISIBLE, realView.getVisibility());
+        assertEquals(1.0f, realView.getAlpha(), 0.0f);
+        assertEquals(100, realView.getLayoutParams().width);
+        assertEquals(200, realView.getLayoutParams().height);
+    }
+
+    private SimpleRecyclerViewAdapter.ViewHolder createGroupHeaderViewHolder(
+            int tabId, Token groupId, int width, int height) {
+        View view = new View(ApplicationProvider.getApplicationContext());
+        view.setLayoutParams(new RecyclerView.LayoutParams(width, height));
+        view.setAlpha(1.0f);
+        PropertyModel model =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, tabId)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder holder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(view, null));
+        when(holder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        holder.model = model;
+        return holder;
+    }
+
+    private SimpleRecyclerViewAdapter.ViewHolder createGroupChildViewHolder(
+            int tabId, Token groupId, int width, int height) {
+        View view = new View(ApplicationProvider.getApplicationContext());
+        view.setLayoutParams(new RecyclerView.LayoutParams(width, height));
+        view.setAlpha(1.0f);
+        PropertyModel model =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, tabId)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder holder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(view, null));
+        when(holder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        holder.model = model;
+        return holder;
+    }
+
+    private void mockRecyclerViewChildren(RecyclerView.ViewHolder... holders) {
+        when(mRecyclerView.getChildCount()).thenReturn(holders.length);
+        for (int i = 0; i < holders.length; i++) {
+            when(mRecyclerView.getChildAt(i)).thenReturn(holders[i].itemView);
+            when(mRecyclerView.getChildViewHolder(holders[i].itemView)).thenReturn(holders[i]);
+        }
+    }
+
+    @Test
+    public void testCollapseAndRestoreDraggedItem_TabGroup_CollapsesAndRestoresAllGroupViews() {
+        Token groupId = new Token(10L, 20L);
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                createGroupHeaderViewHolder(1, groupId, 100, 50);
+        SimpleRecyclerViewAdapter.ViewHolder childHolder1 =
+                createGroupChildViewHolder(2, groupId, 100, 60);
+        SimpleRecyclerViewAdapter.ViewHolder childHolder2 =
+                createGroupChildViewHolder(3, groupId, 100, 60);
+        mockRecyclerViewChildren(headerHolder, childHolder1, childHolder2);
+
+        // 1. Collapse the dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Header and all children must be collapsed to 0px and GONE
+        assertEquals(View.GONE, headerHolder.itemView.getVisibility());
+        assertEquals(0f, headerHolder.itemView.getAlpha(), 0.0f);
+        assertEquals(0, headerHolder.itemView.getLayoutParams().width);
+        assertEquals(0, headerHolder.itemView.getLayoutParams().height);
+
+        assertEquals(View.GONE, childHolder1.itemView.getVisibility());
+        assertEquals(0f, childHolder1.itemView.getAlpha(), 0.0f);
+        assertEquals(0, childHolder1.itemView.getLayoutParams().width);
+        assertEquals(0, childHolder1.itemView.getLayoutParams().height);
+
+        assertEquals(View.GONE, childHolder2.itemView.getVisibility());
+        assertEquals(0f, childHolder2.itemView.getAlpha(), 0.0f);
+        assertEquals(0, childHolder2.itemView.getLayoutParams().width);
+        assertEquals(0, childHolder2.itemView.getLayoutParams().height);
+
+        // 2. Restore dragged tab group (e.g. re-entering originating window)
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+
+        // Header and all children must be restored to VISIBLE and original dimensions
+        assertEquals(View.VISIBLE, headerHolder.itemView.getVisibility());
+        assertEquals(1.0f, headerHolder.itemView.getAlpha(), 0.0f);
+        assertEquals(100, headerHolder.itemView.getLayoutParams().width);
+        assertEquals(50, headerHolder.itemView.getLayoutParams().height);
+
+        assertEquals(View.VISIBLE, childHolder1.itemView.getVisibility());
+        assertEquals(1.0f, childHolder1.itemView.getAlpha(), 0.0f);
+        assertEquals(100, childHolder1.itemView.getLayoutParams().width);
+        assertEquals(60, childHolder1.itemView.getLayoutParams().height);
+
+        assertEquals(View.VISIBLE, childHolder2.itemView.getVisibility());
+        assertEquals(1.0f, childHolder2.itemView.getAlpha(), 0.0f);
+        assertEquals(100, childHolder2.itemView.getLayoutParams().width);
+        assertEquals(60, childHolder2.itemView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseDraggedItem_TabGroup_ClearsOverlayAndResetsTranslations() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        childView.setTranslationY(75f);
+        childView.setTranslationZ(10f);
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // Collapse dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+
+        // Child translation must be reset to 0f and overlay cleared
+        assertEquals(0f, childView.getTranslationY(), 0.0f);
+        assertEquals(0f, childView.getTranslationZ(), 0.0f);
+        verify(mViewGroupOverlay, never()).add(childView);
+    }
+
+    @Test
+    public void testOnChildDraw_WhenCollapsed_DoesNotTranslateOrAddChildrenToOverlay() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // Collapse dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Subsequent onChildDraw while collapsed must not alter child translations or add to
+        // overlay
+        mCallback.onChildDraw(
+                mCanvas,
+                mRecyclerView,
+                headerHolder,
+                /* dX= */ 0f,
+                /* dY= */ 200f,
+                ItemTouchHelper.ACTION_STATE_DRAG,
+                /* isCurrentlyActive= */ true);
+
+        assertEquals(0f, childView.getTranslationY(), 0.0f);
+        verify(mViewGroupOverlay, never()).add(childView);
+        assertEquals(View.GONE, childView.getVisibility());
+        assertEquals(0f, childView.getAlpha(), 0.0f);
+    }
+
+    @Test
+    public void
+            testOnExternalDragItemRebound_CollapsedGroupChild_RestoresOldHolderAndCollapsesNewHolder() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // Collapse the dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Rebound childHolder to a new ViewHolder representing the same group child tab
+        View newChildView = new View(ApplicationProvider.getApplicationContext());
+        newChildView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        SimpleRecyclerViewAdapter.ViewHolder newChildHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(newChildView, null));
+        when(newChildHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        newChildHolder.model = childModel;
+
+        mCallback.onExternalDragItemRebound(childHolder, newChildHolder);
+
+        // old childHolder must be restored to VISIBLE and original dimensions
+        assertEquals(View.VISIBLE, childView.getVisibility());
+        assertEquals(1.0f, childView.getAlpha(), 0.0f);
+        assertEquals(100, childView.getLayoutParams().width);
+        assertEquals(60, childView.getLayoutParams().height);
+
+        // newChildHolder must be collapsed to GONE and 0px
+        assertEquals(View.GONE, newChildView.getVisibility());
+        assertEquals(0f, newChildView.getAlpha(), 0.0f);
+        assertEquals(0, newChildView.getLayoutParams().width);
+        assertEquals(0, newChildView.getLayoutParams().height);
+    }
+
+    @Test
+    public void
+            testOnExternalDragItemRebound_CollapsedGroupChild_ReboundToUnrelatedTab_RestoresOldHolder() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // Collapse the dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Rebound childHolder to an unrelated tab (different tab ID, no group)
+        PropertyModel unrelatedModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 99)
+                        .build();
+        View unrelatedView = new View(ApplicationProvider.getApplicationContext());
+        unrelatedView.setLayoutParams(new RecyclerView.LayoutParams(100, 70));
+        SimpleRecyclerViewAdapter.ViewHolder unrelatedHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(unrelatedView, null));
+        when(unrelatedHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        unrelatedHolder.model = unrelatedModel;
+
+        mCallback.onExternalDragItemRebound(childHolder, unrelatedHolder);
+
+        // Old childHolder must be restored because it's no longer the collapsed drag item
+        assertEquals(View.VISIBLE, childView.getVisibility());
+        assertEquals(1.0f, childView.getAlpha(), 0.0f);
+        assertEquals(100, childView.getLayoutParams().width);
+        assertEquals(60, childView.getLayoutParams().height);
+
+        // Unrelated holder should not be collapsed
+        assertEquals(View.VISIBLE, unrelatedView.getVisibility());
+        assertEquals(100, unrelatedView.getLayoutParams().width);
+        assertEquals(70, unrelatedView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseAndRestore_TabGroup_MultipleCycles() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // Cycle 1: Drag Exit (Collapse) -> Drag Enter (Restore)
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, headerView.getVisibility());
+        assertEquals(View.GONE, childView.getVisibility());
+
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.VISIBLE, headerView.getVisibility());
+        assertEquals(View.VISIBLE, childView.getVisibility());
+        assertEquals(50, headerView.getLayoutParams().height);
+        assertEquals(60, childView.getLayoutParams().height);
+
+        // Cycle 2: Secondary Drag Exit (null holder lookup) -> Drag Enter (Restore)
+        mCallback.collapseDraggedItem(null);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, headerView.getVisibility());
+        assertEquals(View.GONE, childView.getVisibility());
+
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.VISIBLE, headerView.getVisibility());
+        assertEquals(View.VISIBLE, childView.getVisibility());
+        assertEquals(50, headerView.getLayoutParams().height);
+        assertEquals(60, childView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testRestoreDraggedItem_OSNewWindowDrop_ChildDetached_RestoresAllGroupViews() {
+        Token groupId = new Token(10L, 20L);
+
+        View headerView = new View(ApplicationProvider.getApplicationContext());
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(100, 50));
+        PropertyModel headerModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.TAB_GROUP_HEADER_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(headerView, null));
+        when(headerHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB_GROUP);
+        headerHolder.model = headerModel;
+
+        View childView = new View(ApplicationProvider.getApplicationContext());
+        childView.setLayoutParams(new RecyclerView.LayoutParams(100, 60));
+        PropertyModel childModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 2)
+                        .with(TabProperties.TAB_GROUP_ID, groupId)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(childView, null));
+        when(childHolder.getItemViewType()).thenReturn(TabProperties.UiType.TAB);
+        childHolder.model = childModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(2);
+        when(mRecyclerView.getChildAt(0)).thenReturn(headerView);
+        when(mRecyclerView.getChildAt(1)).thenReturn(childView);
+        when(mRecyclerView.getChildViewHolder(headerView)).thenReturn(headerHolder);
+        when(mRecyclerView.getChildViewHolder(childView)).thenReturn(childHolder);
+
+        // 1. Collapse the dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // 2. Schedule delayed restoration for OS new window drop
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ true);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, headerView.getVisibility());
+        assertEquals(View.GONE, childView.getVisibility());
+
+        // 3. Child view is detached upon tab reparenting before delay completes
+        View.OnAttachStateChangeListener detachListener =
+                mCallback.getDelayedExternalItemRestorationDetachListenerForTesting();
+        detachListener.onViewDetachedFromWindow(childView);
+
+        // 4. Verify all group views are immediately restored to clean state for RecycledViewPool
+        assertEquals(View.VISIBLE, headerView.getVisibility());
+        assertEquals(1.0f, headerView.getAlpha(), 0.0f);
+        assertEquals(100, headerView.getLayoutParams().width);
+        assertEquals(50, headerView.getLayoutParams().height);
+
+        assertEquals(View.VISIBLE, childView.getVisibility());
+        assertEquals(1.0f, childView.getAlpha(), 0.0f);
+        assertEquals(100, childView.getLayoutParams().width);
+        assertEquals(60, childView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseAndRestoreDraggedItem_PinnedTab_RestoresVisibilityAndDimensions() {
+        View pinnedView = new View(ApplicationProvider.getApplicationContext());
+        pinnedView.setLayoutParams(new RecyclerView.LayoutParams(42, 32));
+        pinnedView.setAlpha(1.0f);
+
+        PropertyModel pinnedModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.IS_PINNED, true)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder pinnedHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(pinnedView, null));
+        pinnedHolder.model = pinnedModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(1);
+        when(mRecyclerView.getChildAt(0)).thenReturn(pinnedView);
+        when(mRecyclerView.getChildViewHolder(pinnedView)).thenReturn(pinnedHolder);
+
+        // 1. Collapse pinned tab
+        mCallback.collapseDraggedItem(pinnedHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.GONE, pinnedView.getVisibility());
+        assertEquals(0f, pinnedView.getAlpha(), 0.0f);
+        assertEquals(0, pinnedView.getLayoutParams().width);
+        assertEquals(0, pinnedView.getLayoutParams().height);
+
+        // 2. Restore pinned tab (e.g. re-entering originating window)
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+        assertEquals(View.VISIBLE, pinnedView.getVisibility());
+        assertEquals(1.0f, pinnedView.getAlpha(), 0.0f);
+        assertEquals(42, pinnedView.getLayoutParams().width);
+        assertEquals(32, pinnedView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testRestoreDraggedItem_HiddenPinnedPlaceholder_RemainsGone() {
+        View placeholderView = new View(ApplicationProvider.getApplicationContext());
+        placeholderView.setId(R.id.hidden_pinned_tab);
+        placeholderView.setLayoutParams(new RecyclerView.LayoutParams(0, 0));
+        placeholderView.setVisibility(View.GONE);
+
+        PropertyModel placeholderModel =
+                new PropertyModel.Builder(TabProperties.ALL_KEYS_TAB_GRID)
+                        .with(
+                                TabListModel.CardProperties.CARD_TYPE,
+                                TabListModel.CardProperties.ModelType.TAB)
+                        .with(TabProperties.TAB_ID, 1)
+                        .with(TabProperties.IS_PINNED, true)
+                        .build();
+        SimpleRecyclerViewAdapter.ViewHolder placeholderHolder =
+                spy(new SimpleRecyclerViewAdapter.ViewHolder(placeholderView, null));
+        placeholderHolder.model = placeholderModel;
+
+        when(mRecyclerView.getChildCount()).thenReturn(1);
+        when(mRecyclerView.getChildAt(0)).thenReturn(placeholderView);
+        when(mRecyclerView.getChildViewHolder(placeholderView)).thenReturn(placeholderHolder);
+
+        mCallback.collapseDraggedItem(placeholderHolder);
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+
+        // Placeholder in regular tab list should remain GONE
+        assertEquals(View.GONE, placeholderView.getVisibility());
+    }
+
+    @Test
+    public void testChooseDropTarget_WhenCollapsed_ReturnsNull() {
+        RecyclerView.ViewHolder selected =
+                createGroupHeaderViewHolder(1, new Token(1L, 2L), 100, 50);
+        RecyclerView.ViewHolder target = createGroupChildViewHolder(2, null, 100, 50);
+        List<RecyclerView.ViewHolder> targets = List.of(target);
+
+        mCallback.collapseDraggedItem(selected);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        assertNull(mCallback.chooseDropTarget(selected, targets, /* curX= */ 0, /* curY= */ 100));
+    }
+
+    @Test
+    public void testChooseDropTarget_WhenHeightOrWidthZero_ReturnsNull() {
+        RecyclerView.ViewHolder selected = createGroupHeaderViewHolder(1, new Token(1L, 2L), 0, 0);
+        RecyclerView.ViewHolder target = createGroupChildViewHolder(2, null, 100, 50);
+        List<RecyclerView.ViewHolder> targets = List.of(target);
+
+        assertNull(mCallback.chooseDropTarget(selected, targets, /* curX= */ 0, /* curY= */ 100));
+    }
+
+    @Test
+    public void testHasDragEscapedBounds_WhenCollapsed_ReturnsFalse() {
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                createGroupChildViewHolder(2, new Token(1L, 2L), 100, 60);
+
+        mCallback.collapseDraggedItem(childHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        assertFalse(
+                mCallback.hasDragEscapedBounds(
+                        mRecyclerView,
+                        childHolder,
+                        /* x= */ 0,
+                        /* y= */ 500,
+                        /* dx= */ 0f,
+                        /* dy= */ 100f));
+    }
+
+    @Test
+    public void testRestoreDraggedItem_AfterRebind_RestoresLiveViewsInRecyclerView() {
+        Token groupId = new Token(10L, 20L);
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                createGroupHeaderViewHolder(1, groupId, 100, 50);
+        SimpleRecyclerViewAdapter.ViewHolder childHolder =
+                createGroupChildViewHolder(2, groupId, 100, 60);
+        mockRecyclerViewChildren(headerHolder, childHolder);
+
+        // 1. Collapse
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // 2. Simulate RecyclerView rebind creating new ViewHolders for the same group
+        SimpleRecyclerViewAdapter.ViewHolder reboundHeader =
+                createGroupHeaderViewHolder(1, groupId, 0, 0);
+        SimpleRecyclerViewAdapter.ViewHolder reboundChild =
+                createGroupChildViewHolder(2, groupId, 0, 0);
+        reboundHeader.itemView.setVisibility(View.GONE);
+        reboundChild.itemView.setVisibility(View.GONE);
+        mockRecyclerViewChildren(reboundHeader, reboundChild);
+
+        // 3. Restore
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+
+        // Both live rebound views must be restored to VISIBLE with non-zero dimensions
+        assertEquals(View.VISIBLE, reboundHeader.itemView.getVisibility());
+        assertEquals(1.0f, reboundHeader.itemView.getAlpha(), 0.0f);
+        assertEquals(100, reboundHeader.itemView.getLayoutParams().width);
+        assertEquals(50, reboundHeader.itemView.getLayoutParams().height);
+
+        assertEquals(View.VISIBLE, reboundChild.itemView.getVisibility());
+        assertEquals(1.0f, reboundChild.itemView.getAlpha(), 0.0f);
+        assertEquals(100, reboundChild.itemView.getLayoutParams().width);
+        assertEquals(60, reboundChild.itemView.getLayoutParams().height);
+    }
+
+    @Test
+    public void
+            testCollapseDraggedItem_TabGroup_OffscreenChildrenAttachedDuringDrag_AreCollapsed() {
+        Token groupId = new Token(10L, 20L);
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                createGroupHeaderViewHolder(1, groupId, 100, 50);
+        mockRecyclerViewChildren(headerHolder);
+
+        // 1. Collapse the dragged tab group
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        assertEquals(View.GONE, headerHolder.itemView.getVisibility());
+        assertEquals(0, headerHolder.itemView.getLayoutParams().height);
+
+        // 2. An off-screen child tab attaches to RecyclerView during layout/drag
+        SimpleRecyclerViewAdapter.ViewHolder childHolder1 =
+                createGroupChildViewHolder(2, groupId, 100, 60);
+        when(mRecyclerView.getChildViewHolder(childHolder1.itemView)).thenReturn(childHolder1);
+
+        RecyclerView.OnChildAttachStateChangeListener attachListener =
+                mCallback.getOnChildAttachStateChangeListenerForTesting();
+        assertNotNull(attachListener);
+        attachListener.onChildViewAttachedToWindow(childHolder1.itemView);
+
+        // Child must be immediately collapsed to 0px, alpha 0, and GONE
+        assertEquals(View.GONE, childHolder1.itemView.getVisibility());
+        assertEquals(0f, childHolder1.itemView.getAlpha(), 0.0f);
+        assertEquals(0, childHolder1.itemView.getLayoutParams().width);
+        assertEquals(0, childHolder1.itemView.getLayoutParams().height);
+
+        // 3. Restore dragged tab group on re-entry
+        mockRecyclerViewChildren(headerHolder, childHolder1);
+        mCallback.restoreDraggedItem(/* isOSNewWindowDrop= */ false);
+        assertFalse(mCallback.isDraggedItemCollapsed());
+
+        assertEquals(View.VISIBLE, childHolder1.itemView.getVisibility());
+        assertEquals(1.0f, childHolder1.itemView.getAlpha(), 0.0f);
+        assertEquals(100, childHolder1.itemView.getLayoutParams().width);
+        assertEquals(60, childHolder1.itemView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseDraggedItem_TabGroup_UnrelatedTabAttachedDuringDrag_IsNotCollapsed() {
+        Token groupId = new Token(10L, 20L);
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                createGroupHeaderViewHolder(1, groupId, 100, 50);
+        mockRecyclerViewChildren(headerHolder);
+
+        mCallback.collapseDraggedItem(headerHolder);
+        assertTrue(mCallback.isDraggedItemCollapsed());
+
+        // Unrelated tab attaches
+        SimpleRecyclerViewAdapter.ViewHolder unrelatedHolder =
+                createGroupChildViewHolder(99, new Token(30L, 40L), 100, 60);
+        when(mRecyclerView.getChildViewHolder(unrelatedHolder.itemView))
+                .thenReturn(unrelatedHolder);
+
+        RecyclerView.OnChildAttachStateChangeListener attachListener =
+                mCallback.getOnChildAttachStateChangeListenerForTesting();
+        attachListener.onChildViewAttachedToWindow(unrelatedHolder.itemView);
+
+        // Unrelated tab must NOT be collapsed
+        assertEquals(View.VISIBLE, unrelatedHolder.itemView.getVisibility());
+        assertEquals(1.0f, unrelatedHolder.itemView.getAlpha(), 0.0f);
+        assertEquals(100, unrelatedHolder.itemView.getLayoutParams().width);
+        assertEquals(60, unrelatedHolder.itemView.getLayoutParams().height);
+    }
+
+    @Test
+    public void testCollapseViewHolder_EndsRunningItemAnimations() {
+        RecyclerView.ItemAnimator itemAnimator = mock(RecyclerView.ItemAnimator.class);
+        when(mRecyclerView.getItemAnimator()).thenReturn(itemAnimator);
+
+        Token groupId = new Token(10L, 20L);
+        SimpleRecyclerViewAdapter.ViewHolder headerHolder =
+                createGroupHeaderViewHolder(1, groupId, 100, 50);
+        mockRecyclerViewChildren(headerHolder);
+
+        mCallback.collapseDraggedItem(headerHolder);
+
+        verify(itemAnimator).endAnimation(headerHolder);
     }
 }

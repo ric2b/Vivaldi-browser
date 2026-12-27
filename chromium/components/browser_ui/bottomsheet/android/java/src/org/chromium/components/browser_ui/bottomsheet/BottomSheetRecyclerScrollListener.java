@@ -9,23 +9,40 @@ import static org.chromium.components.browser_ui.bottomsheet.BottomSheetControll
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
 
-/** Listener for scroll events of the recycler view inside a bottom sheet. */
 @NullMarked
 public class BottomSheetRecyclerScrollListener extends RecyclerView.OnScrollListener {
     private final BottomSheetController mBottomSheetController;
+    private final @Nullable BottomSheetContent mSheetContent;
 
     private int mY;
 
     public BottomSheetRecyclerScrollListener(BottomSheetController bottomSheetController) {
+        this(bottomSheetController, null);
+    }
+
+    public BottomSheetRecyclerScrollListener(
+            BottomSheetController bottomSheetController,
+            @Nullable BottomSheetContent sheetContent) {
         mBottomSheetController = bottomSheetController;
+        mSheetContent = sheetContent;
     }
 
     @Override
     public void onScrolled(RecyclerView recyclerView, int dx, int dy) {
         super.onScrolled(recyclerView, dx, dy);
         mY = recyclerView.computeVerticalScrollOffset();
-        if (isScrolledToTop() && mBottomSheetController.getSheetState() == HALF) {
+        BottomSheetContent content =
+                mSheetContent != null
+                        ? mSheetContent
+                        : mBottomSheetController.getCurrentSheetContent();
+        boolean isLargeFormFactor = mBottomSheetController.isLargeFormFactorUiEnabled(content);
+        // On desktop, avoid layout suppression in HALF state to allow smooth content
+        // resizing and scrolling.
+        if (isScrolledToTop()
+                && mBottomSheetController.getSheetState() == HALF
+                && !isLargeFormFactor) {
             recyclerView.suppressLayout(/* suppress= */ true);
         }
     }

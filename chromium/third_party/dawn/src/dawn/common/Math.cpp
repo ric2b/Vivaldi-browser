@@ -55,23 +55,10 @@ uint64_t NextPowerOfTwo(uint64_t n) {
     return 1ull << (Log2(n - 1) + 1);
 }
 
-bool IsPowerOfTwo(uint64_t n) {
-    DAWN_RELEASE_ASSUME(n != 0);
-    return (n & (n - 1)) == 0;
-}
-
 bool IsPtrAligned(const void* ptr, size_t alignment) {
     DAWN_RELEASE_ASSUME(IsPowerOfTwo(alignment));
     DAWN_RELEASE_ASSUME(alignment != 0);
     return (reinterpret_cast<size_t>(ptr) & (alignment - 1)) == 0;
-}
-
-bool IsAligned(uint32_t value, size_t alignment) {
-    DAWN_RELEASE_ASSUME(alignment <= UINT32_MAX);
-    DAWN_RELEASE_ASSUME(IsPowerOfTwo(alignment));
-    DAWN_RELEASE_ASSUME(alignment != 0);
-    uint32_t alignment32 = static_cast<uint32_t>(alignment);
-    return (value & (alignment32 - 1)) == 0;
 }
 
 uint16_t Float32ToFloat16(float fp32) {

@@ -164,7 +164,6 @@ FencedFrameProperties::FencedFrameProperties()
     : ad_auction_data_(std::nullopt),
       nested_urn_config_pairs_(std::nullopt),
       shared_storage_budget_metadata_(std::nullopt),
-      embedder_shared_storage_context_(std::nullopt),
       partition_nonce_(std::in_place,
                        base::UnguessableToken::Create(),
                        VisibilityToEmbedder::kOpaque,
@@ -191,7 +190,6 @@ FencedFrameProperties::FencedFrameProperties(const FencedFrameConfig& config)
       on_navigate_callback_(config.on_navigate_callback_),
       nested_urn_config_pairs_(std::nullopt),
       shared_storage_budget_metadata_(std::nullopt),
-      embedder_shared_storage_context_(std::nullopt),
       fenced_frame_reporter_(config.fenced_frame_reporter_),
       partition_nonce_(std::in_place,
                        base::UnguessableToken::Create(),
@@ -297,7 +295,8 @@ FencedFrameProperties::GenerateURNConfigVectorForConfigs(
     const std::vector<FencedFrameConfig>& nested_configs) {
   std::vector<std::pair<GURL, FencedFrameConfig>> nested_urn_config_pairs;
   const size_t kMaxAdAuctionAdComponents = blink::kMaxAdAuctionAdComponents;
-  DCHECK_LE(nested_configs.size(), kMaxAdAuctionAdComponents);
+  CHECK_LE(nested_configs.size(), kMaxAdAuctionAdComponents,
+           base::NotFatalUntil::M160);
   for (const FencedFrameConfig& config : nested_configs) {
     // Give each config its own urn:uuid. This ensures that if the same config
     // is loaded into multiple fenced frames, they will not share the same

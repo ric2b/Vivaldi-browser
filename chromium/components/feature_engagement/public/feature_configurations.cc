@@ -38,12 +38,12 @@ FeatureConfig CreateAlwaysTriggerConfig(const base::Feature* feature) {
   // A config that always meets condition to trigger IPH.
   FeatureConfig config;
   config.valid = true;
-  config.availability = Comparator(ANY, 0);
-  config.session_rate = Comparator(ANY, 0);
-  config.trigger = EventConfig(stripped_feature_name + "_trigger",
-                               Comparator(ANY, 0), 90, 90);
+  config.availability = kAlwaysAvailable;
+  config.session_rate = kNoRestrictions;
+  config.trigger =
+      EventConfig(stripped_feature_name + "_trigger", kAlwaysTrue, 90, 90);
   config.used =
-      EventConfig(stripped_feature_name + "_used", Comparator(ANY, 0), 90, 90);
+      EventConfig(stripped_feature_name + "_used", kAlwaysTrue, 90, 90);
   return config;
 }
 
@@ -66,7 +66,7 @@ std::optional<FeatureConfig> CreateNewUserGestureInProductHelpConfig(
 
   FeatureConfig config;
   config.valid = true;
-  config.availability = Comparator(ANY, 0);
+  config.availability = kAlwaysAvailable;
   config.session_rate = Comparator(EQUAL, 0);
   // The user hasn't done the action suggested by the IPH.
   config.used = EventConfig(used_event, Comparator(EQUAL, 0), kMaxStorageDays,
@@ -89,10 +89,9 @@ std::optional<FeatureConfig> CreateNewUserGestureInProductHelpConfig(
                                           Comparator(EQUAL, 0), kMaxStorageDays,
                                           kMaxStorageDays));
   if (first_run_recency_in_days.has_value()) {
-    config.event_configs.insert(
-        EventConfig(feature_engagement::events::kIOSFirstRunComplete,
-                    Comparator(GREATER_THAN_OR_EQUAL, 1),
-                    first_run_recency_in_days.value(), 360));
+    config.event_configs.insert(EventConfig(
+        events::kIOSFirstRunComplete, Comparator(GREATER_THAN_OR_EQUAL, 1),
+        first_run_recency_in_days.value(), 360));
   }
 
   return config;
@@ -108,8 +107,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
     config.trigger =
         EventConfig("password_saved", Comparator(LESS_THAN, 1), 360, 360);
-    config.session_rate = Comparator(ANY, 0);
-    config.availability = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
+    config.availability = kAlwaysAvailable;
     return config;
   }
 
@@ -118,16 +117,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
     config.trigger =
         EventConfig("signin_flow_detected", Comparator(LESS_THAN, 1), 360, 360);
-    config.session_rate = Comparator(ANY, 0);
-    config.availability = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
+    config.availability = kAlwaysAvailable;
     return config;
   }
 
   if (kIPHProfileSwitchFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo once a year if the profile menu was not opened.
     config.trigger =
         EventConfig("profile_switch_trigger", Comparator(EQUAL, 0), 360, 360);
@@ -139,8 +138,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHReadingListInSidePanelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo once a year if the side panel was not opened.
     config.trigger =
         EventConfig("side_panel_trigger", Comparator(EQUAL, 0), 360, 360);
@@ -152,7 +151,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHReadingModeSidePanelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     // Show the promo up to 3 times a year.
     config.trigger = EventConfig("iph_reading_mode_side_panel_trigger",
@@ -165,21 +164,21 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHSidePanelGenericPinnableFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     // Show the promo once a year if the side panel was not opened.
     config.trigger = EventConfig("side_panel_pinnable_trigger",
                                  Comparator(EQUAL, 0), 360, 360);
-    config.used = EventConfig(feature_engagement::events::kSidePanelPinned,
-                              Comparator(EQUAL, 0), 360, 360);
+    config.used =
+        EventConfig(events::kSidePanelPinned, Comparator(EQUAL, 0), 360, 360);
     return config;
   }
 
   if (kIPHGMCCastStartStopFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("gmc_start_stop_iph_trigger",
                                  Comparator(EQUAL, 0), 180, 180);
@@ -191,8 +190,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHGMCLocalMediaCastingFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.trigger = EventConfig("gmc_local_media_cast_iph_trigger",
                                  Comparator(EQUAL, 0), 180, 180);
@@ -211,8 +210,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("iph_desktop_shared_highlighting_trigger",
                                  Comparator(LESS_THAN, 5), 360, 360);
     config.used = EventConfig("iph_desktop_shared_highlighting_used",
@@ -227,7 +226,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Show promo once a year when the battery saver toolbar icon is visible.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("battery_saver_info_triggered",
                                  Comparator(LESS_THAN, 1), 360, 360);
@@ -239,8 +238,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHMemorySaverModeFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo max 3 times, once per week.
     config.trigger = EventConfig("high_efficiency_prompt_in_trigger",
                                  Comparator(LESS_THAN, 1), 7, 360);
@@ -256,8 +255,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPerformanceInterventionDialogFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     // Show intervention dialog at most 3 times per day and no more than 21
     // times per week.
@@ -272,7 +271,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPowerBookmarksSidePanelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("iph_power_bookmarks_side_panel_trigger",
                                  Comparator(LESS_THAN, 3), 360, 360);
@@ -284,25 +283,25 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPriceInsightsPageActionIconLabelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the label once per day, 3 times max in 28 days.
     config.trigger =
         EventConfig("price_insights_page_action_icon_label_in_trigger",
-                    Comparator(ANY, 0), 0, 360);
+                    kAlwaysTrue, 0, 360);
     config.used = EventConfig("price_insights_page_action_icon_label_used",
-                              Comparator(ANY, 0), 0, 360);
+                              kAlwaysTrue, 0, 360);
     config.event_configs.insert(
         EventConfig("price_insights_page_action_icon_label_in_trigger",
-                    Comparator(ANY, 0), 0, 360));
+                    kAlwaysTrue, 0, 360));
     return config;
   }
 
   if (kIPHPriceTrackingEmailConsentFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     // Show the IPH up to 3 times per month.
     config.trigger = EventConfig("price_tracking_email_consent_trigger",
@@ -313,8 +312,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPriceTrackingInSidePanelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo once a year if the price tracking IPH was not triggered.
     config.trigger = EventConfig("iph_price_tracking_side_panel_trigger",
                                  Comparator(EQUAL, 0), 360, 360);
@@ -326,8 +325,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPriceTrackingPageActionIconLabelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo once per day.
     config.trigger =
         EventConfig("price_tracking_page_action_icon_label_in_trigger",
@@ -338,8 +337,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHShoppingCollectionFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     // Show the IPH 3 times per year.
     config.trigger = EventConfig("shopping_collection_trigger",
@@ -350,8 +349,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHSmartTabSharingTryItFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo max 3 times total (per year), once per week.
     config.trigger = EventConfig("smart_tab_sharing_try_it_trigger",
                                  Comparator(EQUAL, 0), 7, 7);
@@ -366,8 +365,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHSmartTabSharingDefaultOnFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Show the promo max 3 times total (per year), once per week.
     // Repeated activation of smart tab sharing is also required.
     config.trigger = EventConfig("smart_tab_sharing_default_on_trigger",
@@ -383,11 +382,11 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     return config;
   }
 
-#if BUILDFLAG(ENABLE_EXTENSIONS)
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   if (kIPHExtensionsMenuFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
 
     // Show promo up to three times a year or until the extensions menu is
@@ -403,7 +402,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHExtensionsRequestAccessButtonFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
 
     // Show promo up to three times a year or until the request access button
@@ -414,36 +413,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
                               Comparator(EQUAL, 0), 360, 360);
     return config;
   }
-#endif  // BUILDFLAG(ENABLE_EXTENSIONS)
-
-#if BUILDFLAG(IS_ANDROID) && BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  // This is enabled on both Desktop and Desktop Android. However, this feature
-  // is auto-configured dynamically by the Feature Engagement service on Desktop
-  // (see
-  // components/feature_engagement/browser/user_data/feature_engagement_tracker.h).
-  // Manual configuration is explicitly bypassed on Desktop to prevent test
-  // failures in
-  // BrowserUserEducationServiceTest.PreventNewHardCodedConfigurations. This
-  // block is scoped strictly to Android where auto-configuration is not
-  // supported by the Feature Engagement tracker.
-  if (kIPHExtensionsPinnedByDefaultFeature.name == feature->name) {
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(EQUAL, 0);
-    config.trigger = EventConfig("extensions_pinned_by_default_trigger",
-                                 Comparator(LESS_THAN, 1), 360, 360);
-    config.used = EventConfig("extensions_pinned_by_default_used",
-                              Comparator(EQUAL, 0), 360, 360);
-    return config;
-  }
-#endif  // BUILDFLAG(IS_ANDROID) && BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
   if (kIPHCompanionSidePanelFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
 
     // Show the promo up to 3 times a year.
@@ -458,7 +434,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHCompanionSidePanelRegionSearchFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     // Show the promo up to 3 times a year.
     config.trigger =
@@ -473,8 +449,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPasswordsWebAppProfileSwitchFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("iph_passwords_web_app_profile_switch_triggered",
                     Comparator(EQUAL, 0), 360, 360);
@@ -486,7 +462,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPasswordManagerShortcutFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("iph_password_manager_shortcut_triggered",
                                  Comparator(EQUAL, 0), 360, 360);
@@ -498,8 +474,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPasswordSharingFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.trigger = EventConfig("password_sharing_iph_triggered",
                                  Comparator(EQUAL, 0), 360, 360);
@@ -511,7 +487,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHDiscardRingFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("discard_ring_trigger", Comparator(EQUAL, 0), 360, 360);
@@ -528,7 +504,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // a non-default availability so the configurator doesn't try to write its
     // own.
     config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     // Don't show if user has already seen an IPH this session.
     // Show the promo max once a year if the user hasn't interacted with
     // a dangerous download within the last 21 days.
@@ -557,7 +533,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // a non-default availability so the configurator doesn't try to write its
     // own.
     config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
 
     // This isn't an IPH so we don't suppress other engagement features.
     SessionRateImpact session_rate_impact;
@@ -570,7 +546,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.blocking.type = Blocking::Type::NONE;
 
     config.trigger = EventConfig("dangerous_download_esb_promo_row_trigger",
-                                 Comparator(ANY, 0), 360, 360);
+                                 kAlwaysTrue, 360, 360);
     config.used =
         EventConfig("enable_enhanced_protection", Comparator(EQUAL, 0), 21, 90);
     config.event_configs.insert(EventConfig("esb_download_promo_row_viewed",
@@ -585,7 +561,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHBackNavigationMenuFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("back_navigation_menu_iph_is_triggered",
                                  Comparator(LESS_THAN_OR_EQUAL, 4), 360, 360);
@@ -602,8 +578,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // has opened the Compose feature less than 3 times.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("compose_new_badge_triggered",
                                  Comparator(LESS_THAN, 4), 10, 360);
     config.used =
@@ -616,13 +592,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // opened via the Compose MSBB feature
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.trigger = EventConfig("compose_msbb_settings_feature_trigger",
-                                 Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("compose_msbb_settings_feature_used",
-                              Comparator(ANY, 0), 90, 90);
+                                 kAlwaysTrue, 90, 90);
+    config.used =
+        EventConfig("compose_msbb_settings_feature_used", kAlwaysTrue, 90, 90);
     return config;
   }
 
@@ -638,16 +614,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::ALL;
     config.blocking.type = Blocking::Type::ALL;
     config.used =
         EventConfig("ios_password_promo_bubble_on_desktop_interacted_with",
-                    Comparator(ANY, 0), 0, 0);
+                    kAlwaysTrue, 0, 0);
     config.trigger = EventConfig("ios_password_promo_bubble_on_desktop_shown",
-                                 Comparator(ANY, 0), 0, 0);
+                                 kAlwaysTrue, 0, 0);
     return config;
   }
 
@@ -659,16 +635,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::ALL;
     config.blocking.type = Blocking::Type::ALL;
     config.used =
         EventConfig("ios_address_promo_bubble_on_desktop_interacted_with",
-                    Comparator(ANY, 0), 0, 0);
+                    kAlwaysTrue, 0, 0);
     config.trigger = EventConfig("ios_address_promo_bubble_on_desktop_shown",
-                                 Comparator(ANY, 0), 0, 0);
+                                 kAlwaysTrue, 0, 0);
     return config;
   }
 
@@ -680,16 +656,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::ALL;
     config.blocking.type = Blocking::Type::ALL;
     config.used =
         EventConfig("ios_payment_promo_bubble_on_desktop_interacted_with",
-                    Comparator(ANY, 0), 0, 0);
+                    kAlwaysTrue, 0, 0);
     config.trigger = EventConfig("ios_payment_promo_bubble_on_desktop_shown",
-                                 Comparator(ANY, 0), 0, 0);
+                                 kAlwaysTrue, 0, 0);
     return config;
   }
 
@@ -701,16 +677,15 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::ALL;
     config.blocking.type = Blocking::Type::ALL;
-    config.used =
-        EventConfig("ios_lens_promo_bubble_on_desktop_interacted_with",
-                    Comparator(ANY, 0), 0, 0);
+    config.used = EventConfig(
+        "ios_lens_promo_bubble_on_desktop_interacted_with", kAlwaysTrue, 0, 0);
     config.trigger = EventConfig("ios_lens_promo_bubble_on_desktop_shown",
-                                 Comparator(ANY, 0), 0, 0);
+                                 kAlwaysTrue, 0, 0);
     return config;
   }
 
@@ -722,17 +697,17 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::ALL;
     config.blocking.type = Blocking::Type::ALL;
     config.used = EventConfig(
         "ios_enhanced_browsing_promo_bubble_on_desktop_interacted_with",
-        Comparator(ANY, 0), 0, 0);
+        kAlwaysTrue, 0, 0);
     config.trigger =
         EventConfig("ios_enhanced_browsing_promo_bubble_on_desktop_shown",
-                    Comparator(ANY, 0), 0, 0);
+                    kAlwaysTrue, 0, 0);
     return config;
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -744,7 +719,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
 
     // IPH is always available at start-up.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 
     // IPH only shows if no other IPH has shown this session.
     config.session_rate = Comparator(EQUAL, 0);
@@ -769,7 +744,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
 
     // IPH is always available at start-up.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 
     // IPH only shows if no other IPH has shown this session.
     config.session_rate = Comparator(EQUAL, 0);
@@ -790,7 +765,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
 
     // IPH is always available at start-up.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 
     // IPH only shows if no other IPH has shown this session.
     config.session_rate = Comparator(EQUAL, 0);
@@ -815,10 +790,10 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
 
     // IPH is always available at start-up.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 
     // IPH can show even if other IPHs have shown this session.
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
 
     // IPH only shows once per 360 days.
     config.trigger = EventConfig("android_bottom_bar_new_tab_trigger",
@@ -834,7 +809,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHAndroidBottomBarPromoDialog.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     // IPH only shows once per 360 days.
@@ -854,12 +829,36 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Show at most 15 times total.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("aim_activation_hint_trigger",
                                  Comparator(LESS_THAN, 3), 1, 360);
     config.event_configs.insert(EventConfig(
         "aim_activation_hint_trigger", Comparator(LESS_THAN, 15), 360, 360));
+    return config;
+  }
+
+  if (kIPHAndroidVerticalTabsNewLabel.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+
+    // This is a "New" label, we always want it to show and we don't want it to
+    // be blocked by or block any other IPH, or contribute to session rate.
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
+
+    // "New" label only shows 3 times in its lifetime
+    config.trigger =
+        EventConfig("android_vertical_tabs_new_label_trigger",
+                    Comparator(LESS_THAN, 3), k10YearsInDays, k10YearsInDays);
+
+    // "New" label never shows once Vertical Tabs have been used at least once.
+    config.used =
+        EventConfig("android_vertical_tabs_promo_used", Comparator(EQUAL, 0),
+                    k10YearsInDays, k10YearsInDays);
     return config;
   }
 
@@ -870,12 +869,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
-        EventConfig("fusebox_attachment_popup_shown", Comparator(ANY, 0), 0, 0);
+        EventConfig("fusebox_attachment_popup_shown", kAlwaysTrue, 0, 0);
     config.used = EventConfig("fusebox_attachment_popup_interacted_with",
-                              Comparator(ANY, 0), 0, 0);
+                              kAlwaysTrue, 0, 0);
     config.event_configs.insert(EventConfig(
         "fusebox_attachment_popup_used", Comparator(GREATER_THAN, 0), 28, 360));
     return config;
@@ -888,7 +887,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("instance_switcher_iph_trigger", Comparator(LESS_THAN, 1),
@@ -909,7 +908,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     //   IPH was already shown in the same session.
     std::optional<FeatureConfig> config = FeatureConfig();
     config->valid = true;
-    config->availability = Comparator(ANY, 0);
+    config->availability = kAlwaysAvailable;
     config->session_rate = Comparator(EQUAL, 0);
     config->trigger = EventConfig("manage_extensions_toolbar_iph_triggered",
                                   Comparator(LESS_THAN, 1), 360, 360);
@@ -930,7 +929,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     //   IPH was already shown in the same session.
     std::optional<FeatureConfig> config = FeatureConfig();
     config->valid = true;
-    config->availability = Comparator(ANY, 0);
+    config->availability = kAlwaysAvailable;
     config->session_rate = Comparator(EQUAL, 0);
     config->trigger = EventConfig("manage_extensions_app_menu_iph_triggered",
                                   Comparator(LESS_THAN, 1), 360, 360);
@@ -949,7 +948,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     //   archived tabs.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("android_tab_declutter_iph_triggered",
                                  Comparator(EQUAL, 0), 7, 7);
@@ -967,7 +966,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Up to 3 times per year.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("android_vertical_tabs_promo_iph_triggered",
                                  Comparator(EQUAL, 0), 7, 360);
@@ -989,7 +988,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     //   IPH was already shown in the same session.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("incognito_indicator_close_all_windows_trigger",
@@ -1007,7 +1006,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // year.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("tab_group_sync_on_strip_iph_triggered",
                                  Comparator(LESS_THAN, 3), 360, 360);
@@ -1021,7 +1020,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // shown once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("tab_group_share_notice_iph_triggered",
@@ -1038,7 +1037,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // time the notification bubble is displayed.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig(
         "tab_group_share_notification_bubble_on_strip_iph_triggered",
@@ -1054,7 +1053,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // first time the activity bubble appears. This will only be shown once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("tab_group_share_update_iph_triggered",
@@ -1068,8 +1067,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // in place of unlimited window).
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("tab_group_share_version_update_iph_triggered",
                     Comparator(LESS_THAN, 1), k10YearsInDays, k10YearsInDays);
@@ -1081,8 +1080,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // be shown up to 3 times total (10 year max in place of unlimited window).
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("tab_group_creation_dialog_sync_text_iph_triggered",
                     Comparator(LESS_THAN, 3), 3600, 3600);
@@ -1096,8 +1095,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // no other startup promos have been shown in the last 3 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Ensure no other startup promos were shown in the last 72 hours (3 days).
     config.trigger = EventConfig("android_startup_promo_shown",
                                  Comparator(EQUAL, 0), 3, 360);
@@ -1109,7 +1108,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // a week, up to 3 times, unless the button is clicked at least once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("app_specific_history_iph_trigger",
                                  Comparator(LESS_THAN, 3), 360, 360);
@@ -1123,7 +1122,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // A config that allows the site controls IPH to be shown at most once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("site_controls_iph_trigger",
                                  Comparator(LESS_THAN, 1), 360, 360);
@@ -1137,7 +1136,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // controls.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
 
     config.trigger = EventConfig("bottom_toolbar_iph_trigger",
@@ -1153,7 +1152,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // a week, up to 3 times, unless the button is clicked at least once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("cct_history_iph_trigger",
                                  Comparator(LESS_THAN, 3), 360, 360);
@@ -1168,7 +1167,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // a day, up to 3 times, unless the button is clicked at least once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("cct_minimized_iph_trigger",
                                  Comparator(LESS_THAN, 3), 360, 360);
@@ -1181,7 +1180,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHDataSaverDetailFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("data_saver_detail_iph_trigger",
                                  Comparator(EQUAL, 0), 90, 360);
@@ -1195,7 +1194,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHDataSaverPreviewFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("data_saver_preview_iph_trigger",
                                  Comparator(EQUAL, 0), 90, 360);
@@ -1206,7 +1205,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPreviewsOmniboxUIFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("previews_verbose_iph_triggered_2",
                                  Comparator(LESS_THAN, 2), 90, 360);
@@ -1236,8 +1235,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // but only if download home hasn't been opened in the last 90 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("download_indicator_iph_trigger",
                                  Comparator(LESS_THAN, 2), 360, 360);
     config.used =
@@ -1249,7 +1248,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per day. 3 times max in 90 days
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("contextual_page_actions_quiet_variant_iph_trigger",
@@ -1268,7 +1267,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * 10 times per week.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 3);
     config.trigger =
         EventConfig("contextual_page_actions_action_chip_iph_trigger",
@@ -1284,7 +1283,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per day. 3 times max in 90 days
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("adaptive_toolbar_page_summary_web_iph_trigger",
@@ -1302,7 +1301,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per day. 3 times max in 90 days
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("adaptive_toolbar_page_summary_pdf_iph_trigger",
@@ -1324,8 +1323,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Other IPHs do not impact triggering.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
@@ -1378,7 +1377,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * (Per trigger logic) Only if the user has no Custom Tiles.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("most_visited_tiles_customization_pin_triggered",
@@ -1395,7 +1394,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // kNewTabPageCustomizationV2IphMaxImpression times as maximum for lifetime.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     // TODO(https://crbug.com/423579377): Clean up these feature params and use
     // the default values after the feature NewTabPageCustomizationV2 is fully
@@ -1422,7 +1421,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per day. 3 times max in 90 days
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("menu_item_page_summary_web_iph_trigger",
                                  Comparator(LESS_THAN, 1), 1, 360);
@@ -1438,7 +1437,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per day. 3 times max in 90 days
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("menu_item_page_summary_pdf_iph_trigger",
                                  Comparator(LESS_THAN, 1), 1, 360);
@@ -1461,7 +1460,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Only as long as the user hasn't opened the glic feature on Android.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("glic_promo_android_iph_trigger", Comparator(LESS_THAN, 1),
@@ -1475,14 +1474,14 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     config.availability = Comparator(GREATER_THAN_OR_EQUAL, 14);
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
     config.trigger = EventConfig("low_user_engagement_detector_trigger",
-                                 Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("low_user_engagement_detector_used",
-                              Comparator(ANY, 0), 90, 90);
+                                 kAlwaysTrue, 90, 90);
+    config.used =
+        EventConfig("low_user_engagement_detector_used", kAlwaysTrue, 90, 90);
     config.event_configs.insert(EventConfig("foreground_session_destroyed",
                                             Comparator(LESS_THAN_OR_EQUAL, 3),
                                             14, 14));
@@ -1495,9 +1494,9 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // actions.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     SessionRateImpact session_rate_impact;
     session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.session_rate_impact = session_rate_impact;
@@ -1522,7 +1521,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Up to 2 times but only if unused in the last 15 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("feed_swipe_refresh_iph_trigger",
                                  Comparator(LESS_THAN, 2), 90, 90);
@@ -1540,7 +1539,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // the menu.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 1);
     config.trigger = EventConfig("shopping_list_menu_item_iph_triggered",
                                  Comparator(EQUAL, 0), 7, 7);
@@ -1559,7 +1558,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Once per session.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("iph_tabgroups_drag_and_drop",
                                  Comparator(EQUAL, 0), 30, 360);
@@ -1575,7 +1574,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Up to 3 times per year.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("tab_groups_remote_group_triggered",
                                  Comparator(EQUAL, 0), 1, 1);
@@ -1592,7 +1591,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // surface from the hub toolbar.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger =
         EventConfig("tab_groups_surface_triggered", Comparator(EQUAL, 0), 7, 7);
@@ -1609,7 +1608,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // surface from the hub toolbar.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("tab_groups_surface_on_hide_triggered",
                                  Comparator(EQUAL, 0), 360, 360);
@@ -1653,7 +1652,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHTabSwitcherButtonSwitchIncognitoFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("tab_switcher_switch_incognito_iph_triggered",
                                  Comparator(EQUAL, 0), 90, 90);
@@ -1664,146 +1663,6 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     return config;
   }
 
-  if (kIPHVideoTutorialNTPChromeIntroFeature.name == feature->name) {
-    // A config that allows the chrome intro video tutorial card to show up
-    // until explicitly interacted upon.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger = EventConfig("tutorial_chrome_intro_iph_trigger",
-                                 Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("chrome_intro", Comparator(ANY, 0), 90, 90);
-    config.event_configs.insert(
-        EventConfig("video_tutorial_iph_clicked_chrome_intro",
-                    Comparator(EQUAL, 0), 90, 90));
-    config.event_configs.insert(
-        EventConfig("video_tutorial_iph_dismissed_chrome_intro",
-                    Comparator(EQUAL, 0), 90, 90));
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-    config.blocked_by.type = BlockedBy::Type::NONE;
-    config.blocking.type = Blocking::Type::NONE;
-
-    return config;
-  }
-
-  if (kIPHVideoTutorialNTPDownloadFeature.name == feature->name) {
-    // A config that allows the download video tutorial card to show up
-    // until explicitly interacted upon.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger = EventConfig("tutorial_download_iph_trigger",
-                                 Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("download", Comparator(ANY, 0), 90, 90);
-    config.event_configs.insert(EventConfig(
-        "video_tutorial_iph_clicked_download", Comparator(EQUAL, 0), 90, 90));
-    config.event_configs.insert(EventConfig(
-        "video_tutorial_iph_dismissed_download", Comparator(EQUAL, 0), 90, 90));
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-    config.blocked_by.type = BlockedBy::Type::NONE;
-    config.blocking.type = Blocking::Type::NONE;
-
-    return config;
-  }
-
-  if (kIPHVideoTutorialNTPSearchFeature.name == feature->name) {
-    // A config that allows the search video tutorial card to show up
-    // until explicitly interacted upon.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger =
-        EventConfig("tutorial_search_iph_trigger", Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("search", Comparator(ANY, 0), 90, 90);
-    config.event_configs.insert(EventConfig("video_tutorial_iph_clicked_search",
-                                            Comparator(EQUAL, 0), 90, 90));
-    config.event_configs.insert(EventConfig(
-        "video_tutorial_iph_dismissed_search", Comparator(EQUAL, 0), 90, 90));
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-    config.blocked_by.type = BlockedBy::Type::NONE;
-    config.blocking.type = Blocking::Type::NONE;
-
-    return config;
-  }
-
-  if (kIPHVideoTutorialNTPVoiceSearchFeature.name == feature->name) {
-    // A config that allows the voice search video tutorial card to show up
-    // until explicitly interacted upon.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger = EventConfig("tutorial_voice_search_iph_trigger",
-                                 Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("voice_search", Comparator(ANY, 0), 90, 90);
-    config.event_configs.insert(
-        EventConfig("video_tutorial_iph_clicked_voice_search",
-                    Comparator(EQUAL, 0), 90, 90));
-    config.event_configs.insert(
-        EventConfig("video_tutorial_iph_dismissed_voice_search",
-                    Comparator(EQUAL, 0), 90, 90));
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-    config.blocked_by.type = BlockedBy::Type::NONE;
-    config.blocking.type = Blocking::Type::NONE;
-
-    return config;
-  }
-
-  if (kIPHVideoTutorialNTPSummaryFeature.name == feature->name) {
-    // A config that allows the summary video tutorial card to show up
-    // until explicitly interacted upon.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger =
-        EventConfig("tutorial_summary_iph_trigger", Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("summary", Comparator(ANY, 0), 90, 90);
-    config.event_configs.insert(EventConfig(
-        "video_tutorial_iph_dismissed_summary", Comparator(EQUAL, 0), 90, 90));
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-    config.blocked_by.type = BlockedBy::Type::NONE;
-    config.blocking.type = Blocking::Type::NONE;
-
-    return config;
-  }
-
-  if (kIPHVideoTutorialTryNowFeature.name == feature->name) {
-    // A config that allows the video tutorials Try Now button click to result
-    // in an IPH bubble. This IPH is shown always regardless of session rate or
-    // any other conditions.
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(GREATER_THAN_OR_EQUAL, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger =
-        EventConfig("tutorial_try_now_iph_trigger", Comparator(ANY, 0), 90, 90);
-    config.used = EventConfig("try_now", Comparator(ANY, 0), 90, 90);
-
-    SessionRateImpact session_rate_impact;
-    session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.session_rate_impact = session_rate_impact;
-
-    return config;
-  }
 
   if (kIPHSharedHighlightingReceiverFeature.name == feature->name) {
     // A config that allows the shared highlighting message IPH to be shown
@@ -1814,8 +1673,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("iph_shared_highlighting_receiver_trigger",
                                  Comparator(LESS_THAN, 5), 360, 360);
     config.used = EventConfig("iph_shared_highlighting_used",
@@ -1831,8 +1690,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // but only if the feature home hasn't been used in the last 360 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("sharing_hub_webnotes_stylize_iph_trigger",
                                  Comparator(LESS_THAN, 6), 360, 360);
     config.used = EventConfig("sharing_hub_webnotes_stylize_used",
@@ -1851,8 +1710,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // primary purpose  of the dialog has changed.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.used =
         EventConfig("auto_dark_settings_opened", Comparator(EQUAL, 0), 90, 90);
     config.trigger = EventConfig("auto_dark_opt_out_iph_trigger",
@@ -1870,8 +1729,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Up to 6 times (3 weeks)
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.used = EventConfig("auto_dark_settings_opened", Comparator(EQUAL, 0),
                               360, 360);
     config.trigger = EventConfig("auto_dark_user_education_message_trigger",
@@ -1889,8 +1748,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Up to 6 times (3 weeks)
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.used = EventConfig("auto_dark_settings_opened", Comparator(EQUAL, 0),
                               360, 360);
     config.trigger =
@@ -1909,8 +1768,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("instance_switcher_iph_trigger", Comparator(LESS_THAN, 1),
                     k10YearsInDays, k10YearsInDays);
@@ -1925,8 +1784,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("recent_tabs_iph_trigger", Comparator(LESS_THAN, 1),
                     k10YearsInDays, k10YearsInDays);
@@ -1943,8 +1802,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("read_later_app_menu_bookmark_this_page_iph_trigger",
                     Comparator(EQUAL, 0), 60, 60);
@@ -1961,8 +1820,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("read_later_app_menu_bookmarks_iph_trigger",
                                  Comparator(EQUAL, 0), 60, 60);
     config.used = EventConfig("read_later_bookmark_folder_opened",
@@ -1970,22 +1829,6 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.event_configs.insert(
         EventConfig("read_later_article_saved",
                     Comparator(GREATER_THAN_OR_EQUAL, 1), 60, 60));
-    return config;
-  }
-
-  if (kIPHReadLaterContextMenuFeature.name == feature->name) {
-    // A config that allows the reading list label on the context menu to show
-    // when the context menu "copy" option is clicked.
-    // This will only occur once every 60 days.
-
-    FeatureConfig config;
-    config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
-    config.trigger = EventConfig("read_later_context_menu_tapped_iph_trigger",
-                                 Comparator(EQUAL, 0), 60, 60);
-    config.used = EventConfig("read_later_context_menu_tapped",
-                              Comparator(EQUAL, 0), 60, 60);
     return config;
   }
 
@@ -1997,18 +1840,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.valid = true;
     config.availability = Comparator(GREATER_THAN, 1);
     config.session_rate = Comparator(LESS_THAN, 1);
-    config.used = EventConfig("desktop_site_settings_page_opened",
-                              Comparator(ANY, 0), 360, 360);
+    config.used = EventConfig("desktop_site_default_on_primary_action",
+                              Comparator(EQUAL, 0), 360, 360);
     config.trigger = EventConfig("request_desktop_site_default_on_iph_trigger",
                                  Comparator(LESS_THAN_OR_EQUAL, 1), 360, 360);
     config.event_configs.insert(
         EventConfig("request_desktop_site_default_on_iph_trigger",
                     Comparator(EQUAL, 0), 7, 360));
-    config.event_configs.insert(
-        EventConfig("desktop_site_default_on_primary_action",
-                    Comparator(EQUAL, 0), 360, 360));
-    config.event_configs.insert(EventConfig("desktop_site_default_on_gesture",
-                                            Comparator(ANY, 0), 360, 360));
     return config;
   }
 
@@ -2035,7 +1873,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHPageZoomFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("page_zoom_iph_trigger", Comparator(EQUAL, 0), 1440, 1440);
@@ -2051,7 +1889,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // span of a year.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.used = EventConfig("app_menu_pdf_page_downloaded",
                               Comparator(EQUAL, 0), 360, 360);
@@ -2070,7 +1908,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     config.availability = Comparator(LESS_THAN_OR_EQUAL, 14);
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("restore_tabs_promo_trigger", Comparator(EQUAL, 0), 7, 14);
     config.used =
@@ -2086,7 +1924,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // in 3 years per device.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.used = EventConfig("request_desktop_site_window_setting_iph_shown",
                               Comparator(EQUAL, 0), 1080, 1080);
@@ -2101,7 +1939,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // expanded player.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.used = EventConfig("read_aloud_expanded_player_shown",
                               Comparator(EQUAL, 0), 360, 360);
@@ -2118,7 +1956,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // playback mode.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.used = EventConfig("read_aloud_playback_mode_clicked",
                               Comparator(EQUAL, 0), 360, 360);
@@ -2135,7 +1973,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // when it has been shown less than three times in last 90 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger = EventConfig("autofill_disabled_virtual_card_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
 
@@ -2157,7 +1995,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // in the last 7 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger =
         EventConfig("default_browser_promo_magic_stack_trigger",
                     Comparator(LESS_THAN, 3), k10YearsInDays, k10YearsInDays);
@@ -2173,12 +2011,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // in the last 7 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger =
         EventConfig("default_browser_promo_messages_trigger",
                     Comparator(LESS_THAN, 2), k10YearsInDays, k10YearsInDays);
-    config.used = EventConfig("default_browser_promo_messages_used",
-                              Comparator(ANY, 0), 90, 90);
+    config.used =
+        EventConfig("default_browser_promo_messages_used", kAlwaysTrue, 90, 90);
     config.event_configs.insert(
         EventConfig("default_browser_promo_messages_dismissed",
                     Comparator(EQUAL, 0), k10YearsInDays, k10YearsInDays));
@@ -2193,12 +2031,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // in the last 7 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger =
         EventConfig("default_browser_promo_setting_card_trigger",
                     Comparator(LESS_THAN, 4), k10YearsInDays, k10YearsInDays);
     config.used = EventConfig("default_browser_promo_setting_card_used",
-                              Comparator(ANY, 0), 90, 90);
+                              kAlwaysTrue, 90, 90);
     config.event_configs.insert(
         EventConfig("default_browser_promo_setting_card_dismissed",
                     Comparator(EQUAL, 0), k10YearsInDays, k10YearsInDays));
@@ -2215,7 +2053,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // session.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("autofill_at_memory_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
@@ -2242,13 +2080,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // suggestion.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("autofill_card_info_retrieval_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
     config.used =
         EventConfig("autofill_card_info_retrieval_suggestion_accepted",
-                    Comparator(ANY, 0), 90, 360);
+                    kAlwaysTrue, 90, 360);
 
     // This promo blocks specific promos in the same session.
     config.session_rate_impact.type = SessionRateImpact::Type::EXPLICIT;
@@ -2266,14 +2104,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // snoozed for one day.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger =
         EventConfig("tab_switcher_xr_iph_trigger", Comparator(LESS_THAN, 3),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
-    config.used = EventConfig("tab_switcher_xr_iph_used", Comparator(ANY, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
+    config.used = EventConfig("tab_switcher_xr_iph_used", Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     config.snooze_params.snooze_interval = 1;
     config.snooze_params.max_limit = 3;
 
@@ -2285,14 +2121,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // otherwise it will be snoozed for one day.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.trigger =
         EventConfig("tab_tearing_xr_iph_trigger", Comparator(LESS_THAN, 3),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
-    config.used = EventConfig("tab_tearing_xr_iph_used", Comparator(ANY, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
+    config.used = EventConfig("tab_tearing_xr_iph_used", Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     config.snooze_params.snooze_interval = 1;
     config.snooze_params.max_limit = 3;
 
@@ -2303,17 +2137,15 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // only one time when the user first encounter the feature.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.session_rate_impact.type = SessionRateImpact::Type::ALL;
     config.trigger = EventConfig("keyboard_accessory_loyalty_cards_iph_trigger",
-                                 Comparator(LESS_THAN, 1),
-                                 feature_engagement::kMaxStoragePeriod,
-                                 feature_engagement::kMaxStoragePeriod);
+                                 Comparator(LESS_THAN, 1), kMaxStoragePeriod,
+                                 kMaxStoragePeriod);
     config.used =
         EventConfig("keyboard_accessory_loyalty_cards_autofilled",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
 
     return config;
   }
@@ -2324,7 +2156,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Only as long as the user has never expanded the panel.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("touch_to_search_expansion_trigger",
                                  Comparator(EQUAL, 0), 7, 7);
@@ -2342,8 +2174,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * Three times per year.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.blocked_by.type = BlockedBy::Type::NONE;
 
     // Show max of one time per week.
@@ -2393,6 +2225,30 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
                               Comparator(LESS_THAN, 2), 360, 360);
     return config;
   }
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  // This is enabled on both Desktop and Desktop Android. However, this feature
+  // is auto-configured dynamically by the Feature Engagement service on Desktop
+  // (see
+  // components/feature_engagement/browser/user_data/feature_engagement_tracker.h).
+  // Manual configuration is explicitly bypassed on Desktop (and only done here
+  // on Android) to prevent test failures in
+  // BrowserUserEducationServiceTest.PreventNewHardCodedConfigurations. This
+  // block is scoped strictly to Android where auto-configuration is not
+  // supported by the Feature Engagement tracker.
+  if (kIPHExtensionsPinnedByDefaultFeature.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
+    config.trigger = EventConfig("extensions_pinned_by_default_trigger",
+                                 Comparator(LESS_THAN, 1), 360, 360);
+    config.used = EventConfig("extensions_pinned_by_default_used",
+                              Comparator(EQUAL, 0), 360, 360);
+    return config;
+  }
+#endif
+
 // CONFIGURATION_ANDROID_END
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -2404,14 +2260,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // only once per session. Dismissing it stops it from showing again.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("autofill_credit_card_benefit_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
     config.used =
         EventConfig("autofill_credit_card_benefit_iph_accepted",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -2423,16 +2278,14 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // * if such a suggestion was not already accepted
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("autofill_external_account_profile_suggestion_iph_trigger",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     config.used =
         EventConfig("autofill_external_account_profile_suggestion_accepted",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
 
 #if BUILDFLAG(IS_ANDROID)
     config.event_configs.insert(
@@ -2452,7 +2305,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("autofill_virtual_card_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
@@ -2484,7 +2337,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.session_rate = Comparator(EQUAL, 0);
 #else
     // On desktop, toasts should always be available.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
 #endif
     config.trigger = EventConfig("autofill_virtual_card_cvc_iph_trigger",
                                  Comparator(LESS_THAN, 3), 90, 360);
@@ -2515,24 +2368,22 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // not used lens overlay.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     constexpr char kLensOverlayFeatureTriggerEvent[] =
         "lens_overlay_feature_trigger";
 
     config.trigger =
         EventConfig(kLensOverlayFeatureTriggerEvent, Comparator(LESS_THAN, 2),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     config.event_configs.emplace(kLensOverlayFeatureTriggerEvent,
                                  Comparator(EQUAL, 0), 7, 7);
 
     config.used =
-        EventConfig(feature_engagement::events::kLensOverlayEntrypointUsed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kLensOverlayEntrypointUsed, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     return config;
   }
@@ -2541,16 +2392,15 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // users. This will be triggered a maximum of 2 times.
     std::optional<FeatureConfig> config = FeatureConfig();
     config->valid = true;
-    config->availability = Comparator(ANY, 0);
+    config->availability = kAlwaysAvailable;
     config->session_rate = Comparator(LESS_THAN, 1);
 
     constexpr char kLensOverlayEscapeHatchFeatureTriggerEvent[] =
         "lens_overlay_escape_hatch_feature_trigger";
 
     config->trigger = EventConfig(kLensOverlayEscapeHatchFeatureTriggerEvent,
-                                  Comparator(LESS_THAN, 2),
-                                  feature_engagement::kMaxStoragePeriod,
-                                  feature_engagement::kMaxStoragePeriod);
+                                  Comparator(LESS_THAN, 2), kMaxStoragePeriod,
+                                  kMaxStoragePeriod);
 
     return config;
   }
@@ -2562,28 +2412,23 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // twice.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.used = EventConfig(
-        feature_engagement::events::
-            kIOSContextualPanelPriceInsightsEntrypointUsed,
-        Comparator(LESS_THAN, 1), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+        events::kIOSContextualPanelPriceInsightsEntrypointUsed,
+        Comparator(LESS_THAN, 1), kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig(
-        feature_engagement::events::
-            kIOSContextualPanelPriceInsightsEntrypointExplicitlyDismissed,
-        Comparator(LESS_THAN, 2), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+        events::kIOSContextualPanelPriceInsightsEntrypointExplicitlyDismissed,
+        Comparator(LESS_THAN, 2), kMaxStoragePeriod, kMaxStoragePeriod);
     config.trigger = EventConfig(
         "ios_contextual_panel_price_insights_entrypoint_iph_trigger",
-        Comparator(LESS_THAN, 3), 182, feature_engagement::kMaxStoragePeriod);
+        Comparator(LESS_THAN, 3), 182, kMaxStoragePeriod);
     config.event_configs.insert(EventConfig(
         "ios_contextual_panel_price_insights_entrypoint_iph_trigger",
-        Comparator(LESS_THAN, 1), 1, feature_engagement::kMaxStoragePeriod));
+        Comparator(LESS_THAN, 1), 1, kMaxStoragePeriod));
     config.event_configs.insert(EventConfig(
         "ios_contextual_panel_price_insights_entrypoint_iph_trigger",
-        Comparator(LESS_THAN, 6), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod));
+        Comparator(LESS_THAN, 6), kMaxStoragePeriod, kMaxStoragePeriod));
 
     // This IPH is blocked by the overflow menu's price tracking IPH
     // (kIPHPriceNotificationsWhileBrowsingFeature) if shown in the same
@@ -2613,23 +2458,21 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // configuration is used.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.used = EventConfig(
-        feature_engagement::events::kIOSIPHReaderModeOptionsUsed,
-        Comparator(LESS_THAN, 1), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
-    config.trigger = EventConfig(
-        feature_engagement::events::kIOSIPHReaderModeOptionsTriggered,
-        Comparator(LESS_THAN, 3), 182, feature_engagement::kMaxStoragePeriod);
+    config.used = EventConfig(events::kIOSIPHReaderModeOptionsUsed,
+                              Comparator(LESS_THAN, 1), kMaxStoragePeriod,
+                              kMaxStoragePeriod);
+    config.trigger =
+        EventConfig(events::kIOSIPHReaderModeOptionsTriggered,
+                    Comparator(LESS_THAN, 3), 182, kMaxStoragePeriod);
+    config.event_configs.insert(
+        EventConfig(events::kIOSIPHReaderModeOptionsTriggered,
+                    Comparator(LESS_THAN, 1), 1, kMaxStoragePeriod));
     config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSIPHReaderModeOptionsTriggered,
-        Comparator(LESS_THAN, 1), 1, feature_engagement::kMaxStoragePeriod));
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSIPHReaderModeOptionsTriggered,
-        Comparator(LESS_THAN, 6), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod));
+        events::kIOSIPHReaderModeOptionsTriggered, Comparator(LESS_THAN, 6),
+        kMaxStoragePeriod, kMaxStoragePeriod));
     return config;
   }
 
@@ -2640,12 +2483,12 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // dismiss it, and is blocking/blocked to/by all other IPHs.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.used = EventConfig(feature_engagement::events::
-                                  kIOSContextualPanelSampleModelEntrypointUsed,
-                              Comparator(LESS_THAN, 1), 1, 1);
+    config.used =
+        EventConfig(events::kIOSContextualPanelSampleModelEntrypointUsed,
+                    Comparator(LESS_THAN, 1), 1, 1);
     config.trigger =
         EventConfig("ios_contextual_panel_sample_model_entrypoint_iph_trigger",
                     Comparator(LESS_THAN, 3), 1, 1);
@@ -2662,8 +2505,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // the user interacted with the setting in the past 2 years.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.used =
         EventConfig("default_site_view_used", Comparator(EQUAL, 0), 720, 720);
     config.trigger =
@@ -2682,8 +2525,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("whats_new_trigger", Comparator(LESS_THAN, 1), 30, 360);
     config.used =
@@ -2703,7 +2546,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // rate blocking.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("price_notifications_trigger",
                                  Comparator(LESS_THAN, 3), 730, 730);
@@ -2724,11 +2567,11 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.trigger = EventConfig("blue_dot_promo_overflow_menu_shown",
-                                 Comparator(ANY, 0), 360, 360);
+                                 kAlwaysTrue, 360, 360);
     // Stop showing blue dot promo if overflow menu opened while blue dot was
     // showing at least 3 times.
     config.used = EventConfig("blue_dot_promo_overflow_menu_opened",
@@ -2750,9 +2593,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.event_configs.insert(
         EventConfig(events::kDefaultBrowserPromosGroupTrigger,
                     Comparator(EQUAL, 0), 14, 360));
-    config.event_configs.insert(
-        EventConfig(feature_engagement::events::kChromeOpened,
-                    Comparator(GREATER_THAN_OR_EQUAL, 7), 360, 360));
+    config.event_configs.insert(EventConfig(
+        events::kChromeOpened, Comparator(GREATER_THAN_OR_EQUAL, 7), 360, 360));
 
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
@@ -2769,18 +2611,14 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // The IPH is shown at most once.
     config.trigger =
         EventConfig("iph_feed_swipe_animated_trigger", Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     // The user hasn't scrolled on the NTP while the feed is visible.
-    config.used =
-        EventConfig(feature_engagement::events::kIOSScrolledOnFeed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+    config.used = EventConfig(events::kIOSScrolledOnFeed, Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     // The IPH only shows when user has engaged with the feed in any way.
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSActionOnFeed,
-        Comparator(GREATER_THAN, 0), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod));
+    config.event_configs.insert(
+        EventConfig(events::kIOSActionOnFeed, Comparator(GREATER_THAN, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod));
     return config;
   }
 
@@ -2789,30 +2627,27 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     // The IPH is shown at most once.
     config.trigger =
         EventConfig("iph_feed_swipe_static_trigger", Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     // The user hasn't scrolled on the NTP while the feed is visible.
-    config.used =
-        EventConfig(feature_engagement::events::kIOSScrolledOnFeed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+    config.used = EventConfig(events::kIOSScrolledOnFeed, Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
   if (kIPHiOSHistoryOnOverflowMenuFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     // The user hasn't tapped the history on the overflow menu.
     config.used =
-        EventConfig(feature_engagement::events::kHistoryOnOverflowMenuUsed,
-                    Comparator(EQUAL, 0), k10YearsInDays, k10YearsInDays);
+        EventConfig(events::kHistoryOnOverflowMenuUsed, Comparator(EQUAL, 0),
+                    k10YearsInDays, k10YearsInDays);
     // The IPH is shown at most 1 time a week.
     config.trigger = EventConfig("history_on_overflow_menu_trigger",
                                  Comparator(EQUAL, 0), 7, 7);
@@ -2821,24 +2656,22 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
                                             Comparator(LESS_THAN, 2), 365,
                                             365));
     // The user has opened URL from omnibox > 2 times in the past.
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kOpenUrlFromOmnibox,
-        Comparator(GREATER_THAN, 2), k10YearsInDays, k10YearsInDays));
+    config.event_configs.insert(EventConfig(events::kOpenUrlFromOmnibox,
+                                            Comparator(GREATER_THAN, 2),
+                                            k10YearsInDays, k10YearsInDays));
     return config;
   }
 
   if (kIPHiOSHomepageLensNewBadge.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);  // Available immediately
+    config.availability = kAlwaysAvailable;  // Available immediately
     config.session_rate = Comparator(LESS_THAN, 1);
     config.used = EventConfig(events::kIOSLensButtonUsed, Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     config.trigger =
         EventConfig("ios_homepage_lens_badge_trigger", Comparator(LESS_THAN, 3),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.groups.push_back(kiOSHomepageNewBadgesGroup.name);
     return config;
   }
@@ -2846,17 +2679,31 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHiOSHomepageCustomizationNewBadge.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);  // Available immediately
+    config.availability = kAlwaysAvailable;  // Available immediately
     config.session_rate = Comparator(LESS_THAN, 1);
     config.used =
         EventConfig(events::kHomeCustomizationMenuUsed, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.trigger = EventConfig("ios_homepage_customization_badge_trigger",
-                                 Comparator(LESS_THAN, 3),
-                                 feature_engagement::kMaxStoragePeriod,
-                                 feature_engagement::kMaxStoragePeriod);
+                                 Comparator(LESS_THAN, 3), kMaxStoragePeriod,
+                                 kMaxStoragePeriod);
     config.groups.push_back(kiOSHomepageNewBadgesGroup.name);
+    return config;
+  }
+
+  if (kIPHiOSBackgroundNewBadge.name == feature->name) {
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
+    config.session_rate_impact.type = SessionRateImpact::Type::NONE;
+    config.blocked_by.type = BlockedBy::Type::NONE;
+    config.blocking.type = Blocking::Type::NONE;
+    config.used = EventConfig("ios_background_badge_used", Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
+    config.trigger =
+        EventConfig("ios_background_badge_trigger", Comparator(LESS_THAN, 1),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -2870,18 +2717,16 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
-    config.trigger = EventConfig(
-        feature_engagement::events::kPasswordManagerWidgetPromoTriggered,
-        Comparator(LESS_THAN, 2), 360, 360);
-    config.used =
-        EventConfig(feature_engagement::events::kPasswordManagerWidgetPromoUsed,
-                    Comparator(EQUAL, 0), 360, 360);
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kPasswordManagerWidgetPromoClosed,
-        Comparator(EQUAL, 0), 360, 360));
+    config.trigger = EventConfig(events::kPasswordManagerWidgetPromoTriggered,
+                                 Comparator(LESS_THAN, 2), 360, 360);
+    config.used = EventConfig(events::kPasswordManagerWidgetPromoUsed,
+                              Comparator(EQUAL, 0), 360, 360);
+    config.event_configs.insert(
+        EventConfig(events::kPasswordManagerWidgetPromoClosed,
+                    Comparator(EQUAL, 0), 360, 360));
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
     return config;
@@ -2895,15 +2740,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("lens_keyboard_feature_trigger", Comparator(LESS_THAN, 3),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig("lens_keyboard_used", Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -2911,11 +2754,11 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // The IPH of the pull-to-refresh feature for the current tab.
     return CreateNewUserGestureInProductHelpConfig(
         *feature, /*action_event=*/
-        feature_engagement::events::kIOSMultiGestureRefreshUsed,
+        events::kIOSMultiGestureRefreshUsed,
         /*trigger_event=*/"iph_pull_to_refresh_trigger", /*used_event=*/
-        feature_engagement::events::kIOSPullToRefreshUsed,
+        events::kIOSPullToRefreshUsed,
         /*dismiss_button_tap_event=*/
-        feature_engagement::events::kIOSPullToRefreshIPHDismissButtonTapped);
+        events::kIOSPullToRefreshIPHDismissButtonTapped);
   }
 
   if (kIPHiOSReminderNotificationsOverflowMenuBubbleFeature.name ==
@@ -2923,26 +2766,22 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     // No availability requirement for this feature.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     // No session rate limit for this feature.
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     // Initially, show to users who haven't scheduled a tab reminder yet.
     config.used =
-        EventConfig(feature_engagement::events::kIOSTabReminderScheduled,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSTabReminderScheduled, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     // The Overflow Menu Bubble IPH should not be triggered more than 3 times in
     // total.
     config.trigger = EventConfig(
-        feature_engagement::events::
-            kIOSReminderNotificationsOverflowMenuBubbleIPHTrigger,
-        Comparator(LESS_THAN, 3), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+        events::kIOSReminderNotificationsOverflowMenuBubbleIPHTrigger,
+        Comparator(LESS_THAN, 3), kMaxStoragePeriod, kMaxStoragePeriod);
     // Space out IPH triggers to once per day.
     config.event_configs.insert(EventConfig(
-        feature_engagement::events::
-            kIOSReminderNotificationsOverflowMenuBubbleIPHTrigger,
-        Comparator(EQUAL, 0), 1, feature_engagement::kMaxStoragePeriod));
+        events::kIOSReminderNotificationsOverflowMenuBubbleIPHTrigger,
+        Comparator(EQUAL, 0), 1, kMaxStoragePeriod));
     return config;
   }
 
@@ -2950,20 +2789,17 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     // No availability requirement for this feature.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     // No session rate limit for this feature.
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     // Initially, show to users who haven't interacted with Reading Mode.
-    config.used =
-        EventConfig(feature_engagement::events::kIOSReaderModeUsed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+    config.used = EventConfig(events::kIOSReaderModeUsed, Comparator(EQUAL, 0),
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     // The New Badge IPH should not be triggered more than 3 times
     // in total.
-    config.trigger = EventConfig(
-        feature_engagement::events::kIOSIPHBadgedReaderModeTriggered,
-        Comparator(LESS_THAN, 3), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+    config.trigger = EventConfig(events::kIOSIPHBadgedReaderModeTriggered,
+                                 Comparator(LESS_THAN, 3), kMaxStoragePeriod,
+                                 kMaxStoragePeriod);
     return config;
   }
 
@@ -2972,27 +2808,23 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     FeatureConfig config;
     config.valid = true;
     // No availability requirement for this feature.
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     // No session rate limit for this feature.
-    config.session_rate = Comparator(ANY, 0);
+    config.session_rate = kNoRestrictions;
     // Initially, show to users who haven't tapped the "Set a Reminder" overflow
     // menu action yet.
-    config.used = EventConfig(
-        feature_engagement::events::kIOSOverflowMenuSetTabReminderTapped,
-        Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+    config.used =
+        EventConfig(events::kIOSOverflowMenuSetTabReminderTapped,
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     // The New Badge IPH should not be triggered more than 3 times
     // in total.
     config.trigger = EventConfig(
-        feature_engagement::events::
-            kIOSReminderNotificationsOverflowMenuNewBadgeIPHTrigger,
-        Comparator(LESS_THAN, 3), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+        events::kIOSReminderNotificationsOverflowMenuNewBadgeIPHTrigger,
+        Comparator(LESS_THAN, 3), kMaxStoragePeriod, kMaxStoragePeriod);
     // Don't show if the user has already scheduled a tab reminder.
     config.event_configs.insert(
-        EventConfig(feature_engagement::events::kIOSTabReminderScheduled,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod));
+        EventConfig(events::kIOSTabReminderScheduled, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod));
     return config;
   }
 
@@ -3002,15 +2834,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // settings. Subsequent sign-ins will not trigger it.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger =
         EventConfig("signin_from_settings_trigger", Comparator(LESS_THAN, 1),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig("signin_from_settings_used", Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     config.blocked_by.type = BlockedBy::Type::NONE;
     return config;
   }
@@ -3019,23 +2849,21 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // The IPH of the tab grid swipe feature.
     return CreateNewUserGestureInProductHelpConfig(
         *feature, /*action_event=*/
-        feature_engagement::events::kIOSIncognitoPageControlTapped,
+        events::kIOSIncognitoPageControlTapped,
         /*trigger_event=*/"swipe_left_for_incognito_trigger", /*used_event=*/
-        feature_engagement::events::
-            kIOSSwipeRightForIncognitoUsed, /*dismiss_button_tap_event=*/
-        feature_engagement::events::
-            kIOSSwipeRightForIncognitoIPHDismissButtonTapped);
+        events::kIOSSwipeRightForIncognitoUsed, /*dismiss_button_tap_event=*/
+        events::kIOSSwipeRightForIncognitoIPHDismissButtonTapped);
   }
 
   if (kIPHiOSSwipeBackForwardFeature.name == feature->name) {
     // The IPH of the swipe back/forward feature.
     return CreateNewUserGestureInProductHelpConfig(
         *feature, /*action_event=*/
-        feature_engagement::events::kIOSBackForwardButtonTapped,
+        events::kIOSBackForwardButtonTapped,
         /*trigger_event=*/"swipe_back_forward_trigger", /*used_event=*/
-        feature_engagement::events::kIOSSwipeBackForwardUsed,
+        events::kIOSSwipeBackForwardUsed,
         /*dismiss_button_tap_event=*/
-        feature_engagement::events::kIOSSwipeBackForwardIPHDismissButtonTapped,
+        events::kIOSSwipeBackForwardIPHDismissButtonTapped,
         /*first_run_recency_in_days=*/60);
   }
 
@@ -3043,65 +2871,60 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // The IPH of the swipe toolbar to go to adjacent tab feature.
     return CreateNewUserGestureInProductHelpConfig(
         *feature, /*action_event=*/
-        feature_engagement::events::kIOSTabGridAdjacentTabTapped,
+        events::kIOSTabGridAdjacentTabTapped,
         /*trigger_event=*/"swipe_toolbar_to_change_tab_trigger", /*used_event=*/
-        feature_engagement::events::kIOSSwipeToolbarToChangeTabUsed,
+        events::kIOSSwipeToolbarToChangeTabUsed,
         /*dismiss_button_tap_event=*/
-        feature_engagement::events::
-            kIOSSwipeToolbarToChangeTabIPHDismissButtonTapped,
+        events::kIOSSwipeToolbarToChangeTabIPHDismissButtonTapped,
         /*first_run_recency_in_days=*/60);
   }
 
   if (kIPHiOSOverflowMenuCustomizationFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
-    config.used = EventConfig(
-        feature_engagement::events::kIOSOverflowMenuCustomizationUsed,
-        Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod);
+    config.used =
+        EventConfig(events::kIOSOverflowMenuCustomizationUsed,
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     config.trigger =
         EventConfig("overflow_menu_customization_trigger", Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSOverflowMenuOffscreenItemUsed,
-        Comparator(GREATER_THAN_OR_EQUAL, 2),
-        feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod));
+                    kMaxStoragePeriod, kMaxStoragePeriod);
+    config.event_configs.insert(
+        EventConfig(events::kIOSOverflowMenuOffscreenItemUsed,
+                    Comparator(GREATER_THAN_OR_EQUAL, 2), kMaxStoragePeriod,
+                    kMaxStoragePeriod));
     return config;
   }
 
   if (kIPHiOSPageInfoRevampFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.trigger = EventConfig("IPH_iOSPageInfoRevamp_trigger",
                                  Comparator(LESS_THAN_OR_EQUAL, 3), 365, 365);
     config.used =
-        EventConfig("IPH_iOSPageInfoRevamp_used", Comparator(ANY, 0), 365, 365);
+        EventConfig("IPH_iOSPageInfoRevamp_used", kAlwaysTrue, 365, 365);
     return config;
   }
 
   if (kIPHiOSInlineEnhancedSafeBrowsingPromoFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(LESS_THAN, 1);
     config.trigger = EventConfig("inline_enhanced_safe_browsing_promo_trigger",
                                  Comparator(LESS_THAN_OR_EQUAL, 10), 360, 360);
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kEnhancedSafeBrowsingPromoCriterionMet,
-        Comparator(GREATER_THAN_OR_EQUAL, 1), 7, 360));
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kInlineEnhancedSafeBrowsingPromoClosed,
-        Comparator(EQUAL, 0), 360, 360));
+    config.event_configs.insert(
+        EventConfig(events::kEnhancedSafeBrowsingPromoCriterionMet,
+                    Comparator(GREATER_THAN_OR_EQUAL, 1), 7, 360));
+    config.event_configs.insert(
+        EventConfig(events::kInlineEnhancedSafeBrowsingPromoClosed,
+                    Comparator(EQUAL, 0), 360, 360));
     config.used =
         EventConfig("inline_enhanced_safe_browsing_promo_used",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
     return config;
@@ -3116,7 +2939,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHDiscoverFeedHeaderFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger = EventConfig("discover_feed_header_menu_iph_triggered",
                                  Comparator(EQUAL, 0), 365, 365);
@@ -3128,36 +2951,31 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHHomeCustomizationMenuFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("home_customization_menu_iph_triggered",
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     config.used =
-        EventConfig(feature_engagement::events::kHomeCustomizationMenuUsed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kHomeCustomizationMenuUsed, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
   if (kIPHiOSDownloadAutoDeletionFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.trigger =
         EventConfig("download_auto_deletion_iph_trigger", Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSDownloadAutoDeletionIPHCriterionMet,
-        Comparator(GREATER_THAN_OR_EQUAL, 1), 60, 360));
-    config.used =
-        EventConfig("download_auto_deletion_iph_used", Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
+    config.event_configs.insert(
+        EventConfig(events::kIOSDownloadAutoDeletionIPHCriterionMet,
+                    Comparator(GREATER_THAN_OR_EQUAL, 1), 60, 360));
+    config.used = EventConfig("download_auto_deletion_iph_used", kAlwaysTrue,
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
     return config;
@@ -3169,8 +2987,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // will stop triggering once the user opens Settings via the overflow menu.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     constexpr char kSettingsInOverflowTriggerEvent[] =
         "settings_in_overflow_trigger";
@@ -3178,16 +2996,14 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Show at most 2 times total.
     config.trigger =
         EventConfig(kSettingsInOverflowTriggerEvent, Comparator(LESS_THAN, 2),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     // Show at most once per day.
     config.event_configs.emplace(kSettingsInOverflowTriggerEvent,
                                  Comparator(EQUAL, 0), 1, 1);
     // Stop showing once the user opens settings via the overflow menu.
     config.used =
         EventConfig(events::kSettingsOnOverflowMenuUsed, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     return config;
   }
@@ -3198,8 +3014,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // will only triggered once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     constexpr char kSwitchAccountsWithAccountParticleTrigger[] =
         "switch_accounts_with_account_particle_trigger";
@@ -3207,8 +3023,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Show only once.
     config.trigger =
         EventConfig(kSwitchAccountsWithAccountParticleTrigger,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
 
     return config;
   }
@@ -3217,8 +3032,8 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Show the promo only once when the conditions are met.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     // This promo blocks the Gemini Image Remix IPH in the same session.
     config.session_rate_impact.type = SessionRateImpact::Type::EXPLICIT;
@@ -3229,13 +3044,11 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     config.blocking.type = Blocking::Type::NONE;
 
     config.trigger =
-        EventConfig(feature_engagement::events::kIOSPageActionMenuIPHTrigger,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSPageActionMenuIPHTrigger, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used =
-        EventConfig(feature_engagement::events::kIOSPageActionMenuIPHUsed,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSPageActionMenuIPHUsed, Comparator(EQUAL, 0),
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -3247,32 +3060,31 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // last 3 days.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
 
-    config.trigger = EventConfig("gemini_external_app_store_event_trigger",
-                                 Comparator(LESS_THAN, 1), 40,
-                                 feature_engagement::kMaxStoragePeriod);
+    config.trigger =
+        EventConfig("gemini_external_app_store_event_trigger",
+                    Comparator(LESS_THAN, 1), 40, kMaxStoragePeriod);
     config.used =
-        EventConfig("gemini_external_app_store_event_used", Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSPageActionMenuIPHTrigger,
-        Comparator(EQUAL, 0), 3, feature_engagement::kMaxStoragePeriod));
-    config.event_configs.insert(EventConfig(
-        feature_engagement::events::kIOSGeminiImageRemixIPHTrigger,
-        Comparator(EQUAL, 0), 3, feature_engagement::kMaxStoragePeriod));
+        EventConfig("gemini_external_app_store_event_used", kAlwaysTrue,
+                    kMaxStoragePeriod, kMaxStoragePeriod);
+    config.event_configs.insert(
+        EventConfig(events::kIOSPageActionMenuIPHTrigger, Comparator(EQUAL, 0),
+                    3, kMaxStoragePeriod));
+    config.event_configs.insert(
+        EventConfig(events::kIOSGeminiImageRemixIPHTrigger,
+                    Comparator(EQUAL, 0), 3, kMaxStoragePeriod));
     return config;
   }
 
   if (kIPHiOSAIHubNewBadge.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     // This promo impacts/blocks the Gemini Image Remix IPH in the same session.
     config.session_rate_impact.type = SessionRateImpact::Type::EXPLICIT;
@@ -3291,28 +3103,26 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Feature should show as long as the AI Hub was never used.
     config.used =
         EventConfig(events::kIOSAIHubNewBadgeUsed, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     // Should trigger no matter how many impressions there are.
     config.trigger =
-        EventConfig(events::kIOSAIHubNewBadgeTriggered, Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSAIHubNewBadgeTriggered, kAlwaysTrue,
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     // This feature should show for 2 weeks after the client was first
     // considered eligible for the AI Hub.
-    config.event_configs.insert(
-        EventConfig(events::kIOSGeminiEligiblity, Comparator(EQUAL, 1), 14,
-                    feature_engagement::kMaxStoragePeriod));
+    config.event_configs.insert(EventConfig(events::kIOSGeminiEligiblity,
+                                            Comparator(EQUAL, 1), 14,
+                                            kMaxStoragePeriod));
     return config;
   }
 
   if (kIPHiOSGeminiContextualCueChip.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     // This badge showing does not affect the session count for other IPHs.
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
@@ -3321,22 +3131,19 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
     // Feature should show no matter how many times the chip was used.
     config.used =
-        EventConfig(events::kIOSGeminiContextualCueChipUsed, Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSGeminiContextualCueChipUsed, kAlwaysTrue,
+                    kMaxStoragePeriod, kMaxStoragePeriod);
 
     // Should trigger a maximum of 3 times in one day.
-    config.trigger =
-        EventConfig(events::kIOSGeminiContextualCueChipTriggered,
-                    Comparator(LESS_THAN_OR_EQUAL, 3), /*window=*/1,
-                    feature_engagement::kMaxStoragePeriod);
+    config.trigger = EventConfig(events::kIOSGeminiContextualCueChipTriggered,
+                                 Comparator(LESS_THAN_OR_EQUAL, 3),
+                                 /*window=*/1, kMaxStoragePeriod);
 
     if (base::FeatureList::IsEnabled(kIPHiOSGeminiFullscreenPromoFeature)) {
       // Should show if fullscreen promo was triggered once.
       config.event_configs.insert(EventConfig(
           events::kIOSGeminiFullscreenPromoTriggered,
-          Comparator(GREATER_THAN, 0), feature_engagement::kMaxStoragePeriod,
-          feature_engagement::kMaxStoragePeriod));
+          Comparator(GREATER_THAN, 0), kMaxStoragePeriod, kMaxStoragePeriod));
     }
 
     return config;
@@ -3350,43 +3157,37 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // Show promo only to users that are not recent.
     config.event_configs.insert(EventConfig(
         events::kIOSFirstRunComplete, Comparator(GREATER_THAN_OR_EQUAL, 1),
-        feature_engagement::kMaxStoragePeriod,
-        feature_engagement::kMaxStoragePeriod));
-    config.event_configs.insert(
-        EventConfig(events::kIOSFirstRunComplete, Comparator(EQUAL, 0), 1,
-                    feature_engagement::kMaxStoragePeriod));
+        kMaxStoragePeriod, kMaxStoragePeriod));
+    config.event_configs.insert(EventConfig(events::kIOSFirstRunComplete,
+                                            Comparator(EQUAL, 0), 1,
+                                            kMaxStoragePeriod));
     // Show promo only if user has never started the Gemini flow before.
     config.used =
         EventConfig(events::kIOSGeminiFlowStartedNonPromo, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     // The promo should only be shown once.
     config.trigger =
         EventConfig(events::kIOSGeminiFullscreenPromoTriggered,
-                    Comparator(EQUAL, 0), feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    Comparator(EQUAL, 0), kMaxStoragePeriod, kMaxStoragePeriod);
     // Show promo only if user never give consent.
     config.event_configs.insert(
         EventConfig(events::kIOSGeminiConsentGiven, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod));
+                    kMaxStoragePeriod, kMaxStoragePeriod));
     return config;
   }
 
   if (kIPHiOSGeminiWhatCanGeminiDo.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     // Limit showing the suggestion to less than 5 times.
     config.trigger = EventConfig(events::kIOSGeminiWhatCanGeminiDoTriggered,
-                                 Comparator(LESS_THAN, 5),
-                                 feature_engagement::kMaxStoragePeriod,
-                                 feature_engagement::kMaxStoragePeriod);
+                                 Comparator(LESS_THAN, 5), kMaxStoragePeriod,
+                                 kMaxStoragePeriod);
     config.used =
-        EventConfig(events::kIOSGeminiWhatCanGeminiDoTapped, Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSGeminiWhatCanGeminiDoTapped, kAlwaysTrue,
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -3395,7 +3196,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // seen another Gemini-related IPH.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.storage_type = StorageType::DEVICE;
     config.trigger = EventConfig(events::kIOSGeminiImageRemixIPHTrigger,
@@ -3416,59 +3217,53 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
   if (kIPHiOSGeminiLiveNewBadgeFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
 
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
 
     config.trigger =
-        EventConfig(events::kIOSGeminiLiveNewBadgeTriggered, Comparator(ANY, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+        EventConfig(events::kIOSGeminiLiveNewBadgeTriggered, kAlwaysTrue,
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig(events::kIOSGeminiLiveUsed, Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
 
     // After the user has seen the Live 1st-time IPH (at least 1 time in last 14
     // days).
-    config.event_configs.insert(
-        EventConfig(events::kIOSGeminiLiveIPHTriggered,
-                    Comparator(GREATER_THAN_OR_EQUAL, 1), 14,
-                    feature_engagement::kMaxStoragePeriod));
+    config.event_configs.insert(EventConfig(
+        events::kIOSGeminiLiveIPHTriggered,
+        Comparator(GREATER_THAN_OR_EQUAL, 1), 14, kMaxStoragePeriod));
     // Show the "new" badge the next day (0 times today).
-    config.event_configs.insert(
-        EventConfig(events::kIOSGeminiLiveIPHTriggered, Comparator(EQUAL, 0), 1,
-                    feature_engagement::kMaxStoragePeriod));
+    config.event_configs.insert(EventConfig(events::kIOSGeminiLiveIPHTriggered,
+                                            Comparator(EQUAL, 0), 1,
+                                            kMaxStoragePeriod));
     return config;
   }
 
   if (kIPHiOSGeminiLiveIPHFeature.name == feature->name) {
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
 
     config.trigger =
         EventConfig(events::kIOSGeminiLiveIPHTriggered, Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig(events::kIOSGeminiLiveUsed, Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
 
     // Seen Gemini Image Remix (Nano Banana) IPH at least once in the past.
     config.event_configs.insert(
         EventConfig(events::kIOSGeminiImageRemixIPHTrigger,
-                    Comparator(GREATER_THAN_OR_EQUAL, 1),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod));
+                    Comparator(GREATER_THAN_OR_EQUAL, 1), kMaxStoragePeriod,
+                    kMaxStoragePeriod));
     // After 3 days since they've seen Gemini Image Remix IPH (0 times in the
     // last 3 days).
-    config.event_configs.insert(EventConfig(
-        events::kIOSGeminiImageRemixIPHTrigger, Comparator(EQUAL, 0), 3,
-        feature_engagement::kMaxStoragePeriod));
+    config.event_configs.insert(
+        EventConfig(events::kIOSGeminiImageRemixIPHTrigger,
+                    Comparator(EQUAL, 0), 3, kMaxStoragePeriod));
     return config;
   }
 
@@ -3477,15 +3272,13 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // has not pinned any site to the most visited tile.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("ios_pin_mvt_site_triggered", Comparator(EQUAL, 0),
-                    feature_engagement::kMaxStoragePeriod,
-                    feature_engagement::kMaxStoragePeriod);
+                    kMaxStoragePeriod, kMaxStoragePeriod);
     config.used = EventConfig(events::kIOSPinMVTSiteUsed, Comparator(EQUAL, 0),
-                              feature_engagement::kMaxStoragePeriod,
-                              feature_engagement::kMaxStoragePeriod);
+                              kMaxStoragePeriod, kMaxStoragePeriod);
     return config;
   }
 
@@ -3496,18 +3289,18 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // A config that allows the ChromeOS Ash Launcher search IPH to be shown.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
-    config.session_rate = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
+    config.session_rate = kNoRestrictions;
     config.session_rate_impact.type = SessionRateImpact::Type::NONE;
     config.blocked_by.type = BlockedBy::Type::NONE;
     config.blocking.type = Blocking::Type::NONE;
 
     // Can be shown any time until the `assistant_click` event is recorded.
     config.trigger =
-        EventConfig("IPH_LauncherSearchHelpUi_trigger", Comparator(ANY, 0),
+        EventConfig("IPH_LauncherSearchHelpUi_trigger", kAlwaysTrue,
                     kMaxStoragePeriod, kMaxStoragePeriod);
     config.used =
-        EventConfig("IPH_LauncherSearchHelpUi_chip_click", Comparator(ANY, 0),
+        EventConfig("IPH_LauncherSearchHelpUi_chip_click", kAlwaysTrue,
                     kMaxStoragePeriod, kMaxStoragePeriod);
     config.event_configs.insert(EventConfig(
         "IPH_LauncherSearchHelpUi_assistant_click", Comparator(EQUAL, 0),
@@ -3518,12 +3311,30 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
 
 #if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 
+  if (kIPHSendTabToSelfOmnibox.name == feature->name) {
+    // A config that allows the Send Tab to Self Omnibox IPH to be shown once
+    // per week, up to 3 times per year, unless the user actually taps the
+    // "Send to your device" option in the omnibox long-press menu.
+    FeatureConfig config;
+    config.valid = true;
+    config.availability = kAlwaysAvailable;
+    config.session_rate = Comparator(EQUAL, 0);
+    config.trigger = EventConfig("send_tab_to_self_omnibox_iph_triggered",
+                                 Comparator(LESS_THAN, 3), 360, 360);
+    config.event_configs.insert(
+        EventConfig("send_tab_to_self_omnibox_iph_triggered",
+                    Comparator(EQUAL, 0), 7, 360));
+    config.used = EventConfig(events::kSendTabToSelfOmniboxUsed,
+                              Comparator(EQUAL, 0), 360, 360);
+    return config;
+  }
+
   if (kIPHAutofillHomeWorkProfileSuggestionFeature.name == feature->name) {
     // Allows an IPH for showing the home and work address suggestion. This will
     // only be shown once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("home_work_address_create_suggestion_feature_trigger",
@@ -3540,7 +3351,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // This will only be shown once.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("account_name_email_create_suggestion_feature_trigger",
@@ -3557,7 +3368,7 @@ std::optional<FeatureConfig> GetClientSideFeatureConfig(
     // comes from Google Wallet.
     FeatureConfig config;
     config.valid = true;
-    config.availability = Comparator(ANY, 0);
+    config.availability = kAlwaysAvailable;
     config.session_rate = Comparator(EQUAL, 0);
     config.trigger =
         EventConfig("autofill_ai_valuables_feature_trigger",

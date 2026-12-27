@@ -161,7 +161,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Android.WarningBypassDialog.Events"
-    enum="AndroidDownloadWarningBypassDialogEvent" expires_after="2026-11-30">
+    enum="AndroidDownloadWarningBypassDialogEvent" expires_after="2027-02-07">
   <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -172,13 +172,15 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.ApiFunctions" enum="DownloadFunctions"
-    expires_after="2026-07-05">
+    expires_after="2027-01-05">
   <owner>dtrainor@chromium.org</owner>
   <owner>xinghuilu@chromium.org</owner>
+  <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     Downloads extension API function calls. Warning: this histogram was expired
-    from 2020-03-08 to 2022-08-02; data may be missing.
+    from 2020-03-08 to 2022-08-02 and 2026-07-05 to 2026-08-04; data may be
+    missing.
   </summary>
 </histogram>
 
@@ -196,7 +198,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.BandwidthOverallBytesPerSecond2" units="bytes/second"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>qinmin@chromium.org</owner>
   <summary>
     Overall bandwidth seen for a completed download. This includes all file
@@ -290,8 +292,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.ContextMenuAction" enum="DownloadUiContextMenuAction"
-    expires_after="2026-10-15">
+    expires_after="2027-04-15">
   <owner>xinghuilu@chromium.org</owner>
+  <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     This histogram is used to record the different actions and events associated
@@ -304,7 +307,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Counts.{ParallelizableDownload}"
-    enum="DownloadCountType" expires_after="2027-01-10">
+    enum="DownloadCountType" expires_after="2027-03-14">
   <owner>shaktisahu@chromium.org</owner>
   <owner>yawfrempong@google.com</owner>
   <owner>clank-downloads@google.com</owner>
@@ -324,7 +327,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.DangerousDialog.Events"
-    enum="DangerousDownloadDialogEvent" expires_after="2027-01-03">
+    enum="DangerousDownloadDialogEvent" expires_after="2027-03-07">
   <owner>qinmin@chromium.org</owner>
   <summary>
     Records user interactions with the dangerous download dialog on Android.
@@ -359,7 +362,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="Download.DownloadDangerPrompt.{DownloadDangerTypeString}.{Action}"
-    enum="SBClientDownloadExtensions" expires_after="2027-01-03">
+    enum="SBClientDownloadExtensions" expires_after="2027-03-07">
   <owner>vakh@chromium.org</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -391,13 +394,67 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.DuplicatePdfDownloadTriggered"
-    enum="BooleanOpenInline" expires_after="2026-12-27">
+    enum="BooleanOpenInline" expires_after="2027-02-28">
   <owner>qinmin@chromium.org</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
     Records whether a download is a duplicate when user triggers a pdf download.
     This is logged when the download starts, and is only recorded on Android.
     The value logs whether the pdf will be opened inline.
+  </summary>
+</histogram>
+
+<histogram name="Download.History.DownloadCount" units="downloads"
+    expires_after="2027-09-24">
+  <owner>fdoray@chromium.org</owner>
+  <owner>qinmin@chromium.org</owner>
+  <owner>chrome-downloads@google.com</owner>
+  <summary>
+    Records the number of download history rows received when loading download
+    history for a profile (in DownloadHistory::LoadHistoryDownloads). Used to
+    detect if some users have an egregious number of downloads, and evaluate
+    whether cleanup methods added later (e.g. clean up older than 90 days) work.
+  </summary>
+</histogram>
+
+<histogram name="Download.History.LoadedInSession" enum="BooleanLoaded"
+    expires_after="2027-03-18">
+  <owner>qinmin@chromium.org</owner>
+  <owner>chrome-downloads@google.com</owner>
+  <summary>
+    Records whether download history was loaded during a non-incognito profile
+    session. Logged once per profile when DownloadCoreService shuts down.
+  </summary>
+</histogram>
+
+<histogram name="Download.History.LoadLatency" units="ms"
+    expires_after="2027-03-18">
+  <owner>qinmin@chromium.org</owner>
+  <owner>chrome-downloads@google.com</owner>
+  <summary>
+    Records the latency from when DownloadHistory is constructed (initiating the
+    history DB query) to when all history download items have been created in
+    DownloadManager and observers are notified.
+  </summary>
+</histogram>
+
+<histogram name="Download.History.LoadTrigger"
+    enum="DownloadHistoryLoadTrigger" expires_after="2027-03-18">
+  <owner>qinmin@chromium.org</owner>
+  <owner>chrome-downloads@google.com</owner>
+  <summary>
+    Records the first trigger that initiates loading DownloadHistory for a
+    non-incognito profile. Logged once when DownloadHistory is constructed.
+  </summary>
+</histogram>
+
+<histogram name="Download.History.TimeToFirstLoad" units="ms"
+    expires_after="2027-03-18">
+  <owner>qinmin@chromium.org</owner>
+  <owner>chrome-downloads@google.com</owner>
+  <summary>
+    Records the time elapsed from DownloadCoreService creation to when
+    DownloadHistory is first initialized for a non-incognito profile.
   </summary>
 </histogram>
 
@@ -721,7 +778,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Memory.UrlChainLength.{Location}" units="count"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -732,7 +789,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Memory.UrlChainSizeKb.{Location}" units="KB"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>fdoray@chromium.org</owner>
   <owner>catan-team@chromium.org</owner>
   <summary>
@@ -751,7 +808,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.NonDangerousDialog.Events"
-    enum="DangerousDownloadDialogEvent" expires_after="2026-12-05">
+    enum="DangerousDownloadDialogEvent" expires_after="2027-02-07">
   <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
@@ -845,7 +902,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Progress.InfoBar.Shown"
-    enum="DownloadInfoBar.ShownState" expires_after="2026-12-05">
+    enum="DownloadInfoBar.ShownState" expires_after="2027-02-07">
   <owner>yawfrempong@google.com</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
@@ -1154,7 +1211,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Start.ContentType" enum="DownloadContentType"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>shaktisahu@chromium.org</owner>
   <owner>drubery@chromium.org</owner>
   <summary>
@@ -1189,7 +1246,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.Start.ContentType.{TransientType}"
-    enum="DownloadContentType" expires_after="2027-01-03">
+    enum="DownloadContentType" expires_after="2027-03-07">
   <owner>qinmin@chromium.org</owner>
   <owner>clank-downloads@google.com</owner>
   <summary>
@@ -1225,8 +1282,8 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.UserValidatedDangerousDownload.DownloadsPage"
-    enum="DownloadItem.DangerType" expires_after="2026-08-30">
-  <owner>chlily@chromium.org</owner>
+    enum="DownloadItem.DangerType" expires_after="2027-03-02">
+  <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     User chose to save a download which was marked dangerous or suspicious from
@@ -1258,8 +1315,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.WarningData.AddWarningActionEventOutcome2"
-    enum="DownloadAddWarningActionEventOutcome" expires_after="2026-10-15">
+    enum="DownloadAddWarningActionEventOutcome" expires_after="2027-04-15">
   <owner>xinghuilu@chromium.org</owner>
+  <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     Records whether a download warning action event was sent, or if not, then
@@ -1269,8 +1327,9 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="Download.WarningData.SurfaceWithoutWarningShown"
-    enum="DownloadWarningSurface" expires_after="2026-10-15">
+    enum="DownloadWarningSurface" expires_after="2027-04-15">
   <owner>xinghuilu@chromium.org</owner>
+  <owner>yawfrempong@google.com</owner>
   <owner>chrome-counter-abuse-alerts@google.com</owner>
   <summary>
     Records the warning surface that does not have a warning shown event logged

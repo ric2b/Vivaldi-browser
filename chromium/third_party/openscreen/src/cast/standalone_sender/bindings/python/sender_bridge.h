@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "platform/base/ip_address.h"
+#include "util/raw_ptr.h"
 #include "util/thread_annotations.h"
 
 namespace openscreen {
@@ -41,8 +42,8 @@ class CastSenderBridge {
   // `file_path`: Absolute local path to the video container.
   // `remote_transport_id`: Destination receiver transport ID. When non-empty,
   //                        bypasses receiver app LAUNCH and routes directly.
-  // `session_id`: Pre-launched receiver app session ID. Used for clean STOP.
-  // `codec_name`: Supported video encoder codec string.
+  // `codec_name`: Supported video encoder codec string (e.g. vp8, vp9, av1,
+  //               h264, hevc).
   // `max_bitrate`: Peak aggregate bitrate (audio + video) across RTP streams.
   // `should_include_audio`: If false, negotiates a video-only mirroring
   // session.
@@ -77,7 +78,7 @@ class CastSenderBridge {
   int port_;
   std::string cert_path_;
   std::mutex mutex_;
-  TaskRunner* const task_runner_;
+  const raw_ptr<TaskRunner> task_runner_;
   std::unique_ptr<LoopingFileCastAgent> cast_agent_ OSP_GUARDED_BY(mutex_);
 };
 

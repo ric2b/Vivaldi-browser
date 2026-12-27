@@ -53,12 +53,13 @@ import * as RequestLinkIcon from '../../ui/components/request_link_icon/request_
 import {createIcon, Icon} from '../../ui/kit/kit.js';
 import * as DataGrid from '../../ui/legacy/components/data_grid/data_grid.js';
 import * as ObjectUI from '../../ui/legacy/components/object_ui/object_ui.js';
-// eslint-disable-next-line @devtools/es-modules-import
 import objectValueStyles from '../../ui/legacy/components/object_ui/objectValue.css.js';
 import * as Components from '../../ui/legacy/components/utils/utils.js';
 import * as UI from '../../ui/legacy/legacy.js';
-import {type LitTemplate, nothing, render} from '../../ui/lit/lit.js';
+import {html, type LitTemplate, nothing, render} from '../../ui/lit/lit.js';
+import * as Settings from '../../ui/settings/settings.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
+import * as Elements from '../elements/elements.js';
 
 import {format, updateStyle} from './ConsoleFormat.js';
 import {ConsoleInsightTeaser} from './ConsoleInsightTeaser.js';
@@ -105,7 +106,7 @@ const UIStrings = {
   /**
    * @description Note title in Console view message of the Console panel.
    */
-  thisValueWillNotBeCollectedUntil: 'This value won’t be collected until console is cleared.',
+  thisValueWillNotBeCollectedUntil: 'This value won’t be collected until console is cleared',
   /**
    * @description Note title in Console view message of the Console panel.
    */
@@ -113,7 +114,7 @@ const UIStrings = {
   /**
    * @description Note title in Console view message of the Console panel.
    */
-  functionWasResolvedFromBound: 'Function was resolved from bound function.',
+  functionWasResolvedFromBound: 'Function was resolved from bound function',
   /**
    * @description Shown in the Console panel when an exception is thrown when trying to access a
    * property on an object. Should be translated.
@@ -237,6 +238,14 @@ const UIStrings = {
    * @description Submenu item to copy table as CSV.
    */
   copyAsCsv: 'Copy as CSV',
+  /**
+   * @description Text to expand something recursively
+   */
+  expandRecursively: 'Expand recursively',
+  /**
+   * @description Text to collapse children of a parent group
+   */
+  collapseChildren: 'Collapse children',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/console/ConsoleViewMessage.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -278,7 +287,7 @@ const hoverButtonObserver = new IntersectionObserver(results => {
   }
 });
 
-function appendOrShow(parent: Element, child: DocumentFragment|UI.Widget.Widget): void {
+function appendOrShow(parent: Element, child: DocumentFragment|UI.Widget.AnyWidget|HTMLElement): void {
   if (child instanceof UI.Widget.Widget) {
     child.show(parent, null, /* suppressOprhanWidgetError=*/ true);
   } else {
@@ -296,6 +305,8 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     element: HTMLElement,
     forceSelect: () => void,
   }>;
+  // Trees rendering logged DOM nodes; they follow the message visibility.
+  private readonly domTreeWidgets: Elements.DOMTreeWidget.DOMTreeWidget[] = [];
   private readonly messageResized:
       (arg0: Common.EventTarget.EventTargetEvent<HTMLElement|UI.TreeOutline.TreeElement>) => void;
   // The wrapper that contains consoleRowWrapper and other elements in a column.
@@ -389,6 +400,9 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
 
   wasShown(): void {
     this.isVisibleInternal = true;
+    for (const domTree of this.domTreeWidgets) {
+      domTree.wasShown();
+    }
   }
 
   onResize(): void {
@@ -397,6 +411,9 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
   willHide(): void {
     this.isVisibleInternal = false;
     this.cachedHeight = this.element().offsetHeight;
+    for (const domTree of this.domTreeWidgets) {
+      domTree.willHide();
+    }
   }
 
   isVisible(): boolean {
@@ -433,7 +450,7 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
         case Protocol.Runtime.ConsoleAPICalledEventType.Clear:
           messageElement = document.createElement('span');
           messageElement.classList.add('console-info');
-          if (Common.Settings.Settings.instance().moduleSetting('preserve-console-log').get()) {
+          if (Common.Settings.Settings.instance().resolve(SDK.SDKSettings.preserveConsoleLogSettingDescriptor).get()) {
             messageElement.textContent = i18nString(UIStrings.consoleclearWasPreventedDueTo);
           } else {
             messageElement.textContent = i18nString(UIStrings.consoleWasCleared);
@@ -627,6 +644,19 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
       UI.UIUtils.createTextChild(anchorWrapperElement, ' ');
       return anchorWrapperElement;
     }
+
+    // No source location anchor exists, but there may still be affected resource links to display.
+    const affectedResourceElements = this.createAffectedResourceLinks();
+    if (affectedResourceElements.length) {
+      const anchorWrapperElement = document.createElement('span');
+      anchorWrapperElement.classList.add('console-message-anchor');
+      for (const element of affectedResourceElements) {
+        anchorWrapperElement.append(element);
+      }
+      UI.UIUtils.createTextChild(anchorWrapperElement, ' ');
+      return anchorWrapperElement;
+    }
+
     return null;
   }
 
@@ -665,7 +695,9 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
 
     clickableElement.addEventListener('click', toggleStackTrace, false);
     if (this.message.type === Protocol.Runtime.ConsoleAPICalledEventType.Trace &&
-        Common.Settings.Settings.instance().moduleSetting('console-trace-expand').get()) {
+        Common.Settings.Settings.instance()
+            .resolve(Settings.ConsoleSettings.consoleTraceExpandSettingDescriptor)
+            .get()) {
       this.expandTrace(true);
     }
 
@@ -770,7 +802,7 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
       if (shouldFormatMessage && parameters[i].type === 'string') {
         appendOrShow(formattedResult, this.linkifyStringAsFragment(parameters[i].description || ''));
       } else {
-        formattedResult.appendChild(this.formatParameter(parameters[i], false, true));
+        appendOrShow(formattedResult, this.formatParameter(parameters[i], false, true));
       }
       if (i < parameters.length - 1) {
         UI.UIUtils.createTextChild(formattedResult, ' ');
@@ -779,10 +811,12 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     return formattedResult;
   }
 
-  protected formatParameter(
-      output: SDK.RemoteObject.RemoteObject, forceObjectFormat?: boolean, includePreview?: boolean): HTMLElement {
+  protected formatParameter(output: SDK.RemoteObject.RemoteObject, forceObjectFormat?: boolean,
+                            includePreview?: boolean): HTMLElement|UI.Widget.AnyWidget {
     if (output.customPreview()) {
-      return new ObjectUI.CustomPreviewComponent.CustomPreviewComponent(output).element as HTMLElement;
+      const component = new ObjectUI.CustomPreviewComponent.CustomPreviewComponent();
+      component.object = output;
+      return component;
     }
 
     const outputType = forceObjectFormat ? 'object' : (output.subtype || output.type);
@@ -867,22 +901,28 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
 
   private formatParameterAsObject(obj: SDK.RemoteObject.RemoteObject, includePreview?: boolean): HTMLElement {
     const titleElement = document.createElement('span');
+    titleElement.tabIndex = -1;
     titleElement.classList.add('console-object');
     const renderPreview = (includeNullOrUndefined: boolean): void => {
       if (obj.preview) {
         titleElement.classList.add('console-object-preview');
 
-        render(this.previewFormatter.renderObjectPreview(obj.preview, includeNullOrUndefined), titleElement);
-        ObjectUI.ObjectPropertiesSection.ObjectPropertiesSection.appendMemoryIcon(titleElement, obj);
+        render(html`${this.previewFormatter.renderObjectPreview(obj.preview, includeNullOrUndefined)}${
+                   ObjectUI.ObjectPropertiesSection.getMemoryIcon(obj)}`,
+               titleElement);
       }
     };
 
     if (includePreview && obj.preview) {
       renderPreview(true);
     } else if (obj.type === 'function') {
-      const functionElement = titleElement.createChild('span');
-      void ObjectUI.ObjectPropertiesSection.ObjectPropertiesSection.formatObjectAsFunction(obj, functionElement, false);
       titleElement.classList.add('object-value-function');
+      void ObjectUI.ObjectPropertiesSection.formatObjectAsFunction(obj, false).then(t => {
+        const fragment = document.createDocumentFragment();
+
+        render(t, fragment, {host: this});
+        titleElement.insertBefore(fragment, titleElement.firstChild);
+      });
     } else if (obj.subtype === 'trustedtype') {
       titleElement.appendChild(this.formatParameterAsTrustedType(obj));
     } else {
@@ -893,25 +933,52 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
       return titleElement;
     }
 
-    const note = titleElement.createChild('span', 'object-state-note info-note');
-    if (this.message.type === SDK.ConsoleModel.FrontendMessageType.QueryObjectResult) {
-      UI.Tooltip.Tooltip.install(note, i18nString(UIStrings.thisValueWillNotBeCollectedUntil));
-    } else {
-      UI.Tooltip.Tooltip.install(note, i18nString(UIStrings.thisValueWasEvaluatedUponFirst));
-    }
+    const container = document.createElement('span');
+    const section = new ObjectUI.ObjectPropertiesSection.ObjectPropertiesSectionWidget();
+    section.markAsRoot();
+    const treeElement = section.element;
+    treeElement.classList.add('console-view-object-properties-section');
 
-    const section = new ObjectUI.ObjectPropertiesSection.ObjectPropertiesSection(obj, titleElement, this.linkifier);
-    section.element.classList.add('console-view-object-properties-section');
-    section.enableContextMenu();
-    section.setShowSelectionOnKeyboardFocus(true, true);
-    this.selectableChildren.push(section);
-    section.addEventListener(UI.TreeOutline.Events.ElementAttached, this.messageResized);
-    section.addEventListener(UI.TreeOutline.Events.ElementExpanded, this.messageResized);
-    section.addEventListener(UI.TreeOutline.Events.ElementCollapsed, this.messageResized);
-    section.root.addEventListener(
-        ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.FILTER_CHANGED,
-        () => renderPreview(section.root.includeNullOrUndefinedValues));
-    return section.element;
+    titleElement.addEventListener('contextmenu', (event: Event) => {
+      event.consume(true);
+      const contextMenu = new UI.ContextMenu.ContextMenu(event);
+      contextMenu.appendApplicableItems(obj);
+      if (obj instanceof SDK.RemoteObject.LocalJSONObject) {
+        contextMenu.viewSection().appendItem(
+            i18nString(UIStrings.expandRecursively),
+            () => section.objectTree?.expandRecursively(ObjectUI.ObjectPropertiesSection.EXPANDABLE_MAX_DEPTH),
+            {jslogContext: 'expand-recursively'});
+        contextMenu.viewSection().appendItem(i18nString(UIStrings.collapseChildren),
+                                             () => section.objectTree?.collapseRecursively(),
+                                             {jslogContext: 'collapse-children'});
+      }
+      void contextMenu.show();
+    });
+
+    section.root = obj;
+    section.title =
+        html`<style>${consoleViewStyles}</style>${titleElement}<span class="object-state-note info-note" title=${
+            this.message.type === SDK.ConsoleModel.FrontendMessageType.QueryObjectResult ?
+                i18nString(UIStrings.thisValueWillNotBeCollectedUntil) :
+                i18nString(UIStrings.thisValueWasEvaluatedUponFirst)}></span>`;
+    section.linkifier = this.linkifier;
+    this.selectableChildren.push({
+      element: treeElement,
+      forceSelect: () => {},
+    });
+    if (section.objectTree) {
+      const resizeEvent = {data: treeElement} as unknown as
+          Common.EventTarget.EventTargetEvent<HTMLElement|UI.TreeOutline.TreeElement>;
+      section.objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.CHILDREN_CHANGED,
+                                          () => this.messageResized(resizeEvent));
+      section.objectTree.addEventListener(ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.EXPANDED_CHANGED,
+                                          () => this.messageResized(resizeEvent));
+      section.objectTree.addEventListener(
+          ObjectUI.ObjectPropertiesSection.ObjectTreeNodeBase.Events.FILTER_CHANGED,
+          () => renderPreview(section.objectTree?.includeNullOrUndefinedValues || false));
+    }
+    section.show(container);
+    return container;
   }
 
   private formatParameterAsFunction(originalFunction: SDK.RemoteObject.RemoteObject, includePreview?: boolean):
@@ -923,16 +990,19 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     return result;
 
     function formatTargetFunction(this: ConsoleViewMessage, targetFunction: SDK.RemoteObject.RemoteObject): void {
-      const functionElement = document.createElement('span');
-      const promise = ObjectUI.ObjectPropertiesSection.ObjectPropertiesSection.formatObjectAsFunction(
-          targetFunction, functionElement, true, includePreview);
-      result.appendChild(functionElement);
+      const promise = ObjectUI.ObjectPropertiesSection.formatObjectAsFunction(targetFunction, true, includePreview);
       if (targetFunction !== originalFunction) {
         const note = result.createChild('span', 'object-state-note info-note');
         UI.Tooltip.Tooltip.install(note, i18nString(UIStrings.functionWasResolvedFromBound));
       }
       result.addEventListener('contextmenu', this.contextMenuEventFired.bind(this, originalFunction), false);
-      void promise.then(() => this.formattedParameterAsFunctionForTest());
+      void promise.then(t => {
+        const fragment = document.createDocumentFragment();
+
+        render(t, fragment, {host: this});
+        result.insertBefore(fragment, result.firstChild);
+        this.formattedParameterAsFunctionForTest();
+      });
     }
   }
 
@@ -963,23 +1033,53 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     if (!domModel) {
       return result;
     }
-    void domModel.pushObjectAsNodeToFrontend(remoteObject).then(async (node: SDK.DOMModel.DOMNode|null) => {
+    // Show the widget into the still detached container right away (like the
+    // object properties section) so that widget bookkeeping does not spill
+    // into the message element, which is rebuilt with plain DOM methods.
+    const domTree = new Elements.DOMTreeWidget.DOMTreeWidget();
+    domTree.omitRootDOMNode = false;
+    domTree.selectEnabled = true;
+    domTree.hideGutter = true;
+    domTree.deindentSingleNode = true;
+    domTree.showSelectionOnKeyboardFocus = true;
+    // Long lines wrap like the rest of the message (the legacy outline wrapped
+    // by default; DOMTreeWidget does not).
+    domTree.wrap = true;
+    // FIXME: this should not be needed once ConsoleViewMessage is rendering
+    // declaratively and the tree auto-resizes itself.
+    const dispatchDimensionChange = (): void => {
+      this.messageResized({data: domTree.element});
+    };
+    domTree.onElementsTreeUpdated = dispatchDimensionChange;
+    domTree.onElementExpanded = dispatchDimensionChange;
+    domTree.onElementCollapsed = dispatchDimensionChange;
+    domTree.markAsRoot();
+    domTree.show(result);
+    // The tree is a root widget, so it does not learn about the message
+    // visibility from the widget hierarchy. Follow the message instead (see
+    // wasShown/willHide) so that the tree does not stay alive through the
+    // global listeners it registers while showing.
+    this.domTreeWidgets.push(domTree);
+    if (!this.isVisibleInternal) {
+      domTree.willHide();
+    }
+    // @ts-expect-error used in console_test_runner
+    result.domTreeWidgetForTest = domTree;
+
+    void domModel.pushObjectAsNodeToFrontend(remoteObject).then((node: SDK.DOMModel.DOMNode|null) => {
       if (!node) {
+        this.domTreeWidgets.splice(this.domTreeWidgets.indexOf(domTree), 1);
+        domTree.detach();
         result.appendChild(this.formatParameterAsObject(remoteObject, false));
         return;
       }
-      const renderResult = await UI.UIUtils.Renderer.render(node);
-      if (renderResult) {
-        this.selectableChildren.push(renderResult);
-        // FIXME: this should not be needed once ConsoleViewMessage is rendering
-        // declaratively and the tree outline auto-resizes itself.
-        renderResult.element.addEventListener('dimensionschanged', () => {
-          this.messageResized({data: renderResult.element});
-        });
-        result.appendChild(renderResult.element);
-      } else {
-        result.appendChild(this.formatParameterAsObject(remoteObject, false));
-      }
+      domTree.rootDOMNode = node;
+      this.selectableChildren.push({
+        element: domTree.element,
+        forceSelect: () => domTree.selectDOMNode(node, /* focus= */ true),
+      });
+      // The node arrives asynchronously, after the message was measured.
+      dispatchDimensionChange();
       this.formattedParameterAsNodeForTest();
     });
 
@@ -1114,11 +1214,13 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     for (const token of tokens) {
       switch (token.type) {
         case 'generic': {
-          formattedResult.append(this.formatParameter(token.value, true /* force */, false /* includePreview */));
+          appendOrShow(formattedResult,
+                       this.formatParameter(token.value, true /* force */, false /* includePreview */));
           break;
         }
         case 'optimal': {
-          formattedResult.append(this.formatParameter(token.value, false /* force */, true /* includePreview */));
+          appendOrShow(formattedResult,
+                       this.formatParameter(token.value, false /* force */, true /* includePreview */));
           break;
         }
         case 'string': {
@@ -1170,7 +1272,9 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
       return;
     }
 
-    if (Common.Settings.Settings.instance().moduleSetting('console-timestamps-enabled').get()) {
+    if (Common.Settings.Settings.instance()
+            .resolve(Settings.ConsoleSettings.consoleTimestampsEnabledSettingDescriptor)
+            .get()) {
       if (!this.timestampElement) {
         this.timestampElement = document.createElement('span');
         this.timestampElement.classList.add('console-timestamp');
@@ -1532,7 +1636,7 @@ export class ConsoleViewMessage implements ConsoleViewportElement {
     if (!this.shouldShowInsights()) {
       return false;
     }
-    if (!Common.Settings.Settings.instance().moduleSetting('console-insight-teasers-enabled').getIfNotDisabled() ||
+    if (!Common.Settings.Settings.instance().moduleSetting('console-insight-teasers-enabled').get() ||
         !AiAssistanceModel.BuiltInAi.BuiltInAi.instance().isEventuallyAvailable()) {
       return false;
     }
@@ -2198,7 +2302,7 @@ export class ConsoleTableMessageView extends ConsoleViewMessage {
         formattedResult.classList.add('console-message-text');
         const tableElement = formattedResult.createChild('div', 'console-message-formatted-table');
         const dataGridContainer = tableElement.createChild('span');
-        tableElement.appendChild(this.formatParameter(actualTable, true, false));
+        appendOrShow(tableElement, this.formatParameter(actualTable, true, false));
         const shadowRoot = dataGridContainer.attachShadow({mode: 'open'});
         const dataGridWidget = this.dataGrid.asWidget();
         dataGridWidget.markAsRoot();

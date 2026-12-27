@@ -12,39 +12,59 @@ assert(!is_android)
 
 source_set("selection") {
   sources = [
+    "explain_selection_trigger.cc",
+    "explain_selection_trigger.h",
+    "inline_cue_blocklist_utils.cc",
+    "inline_cue_blocklist_utils.h",
+    "prompt_suggestion.cc",
+    "prompt_suggestion.h",
+    "quick_answers_tool.cc",
+    "quick_answers_tool.h",
     "selection_overlay_controller.cc",
     "selection_overlay_controller.h",
     "selection_overlay_untrusted_ui.cc",
     "selection_overlay_untrusted_ui.h",
+    "static_selection_suggestion_tool.cc",
+    "static_selection_suggestion_tool.h",
   ]
 
   public_deps = [
     ":mojo_bindings",
+    "//chrome/browser/glic",
+    "//chrome/browser/selection",
     "//chrome/browser/ui/lens",
   ]
 
   deps = [
     "//base",
     "//chrome/browser/actor",
-    "//chrome/browser/glic",
+    "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/glic:mojo_bindings",
+    "//chrome/browser/glic:public_types",
+    "//chrome/browser/glic/public:features",
     "//chrome/browser/glic/resources:browser_resources",
+    "//chrome/browser/optimization_guide",
+    "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/glic/selection_overlay:resources",
     "//chrome/browser/resources/lens/overlay:resources_grit",
     "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/top_chrome",
-    "//chrome/common:chrome_features",
     "//components/actor/public/mojom:mojo_bindings",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/optimization_guide/core",
+    "//components/optimization_guide/proto:optimization_guide_proto",
     "//mojo/public/mojom/base",
   ]
 }
 
 mojom("mojo_bindings") {
-  disable_variants = true
   sources = [ "selection_overlay.mojom" ]
   public_deps = [
+    "//chrome/browser/selection/mojom:mojo_bindings",
     "//skia/public/mojom",
     "//ui/gfx/geometry/mojom",
   ]
@@ -62,6 +82,8 @@ source_set("interactive_ui_tests") {
     "//chrome/browser/glic",
     "//chrome/browser/glic/test_support",
     "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:multi_contents_view",
     "//chrome/common:constants",
     "//chrome/test:test_support",
     "//content/test:test_support",
@@ -85,9 +107,36 @@ source_set("browser_tests") {
     "//chrome/browser/glic/test_support",
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/common:constants",
+    "//chrome/test:test_interfaces",
     "//chrome/test:test_support",
     "//content/test:test_support",
     "//testing/gtest",
     "//ui/gfx/geometry",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [
+    "explain_selection_trigger_unittest.cc",
+    "inline_cue_blocklist_utils_unittest.cc",
+  ]
+  deps = [
+    ":selection",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/content_settings:content_settings_factory",
+    "//chrome/browser/glic/public:features",
+    "//chrome/browser/optimization_guide:test_support",
+    "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/optimization_guide/core:test_support",
+    "//components/optimization_guide/proto:optimization_guide_proto",
+    "//content/test:test_support",
+    "//services/network:test_support",
+    "//services/network/public/cpp",
+    "//testing/gtest",
   ]
 }

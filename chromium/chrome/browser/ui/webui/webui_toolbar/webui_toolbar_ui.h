@@ -20,6 +20,7 @@
 #include "components/browser_apis/browser_controls/browser_controls_api.mojom-forward.h"
 #include "components/browser_apis/browser_controls/browser_controls_api_data_model.mojom.h"
 #include "components/browser_apis/ui_controllers/toolbar/toolbar_ui_api.mojom.h"
+#include "components/omnibox/browser/searchbox.mojom.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "content/public/browser/webui_config.h"
@@ -34,9 +35,16 @@
 
 class CommandUpdater;
 
+namespace contextual_search {
+class ContextualSearchSessionHandle;
+}  // namespace contextual_search
+
 namespace user_education {
 class HelpBubbleHandler;
 }  // namespace user_education
+
+class OmniboxController;
+class WebuiOmniboxHandler;
 
 // The webui controller for the webui toolbar. This class has a two part
 // initialization. The controller is not ready to use until after
@@ -47,8 +55,9 @@ class WebUIDataSource;
 }
 
 class WebUIToolbarUI : public TopChromeWebUIController,
+                       public content::WebContentsObserver,
                        public help_bubble::mojom::HelpBubbleHandlerFactory,
-                       public content::WebContentsObserver {
+                       public searchbox::mojom::PageHandlerFactory {
  public:
   // Provides dependencies to this controller during init.
   class DependencyProvider {
@@ -70,6 +79,8 @@ class WebUIToolbarUI : public TopChromeWebUIController,
     GetIconTableFetcher() = 0;
     // Cannot be null.
     virtual CommandUpdater* GetCommandUpdater() = 0;
+    // Cannot be null (except in tests).
+    virtual OmniboxController* GetOmniboxController() = 0;
   };
 
   explicit WebUIToolbarUI(content::WebUI* web_ui);
@@ -98,12 +109,20 @@ class WebUIToolbarUI : public TopChromeWebUIController,
       mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandlerFactory>
           receiver);
 
+  void BindInterface(
+      mojo::PendingReceiver<searchbox::mojom::PageHandlerFactory> receiver);
+
   virtual void OnNavigationControlsStateChanged(
       const toolbar_ui_api::mojom::NavigationControlsState& state);
   void OnFocusRequested(toolbar_ui_api::mojom::FocusRequestTarget target);
+  void ShowSplitTabsContextMenu();
 
   // The |depdency_provider| is expected to outlive this class.
   void Init(DependencyProvider* dependency_provider);
+
+  // This should be called when pointers from `dependency_provider` may no
+  // longer be available, to avoid dangling references during shutdown.
+  void DependenciesDestroying();
 
   // TopChromeWebUIController:
   // The controller uses `requesting_origin` to:
@@ -129,6 +148,16 @@ class WebUIToolbarUI : public TopChromeWebUIController,
       mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandler> handler)
       override;
 
+  void FinishCreateHelpBubbleHandler(
+      mojo::PendingRemote<help_bubble::mojom::HelpBubbleClient> client,
+      mojo::PendingReceiver<help_bubble::mojom::HelpBubbleHandler> handler,
+      base::WeakPtr<ui::TrackedElementHandler> tracked_element_handler);
+
+  // searchbox::mojom::PageHandlerFactory:
+  void CreatePageHandler(
+      mojo::PendingRemote<searchbox::mojom::Page> page,
+      mojo::PendingReceiver<searchbox::mojom::PageHandler> receiver) override;
+
   content::WebUIController::DisplayDisposition GetDisplayDisposition()
       const override;
 
@@ -136,6 +165,10 @@ class WebUIToolbarUI : public TopChromeWebUIController,
   // elements tracked by ui/webui/tracked_element. Used for anchoring secondary
   // UIs.
   static const std::vector<ui::ElementIdentifier> GetKnownElementIdentifiers();
+
+  bool has_been_initialized_for_testing() const {
+    return toolbar_ui_service_ != nullptr;
+  }
 
  private:
   FRIEND_TEST_ALL_PREFIXES(WebUIToolbarUITest,
@@ -150,6 +183,18 @@ class WebUIToolbarUI : public TopChromeWebUIController,
 
   void InitBrowserControlsService(DependencyProvider& dependency_provider);
   void InitToolbarUIService(DependencyProvider& dependency_provider);
+
+  // Lazily creates and returns a reference to the owned contextual search
+  // session handle for `omnibox_handler_`.
+  contextual_search::ContextualSearchSessionHandle*
+  GetOrCreateContextualSessionHandle();
+
+  raw_ptr<OmniboxController> omnibox_controller_ = nullptr;
+
+  // Must outlive `omnibox_handler_`.
+  std::unique_ptr<contextual_search::ContextualSearchSessionHandle>
+      session_handle_;
+  std::unique_ptr<WebuiOmniboxHandler> omnibox_handler_;
 
   std::unique_ptr<browser_controls_api::BrowserControlsService>
       browser_controls_service_;
@@ -185,6 +230,16 @@ class WebUIToolbarUI : public TopChromeWebUIController,
   std::unique_ptr<user_education::HelpBubbleHandler> help_bubble_handler_;
   mojo::Receiver<help_bubble::mojom::HelpBubbleHandlerFactory>
       help_bubble_service_{this};
+
+  mojo::Receiver<searchbox::mojom::PageHandlerFactory>
+      searchbox_page_factory_receiver_{this};
+
+  // These two are used if searchbox CreatePageHandler is called before Init();
+  mojo::PendingRemote<searchbox::mojom::Page> delayed_searchbox_page_;
+  mojo::PendingReceiver<searchbox::mojom::PageHandler>
+      delayed_searchbox_receiver_;
+
+  base::WeakPtrFactory<WebUIToolbarUI> weak_ptr_factory_{this};
 
   /////////////////////////////////////////////////////////////////////////////
 

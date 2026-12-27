@@ -14,6 +14,7 @@ import {isErrorLike} from '../util/ErrorLike.js';
 
 import type {ConnectionTransport} from './ConnectionTransport.js';
 import type {ConnectOptions} from './ConnectOptions.js';
+import type {Logger} from './Debug.js';
 
 const getWebSocketTransportClass = async () => {
   return isNode
@@ -56,8 +57,11 @@ export function assertSupportedUrlRestrictions(options: {
   }
 }
 
+/**
+ * @internal
+ */
 export async function _connectToBrowser(
-  options: ConnectOptions,
+  options: ConnectOptions & {logger: Logger},
 ): Promise<Browser> {
   assertSupportedUrlRestrictions(options);
   const {connectionTransport, endpointUrl} =
@@ -68,6 +72,7 @@ export async function _connectToBrowser(
       connectionTransport,
       endpointUrl,
       options,
+      options.logger,
     );
     return bidiBrowser;
   } else {
@@ -75,6 +80,7 @@ export async function _connectToBrowser(
       connectionTransport,
       endpointUrl,
       options,
+      options.logger,
     );
     return cdpBrowser;
   }
@@ -83,17 +89,15 @@ export async function _connectToBrowser(
 /**
  * Establishes a websocket connection by given options and returns both transport and
  * endpoint url the transport is connected to.
+ * @internal
  */
 async function getConnectionTransport(
-  options: ConnectOptions,
+  options: ConnectOptions & {logger: Logger},
 ): Promise<{connectionTransport: ConnectionTransport; endpointUrl: string}> {
-  const {
-    browserWSEndpoint,
-    browserURL,
-    channel,
-    transport,
-    headers = {},
-  } = options;
+  const {browserWSEndpoint, browserURL, channel, transport} = options;
+  // `wsOptions.headers` supersedes the deprecated top-level `headers`.
+  const headers = options.wsOptions?.headers ?? options.headers ?? {};
+  const wsOptions = options.wsOptions ?? {};
 
   assert(
     Number(!!browserWSEndpoint) +
@@ -109,16 +113,26 @@ async function getConnectionTransport(
   } else if (browserWSEndpoint) {
     const WebSocketClass = await getWebSocketTransportClass();
     const connectionTransport: ConnectionTransport =
-      await WebSocketClass.create(browserWSEndpoint, headers);
+      await WebSocketClass.create(
+        browserWSEndpoint,
+        headers,
+        options.logger,
+        wsOptions,
+      );
     return {
       connectionTransport: connectionTransport,
       endpointUrl: browserWSEndpoint,
     };
   } else if (browserURL) {
-    const connectionURL = await getWSEndpoint(browserURL);
+    const connectionURL = await getWSEndpoint(browserURL, headers);
     const WebSocketClass = await getWebSocketTransportClass();
     const connectionTransport: ConnectionTransport =
-      await WebSocketClass.create(connectionURL);
+      await WebSocketClass.create(
+        connectionURL,
+        headers,
+        options.logger,
+        wsOptions,
+      );
     return {
       connectionTransport: connectionTransport,
       endpointUrl: connectionURL,
@@ -140,10 +154,7 @@ async function getConnectionTransport(
     );
     const portPath = join(userDataDir, 'DevToolsActivePort');
     try {
-      const fileContent = await environment.value.fs.promises.readFile(
-        portPath,
-        'ascii',
-      );
+      const fileContent = await environment.value.readFile(portPath, 'ascii');
       const [rawPort, rawPath] = fileContent
         .split('\n')
         .map(line => {
@@ -164,6 +175,8 @@ async function getConnectionTransport(
       const connectionTransport = await WebSocketClass.create(
         browserWSEndpoint,
         headers,
+        options.logger,
+        wsOptions,
       );
       return {
         connectionTransport: connectionTransport,
@@ -181,12 +194,16 @@ async function getConnectionTransport(
   throw new Error('Invalid connection options');
 }
 
-async function getWSEndpoint(browserURL: string): Promise<string> {
+async function getWSEndpoint(
+  browserURL: string,
+  headers?: Record<string, string>,
+): Promise<string> {
   const endpointURL = new URL('/json/version', browserURL);
 
   try {
     const result = await globalThis.fetch(endpointURL.toString(), {
       method: 'GET',
+      headers,
     });
     if (!result.ok) {
       throw new Error(`HTTP ${result.statusText}`);

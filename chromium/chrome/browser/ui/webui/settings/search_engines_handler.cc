@@ -23,7 +23,6 @@
 #include "chrome/browser/extensions/extension_util.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/regional_capabilities/regional_capabilities_service_factory.h"
-#include "chrome/browser/safe_browsing/extension_telemetry/search_hijacking_detector.h"
 #include "chrome/browser/search_engine_choice/search_engine_choice_service_factory.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
@@ -37,8 +36,10 @@
 #include "components/optimization_guide/core/feature_registry/feature_registration.h"
 #include "components/prefs/pref_service.h"
 #include "components/regional_capabilities/regional_capabilities_service.h"
+#include "components/safe_browsing/buildflags.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_service.h"
 #include "components/search_engines/search_engine_choice/search_engine_choice_utils.h"
+#include "components/search_engines/search_engine_settings_data_provider.h"
 #include "components/search_engines/search_engines_switches.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_id.h"
@@ -52,6 +53,10 @@
 #include "extensions/browser/management_policy.h"
 #include "extensions/common/extension.h"
 #include "ui/base/l10n/l10n_util.h"
+
+#if BUILDFLAG(FULL_SAFE_BROWSING)
+#include "chrome/browser/safe_browsing/extension_telemetry/search_hijacking_detector.h"
+#endif
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/public/cpp/new_window_delegate.h"
@@ -106,7 +111,10 @@ std::u16string GetDisplayName(std::u16string url_short_name, bool is_default) {
 namespace settings {
 
 SearchEnginesHandler::SearchEnginesHandler(Profile* profile)
-    : profile_(profile), list_controller_(profile) {}
+    : profile_(profile),
+      list_controller_(profile),
+      settings_data_provider_(TemplateURLServiceFactory::GetForProfile(profile)
+                                  ->CreateSearchEngineSettingsDataProvider()) {}
 
 SearchEnginesHandler::~SearchEnginesHandler() = default;
 
@@ -170,6 +178,8 @@ void SearchEnginesHandler::OnJavascriptAllowed() {
   CHECK(template_url_service);
   scoped_url_service_observation_.Observe(template_url_service);
   list_controller_.Refresh();
+
+  RecordSearchHijackingHeuristicMetric();
 }
 
 void SearchEnginesHandler::OnJavascriptDisallowed() {
@@ -181,10 +191,6 @@ base::DictValue SearchEnginesHandler::GetCategorizedTemplateUrls() {
   Profile* profile = Profile::FromWebUI(web_ui());
   CHECK(profile);
 
-  TemplateURLService* template_url_service =
-      TemplateURLServiceFactory::GetForProfile(profile);
-  CHECK(template_url_service);
-
   bool ai_mode_enabled = OmniboxFieldTrial::IsAimStarterPackEnabled(
       AimEligibilityServiceFactory::GetForProfile(profile));
   bool gemini_enabled =
@@ -192,8 +198,8 @@ base::DictValue SearchEnginesHandler::GetCategorizedTemplateUrls() {
       profile->GetPrefs()->GetInteger(
           optimization_guide::prefs::kGeminiSettings) == 0;
 
-  TemplateURLService::CategorizedTemplateUrls data =
-      template_url_service->GetCategorizedTemplateURLs(
+  search_engines::CategorizedTemplateUrls data =
+      settings_data_provider_->GetCategorizedTemplateURLs(
           internal::GetDisabledStarterPackIds(ai_mode_enabled, gemini_enabled));
 
   auto transform_urls =
@@ -213,11 +219,18 @@ base::DictValue SearchEnginesHandler::GetCategorizedTemplateUrls() {
                           transform_urls(data.active_feature_shortcuts));
   search_engines_data.Set("inactiveFeatureShortcuts",
                           transform_urls(data.inactive_feature_shortcuts));
+
+  settings_data_provider_->MaybeRecordSettingsPageLoadMetrics(data);
+
   return search_engines_data;
 }
 
 base::DictValue SearchEnginesHandler::GetSearchEnginesList() {
   CHECK(!base::FeatureList::IsEnabled(switches::kSearchSettingsUpdate));
+
+  TemplateURL::TemplateURLVector displayed_engines;
+  size_t engine_count = list_controller_.table_model()->engine_count();
+  displayed_engines.reserve(engine_count);
 
   // Build the first list (default search engines).
   base::ListValue defaults;
@@ -226,8 +239,9 @@ base::DictValue SearchEnginesHandler::GetSearchEnginesList() {
 
   for (size_t i = 0; i < last_default_engine_index; ++i) {
     // Third argument is false, as the engine is not from an extension.
-    defaults.Append(
-        CreateDictionaryForEngine(list_controller_.GetTemplateURLForIndex(i)));
+    TemplateURL* turl = list_controller_.GetTemplateURLForIndex(i);
+    defaults.Append(CreateDictionaryForEngine(turl));
+    displayed_engines.push_back(turl);
   }
 
   // Build the second list (active search engines).
@@ -238,8 +252,9 @@ base::DictValue SearchEnginesHandler::GetSearchEnginesList() {
   CHECK_LE(last_default_engine_index, last_active_engine_index);
   for (size_t i = last_default_engine_index; i < last_active_engine_index;
        ++i) {
-    actives.Append(
-        CreateDictionaryForEngine(list_controller_.GetTemplateURLForIndex(i)));
+    TemplateURL* turl = list_controller_.GetTemplateURLForIndex(i);
+    actives.Append(CreateDictionaryForEngine(turl));
+    displayed_engines.push_back(turl);
   }
 
   // Build the third list (other search engines).
@@ -251,21 +266,25 @@ base::DictValue SearchEnginesHandler::GetSearchEnginesList() {
   CHECK_LE(last_active_engine_index, last_other_engine_index);
 
   for (size_t i = last_active_engine_index; i < last_other_engine_index; ++i) {
-    others.Append(
-        CreateDictionaryForEngine(list_controller_.GetTemplateURLForIndex(i)));
+    TemplateURL* turl = list_controller_.GetTemplateURLForIndex(i);
+    others.Append(CreateDictionaryForEngine(turl));
+    displayed_engines.push_back(turl);
   }
 
   // Build the third list (omnibox extensions).
   base::ListValue extensions;
-  size_t engine_count = list_controller_.table_model()->engine_count();
 
   // Sanity check for https://crbug.com/40548229.
   CHECK_LE(last_other_engine_index, engine_count);
 
   for (size_t i = last_other_engine_index; i < engine_count; ++i) {
-    extensions.Append(
-        CreateDictionaryForEngine(list_controller_.GetTemplateURLForIndex(i)));
+    TemplateURL* turl = list_controller_.GetTemplateURLForIndex(i);
+    extensions.Append(CreateDictionaryForEngine(turl));
+    displayed_engines.push_back(turl);
   }
+
+  settings_data_provider_->MaybeRecordSettingsPageLoadMetrics(
+      displayed_engines);
 
   base::DictValue search_engines_info;
   search_engines_info.Set("defaults", std::move(defaults));
@@ -276,7 +295,7 @@ base::DictValue SearchEnginesHandler::GetSearchEnginesList() {
 }
 
 void SearchEnginesHandler::OnTemplateURLServiceChanged() {
-  AllowJavascript();
+  CHECK(IsJavascriptAllowed(), base::NotFatalUntil::M159);
 
   list_controller_.Refresh();
 
@@ -354,6 +373,9 @@ base::DictValue SearchEnginesHandler::CreateDictionaryForEngine(
   dict.Set("shouldConfirmRemoval",
            list_controller_.ShouldConfirmRemoval(template_url));
   dict.Set("isManaged", list_controller_.IsManaged(template_url));
+  dict.Set("isRecommendedFromPolicy",
+           template_url->CreatedByDefaultSearchProviderPolicy() &&
+               !template_url->enforced_by_policy());
   TemplateURL::Type type = template_url->type();
   dict.Set("isOmniboxExtension", type == TemplateURL::OMNIBOX_API_EXTENSION);
   dict.Set("isPrepopulated", template_url->prepopulate_id() > 0);
@@ -383,6 +405,7 @@ void SearchEnginesHandler::RecordSearchHijackingHeuristicMetric() {
     return;
   }
 
+#if BUILDFLAG(FULL_SAFE_BROWSING)
   // Look for matches in the last 7 days, per the histograms.xml description.
   auto status =
       safe_browsing::SearchHijackingDetector::GetRecentHeuristicResult(
@@ -402,6 +425,7 @@ void SearchEnginesHandler::RecordSearchHijackingHeuristicMetric() {
         status ==
             safe_browsing::SearchHijackingDetector::HeuristicResult::kMatch);
   }
+#endif
 
   has_recorded_hijacking_metric_ = true;
 }
@@ -410,9 +434,17 @@ void SearchEnginesHandler::HandleGetCategorizedTemplateUrls(
     const base::ListValue& args) {
   CHECK_EQ(1U, args.size());
   const base::Value& callback_id = args[0];
+
+  // This adds the TemplateURLService observer.
   AllowJavascript();
 
-  RecordSearchHijackingHeuristicMetric();
+  // Don't send an update if the TemplateURLService is not ready. Once it is
+  // loaded, the TemplateURLService will send an update through the observer.
+  TemplateURLService* template_url_service =
+      TemplateURLServiceFactory::GetForProfile(profile_);
+  if (!template_url_service || !template_url_service->loaded()) {
+    return;
+  }
 
   ResolveJavascriptCallback(callback_id, GetCategorizedTemplateUrls());
 }
@@ -421,9 +453,17 @@ void SearchEnginesHandler::HandleGetSearchEnginesList(
     const base::ListValue& args) {
   CHECK_EQ(1U, args.size());
   const base::Value& callback_id = args[0];
+
+  // This adds the TemplateURLService observer.
   AllowJavascript();
 
-  RecordSearchHijackingHeuristicMetric();
+  // Don't send an update if the TemplateURLService is not ready. Once it is
+  // loaded, the TemplateURLService will send an update through the observer.
+  TemplateURLService* template_url_service =
+      TemplateURLServiceFactory::GetForProfile(profile_);
+  if (!template_url_service || !template_url_service->loaded()) {
+    return;
+  }
 
   ResolveJavascriptCallback(callback_id, GetSearchEnginesList());
 }

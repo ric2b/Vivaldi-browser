@@ -17,12 +17,19 @@
 #include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
 #include "build/build_config.h"
+#include "build/buildflag.h"
 #include "components/enterprise/connectors/core/cloud_content_scanning/binary_upload_service.h"
 #include "components/enterprise/connectors/core/features.h"
 #include "components/enterprise/obfuscation/core/download_obfuscator.h"
 #include "components/file_access/scoped_file_access.h"
 #include "components/file_access/test/mock_scoped_file_access_delegate.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
+#include <winioctl.h>
+#endif  // BUILDFLAG(IS_WIN)
 
 namespace enterprise_connectors {
 
@@ -234,8 +241,16 @@ class FileAnalysisRequestBaseHashInFinalInvariantTest
             enterprise_connectors::kContentHashInFileUploadFinalCall) {}
 };
 
+#if BUILDFLAG(IS_ANDROID)
+// TODO(https://crbug.com/504414003): de-flake and re-enable.
+#define MAYBE_LargeFileAlwaysHasHashWhenNotDelayOpen \
+  DISABLED_LargeFileAlwaysHasHashWhenNotDelayOpen
+#else
+#define MAYBE_LargeFileAlwaysHasHashWhenNotDelayOpen \
+  LargeFileAlwaysHasHashWhenNotDelayOpen
+#endif
 TEST_P(FileAnalysisRequestBaseHashInFinalInvariantTest,
-       LargeFileAlwaysHasHashWhenNotDelayOpen) {
+       MAYBE_LargeFileAlwaysHasHashWhenNotDelayOpen) {
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitAndEnableFeatureWithParameters(
       kEnableNewUploadSizeLimit, {{"max_file_size_mb", "250"}});
@@ -486,7 +501,7 @@ TEST_F(FileAnalysisRequestBaseTest, DelayedFileOpening) {
       }));
 
   EXPECT_FALSE(run_loop.AnyQuitCalled());
-  request->OpenFile();
+  request->OpenFile(/*is_cancelled=*/nullptr);
   run_loop.Run();
 
   EXPECT_TRUE(run_loop.AnyQuitCalled());
@@ -576,7 +591,7 @@ TEST_F(FileAnalysisRequestBaseTest, FileHashComputesAsyncWhenEnabled) {
             << data.mime_type << " is not an expected mimetype";
       }));
 
-  request->OpenFile();
+  request->OpenFile(/*is_cancelled=*/nullptr);
 
   run_loop.Run();
   EXPECT_TRUE(run_loop.AnyQuitCalled());
@@ -597,6 +612,12 @@ TEST_F(FileAnalysisRequestBaseTest,
     base::File file(file_path,
                     base::File::FLAG_CREATE | base::File::FLAG_WRITE);
     ASSERT_TRUE(file.IsValid());
+#if BUILDFLAG(IS_WIN)
+    DWORD bytes_returned = 0;
+    ASSERT_TRUE(::DeviceIoControl(file.GetPlatformFile(), FSCTL_SET_SPARSE,
+                                  nullptr, 0, nullptr, 0, &bytes_returned,
+                                  nullptr));
+#endif
     ASSERT_TRUE(file.SetLength(kHugeFileSize));
   }
 
@@ -620,7 +641,7 @@ TEST_F(FileAnalysisRequestBaseTest,
         run_loop.Quit();
       }));
 
-  request->OpenFile();
+  request->OpenFile(/*is_cancelled=*/nullptr);
   run_loop.Run();
   EXPECT_TRUE(run_loop.AnyQuitCalled());
 }
@@ -638,24 +659,13 @@ TEST_F(FileAnalysisRequestBaseTest, VirtualFilesOnChromeOS) {
 }
 
 class FileAnalysisRequestBaseVirtualFileTest
-    : public FileAnalysisRequestBaseTest,
-      public testing::WithParamInterface<std::tuple<bool, bool>> {
+    : public FileAnalysisRequestBaseTest {
  public:
-  bool should_check_virtual_files() const { return std::get<0>(GetParam()); }
-  bool is_virtual_file() const { return std::get<1>(GetParam()); }
-
   void SetUp() override {
     FileAnalysisRequestBaseTest::SetUp();
-
-    if (should_check_virtual_files()) {
-      scoped_feature_list_.InitAndEnableFeature(
-          enterprise_connectors::kEnableDlpFileSystemApi);
-    } else {
-      scoped_feature_list_.InitAndDisableFeature(
-          enterprise_connectors::kEnableDlpFileSystemApi);
-    }
-
-    FileAnalysisRequestBase::SetIsVirtualFileForTesting(is_virtual_file());
+    scoped_feature_list_.InitAndEnableFeature(
+        enterprise_connectors::kEnableDlpFileSystemApi);
+    FileAnalysisRequestBase::SetIsVirtualFileForTesting(true);
   }
 
   void TearDown() override {
@@ -667,7 +677,7 @@ class FileAnalysisRequestBaseVirtualFileTest
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-TEST_P(FileAnalysisRequestBaseVirtualFileTest, LargeFileNoHashAndFileTooLarge) {
+TEST_F(FileAnalysisRequestBaseVirtualFileTest, LargeFileNoHashAndFileTooLarge) {
   base::ScopedTempDir temp_dir;
   ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
 
@@ -695,7 +705,7 @@ TEST_P(FileAnalysisRequestBaseVirtualFileTest, LargeFileNoHashAndFileTooLarge) {
   EXPECT_EQ(data.mime_type, "application/pdf");
 }
 
-TEST_P(FileAnalysisRequestBaseVirtualFileTest,
+TEST_F(FileAnalysisRequestBaseVirtualFileTest,
        SmallFileComputesHashAndSuccess) {
   base::ScopedTempDir temp_dir;
   ASSERT_TRUE(temp_dir.CreateUniqueTempDir());
@@ -718,9 +728,5 @@ TEST_P(FileAnalysisRequestBaseVirtualFileTest,
   EXPECT_FALSE(data.hash.empty());
   EXPECT_EQ(data.mime_type, "application/pdf");
 }
-
-INSTANTIATE_TEST_SUITE_P(All,
-                         FileAnalysisRequestBaseVirtualFileTest,
-                         testing::Combine(testing::Bool(), testing::Bool()));
 
 }  // namespace enterprise_connectors

@@ -16,12 +16,20 @@
 namespace {
 const contextual_search::FileInfo* GetFileInfoFromContext(
     int64_t context_id,
+    const GURL& url,
     const std::vector<contextual_search::FileInfo>& contexts) {
   for (auto& file_info : contexts) {
     // TODO(nyquist): Remove this cast when we roll in the new request ID proto.
     if (file_info.GetContextId().has_value() &&
         static_cast<int64_t>(file_info.GetContextId().value()) == context_id) {
       return &file_info;
+    }
+  }
+  if (url.is_valid()) {
+    for (const auto& file_info : contexts) {
+      if (file_info.tab_url.has_value() && file_info.tab_url.value() == url) {
+        return &file_info;
+      }
     }
   }
   return nullptr;
@@ -43,7 +51,6 @@ std::vector<UrlResource> ConvertAiModeContextToUrlResources(
                            ResourceType::kWebpage);
       url_resource->context_id = context.context_id();
       url_resource->title = context.webpage().title();
-      url_resource->has_chrome_tab_data = context.has_chrome_tab_data();
     } else if (context.has_pdf()) {
       url_resource.emplace(GURL(context.pdf().url()), ResourceType::kPdf);
       url_resource->context_id = context.context_id();
@@ -58,18 +65,32 @@ std::vector<UrlResource> ConvertAiModeContextToUrlResources(
       url_resource->context_id = context.context_id();
     }
 
+    url_resource->has_chrome_tab_data = context.has_chrome_tab_data();
+
     if (url_resource) {
-      const contextual_search::FileInfo* file_info =
-          GetFileInfoFromContext(context.context_id(), local_contexts);
+      const contextual_search::FileInfo* file_info = GetFileInfoFromContext(
+          context.context_id(), url_resource->url, local_contexts);
       if (file_info) {
-        if (url_resource->url.is_empty() && file_info->tab_url.has_value() &&
-            file_info->tab_url.value().is_valid()) {
+        // Tab-derived inputs (e.g. Lens overlay selections) may be returned as
+        // an Image by the server. Preserve the underlying tab's webpage URL
+        // and type so tab strip underlines and restored tab state stay active.
+        if (file_info->tab_url.has_value() &&
+            file_info->tab_url.value().is_valid() &&
+            (url_resource->url.is_empty() ||
+             file_info->tab_session_id.has_value())) {
           url_resource->url = *file_info->tab_url;
         }
         if (!url_resource->tab_id.has_value()) {
           url_resource->tab_id = file_info->tab_session_id;
         }
-        if (!url_resource->title.has_value()) {
+        if (file_info->tab_session_id.has_value() &&
+            (file_info->mime_type == lens::MimeType::kAnnotatedPageContent ||
+             file_info->mime_type == lens::MimeType::kHtml)) {
+          url_resource->resource_type = ResourceType::kWebpage;
+        }
+        if (file_info->tab_title.has_value() &&
+            (!url_resource->title.has_value() ||
+             file_info->tab_session_id.has_value())) {
           url_resource->title = file_info->tab_title;
         }
         if (file_info->request_id.has_value() &&

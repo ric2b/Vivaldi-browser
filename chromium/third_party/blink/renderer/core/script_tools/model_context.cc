@@ -8,10 +8,12 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "third_party/blink/public/common/script_tools/script_tool_utils.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
 #include "third_party/blink/public/web/web_script_tool_types.h"
 #include "third_party/blink/renderer/bindings/core/v8/capture_source_location.h"
 #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_execute_tool_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_model_context_get_tool_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_model_context_register_tool_options.h"
@@ -20,13 +22,16 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_script_runner.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_annotations.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback.h"
+#include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback_options.h"
 #include "third_party/blink/renderer/core/dom/abort_controller.h"
 #include "third_party/blink/renderer/core/dom/abort_signal.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/events/event.h"
 #include "third_party/blink/renderer/core/dom/scoped_abort_state.h"
+#include "third_party/blink/renderer/core/event_target_names.h"
 #include "third_party/blink/renderer/core/event_type_names.h"
-#include "third_party/blink/renderer/core/events/web_mcp_event.h"
+#include "third_party/blink/renderer/core/events/tool_activated_event.h"
+#include "third_party/blink/renderer/core/events/tool_cancel_event.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
@@ -34,6 +39,7 @@
 #include "third_party/blink/renderer/core/html/html_script_element.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
+#include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_context.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
@@ -71,12 +77,19 @@ const char kInactiveDocumentError[] = "The document is not active.";
 const char kDocumentDomainEnabledError[] =
     "document.modelContext cannot be used when document.domain is enabled.";
 
-String ValidateAndStringifyObject(ScriptState* script_state,
-                                  ExceptionState& exception_state,
-                                  const ScriptObject& input) {
+String ValidateAndStringifyValue(ScriptState* script_state,
+                                 ExceptionState& exception_state,
+                                 ScriptValue input,
+                                 const String& value_name) {
+  if (!input.V8Value()->IsObject()) {
+    exception_state.ThrowTypeError("invalid " + value_name +
+                                   ": value is not an object");
+    return String();
+  }
+
   v8::Local<v8::String> value;
   TryRethrowScope rethrow_scope(script_state->GetIsolate(), exception_state);
-  if (!v8::JSON::Stringify(script_state->GetContext(), input.V8Object())
+  if (!v8::JSON::Stringify(script_state->GetContext(), input.V8Value())
            .ToLocal(&value)) {
     CHECK(rethrow_scope.HasCaught());
     return String();
@@ -94,26 +107,12 @@ String ValidateAndStringifyObject(ScriptState* script_state,
   // which the spec uses in
   // https://webmachinelearning.github.io/webmcp/#dom-modelcontext-registertool.
   if (result == "undefined") {
-    exception_state.ThrowTypeError(
-        "invalid input schema: toJSON() returns undefined");
+    exception_state.ThrowTypeError("invalid " + value_name +
+                                   ": toJSON() returns undefined");
     return String();
   }
 
   return result;
-}
-
-bool IsValidToolName(const String& name) {
-  if (name.empty() || name.length() > 128) {
-    return false;
-  }
-  for (wtf_size_t i = 0; i < name.length(); ++i) {
-    UChar c = name[i];
-    if (!IsAsciiAlphanumeric(c) && c != '_' && c != '-' && c != '.') {
-      return false;
-    }
-  }
-
-  return true;
 }
 
 ScriptObject JSONStringToScriptObject(ScriptState* script_state,
@@ -260,11 +259,17 @@ class ModelContext::ToolFunctionFinishedCallback
     if (success_) {
       std::optional<String> result;
       if (value.IsObject()) {
+        v8::TryCatch try_catch(script_state->GetIsolate());
         v8::Local<v8::String> json_string;
         if (v8::JSON::Stringify(script_state->GetContext(), value.V8Value())
                 .ToLocal(&json_string)) {
           result = ToBlinkString<String>(script_state->GetIsolate(),
                                          json_string, kDoNotExternalize);
+        } else {
+          CHECK(try_catch.HasCaught());
+          HandleFailure(script_state, ScriptValue(script_state->GetIsolate(),
+                                                  try_catch.Exception()));
+          return;
         }
       }
 
@@ -280,25 +285,7 @@ class ModelContext::ToolFunctionFinishedCallback
       }
       model_context_->OnToolExecuted(invocation_id_, *result);
     } else {
-      v8::Isolate* isolate = script_state->GetIsolate();
-      v8::Local<v8::Message> message =
-          v8::Exception::CreateMessage(isolate, value.V8Value());
-      String message_text = ToCoreStringWithNullCheck(isolate, message->Get());
-      if (message_text.empty()) {
-        message_text = "Unknown error";
-      }
-      SourceLocation* location = CaptureSourceLocation(
-          isolate, message, model_context_->GetExecutionContext());
-
-      model_context_->GetExecutionContext()->AddConsoleMessage(
-          MakeGarbageCollected<ConsoleMessage>(
-              mojom::blink::ConsoleMessageSource::kJavaScript,
-              mojom::blink::ConsoleMessageLevel::kError,
-              "WebMCP tool execution failed: " + message_text, location));
-
-      model_context_->OnToolExecuted(
-          invocation_id_,
-          base::unexpected(std::make_pair(value, script_state)));
+      HandleFailure(script_state, value);
     }
   }
 
@@ -308,6 +295,27 @@ class ModelContext::ToolFunctionFinishedCallback
   }
 
  private:
+  void HandleFailure(ScriptState* script_state, ScriptValue value) {
+    v8::Isolate* isolate = script_state->GetIsolate();
+    v8::Local<v8::Message> message =
+        v8::Exception::CreateMessage(isolate, value.V8Value());
+    String message_text = ToCoreStringWithNullCheck(isolate, message->Get());
+    if (message_text.empty()) {
+      message_text = "Unknown error";
+    }
+    SourceLocation* location = CaptureSourceLocation(
+        isolate, message, model_context_->GetExecutionContext());
+
+    model_context_->GetExecutionContext()->AddConsoleMessage(
+        MakeGarbageCollected<ConsoleMessage>(
+            mojom::blink::ConsoleMessageSource::kJavaScript,
+            mojom::blink::ConsoleMessageLevel::kError,
+            "WebMCP tool execution failed: " + message_text, location));
+
+    model_context_->OnToolExecuted(
+        invocation_id_, base::unexpected(std::make_pair(value, script_state)));
+  }
+
   Member<ModelContext> model_context_;
   const base::UnguessableToken invocation_id_;
   const bool success_;
@@ -319,10 +327,12 @@ ModelContext::ModelContext(Document& document)
       script_tool_host_remote_(document.GetExecutionContext()),
       model_context_host_remote_(document.GetExecutionContext()),
       model_context_receiver_(this, document.GetExecutionContext()) {
-  document.GetExecutionContext()->GetBrowserInterfaceBroker().GetInterface(
-      model_context_host_remote_.BindNewPipeAndPassReceiver(task_runner_));
-  model_context_host_remote_->BindModelContext(
-      model_context_receiver_.BindNewPipeAndPassRemote(task_runner_));
+  if (auto* execution_context = document.GetExecutionContext()) {
+    execution_context->GetBrowserInterfaceBroker().GetInterface(
+        model_context_host_remote_.BindNewPipeAndPassReceiver(task_runner_));
+    model_context_host_remote_->BindModelContext(
+        model_context_receiver_.BindNewPipeAndPassRemote(task_runner_));
+  }
 }
 
 void ModelContext::ForEachScriptTool(
@@ -366,7 +376,7 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
                                            "Duplicate tool name"));
   }
 
-  if (!IsValidToolName(tool->name())) {
+  if (!IsValidScriptToolName(tool->name().Utf8())) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -382,11 +392,11 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
 
   String input_schema;
   if (tool->hasInputSchema()) {
-    ExceptionState exception_state(script_state->GetIsolate());
-    input_schema = ValidateAndStringifyObject(script_state, exception_state,
-                                              tool->inputSchema());
+    input_schema = ValidateAndStringifyValue(
+        script_state, PassThroughException(script_state->GetIsolate()),
+        tool->inputSchema(), "input schema");
     if (!input_schema) {
-      // Exception already thrown by ValidateAndStringifyObject
+      // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
     }
   }
@@ -395,19 +405,9 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
   ScriptPromise promise = resolver->Promise();
 
-  AbortSignal::AlgorithmHandle* abort_handle = nullptr;
-  if (options && options->hasSignal()) {
-    AbortSignal* signal = options->signal();
-    if (signal->aborted()) {
-      resolver->Reject(signal->reason(script_state));
-      return promise;
-    }
-
-    // Grab the `AlgorithmHandle` and tie its lifetime to `ToolData` farther
-    // below.
-    abort_handle =
-        signal->AddAlgorithm(MakeGarbageCollected<ToolUnregisterAbortAlgorithm>(
-            this, tool->name(), resolver, signal));
+  if (options && options->hasSignal() && options->signal()->aborted()) {
+    resolver->Reject(options->signal()->reason(script_state));
+    return promise;
   }
 
   Vector<scoped_refptr<const SecurityOrigin>> exposed_origins;
@@ -423,6 +423,18 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
       }
       exposed_origins.push_back(origin);
     }
+  }
+
+  AbortSignal::AlgorithmHandle* abort_handle = nullptr;
+  if (options && options->hasSignal()) {
+    AbortSignal* signal = options->signal();
+    CHECK(!signal->aborted());
+
+    // Grab the `AlgorithmHandle` and tie its lifetime to `ToolData` farther
+    // below.
+    abort_handle =
+        signal->AddAlgorithm(MakeGarbageCollected<ToolUnregisterAbortAlgorithm>(
+            this, tool->name(), resolver, signal));
   }
 
   auto script_tool = mojom::blink::ScriptTool::New();
@@ -444,6 +456,11 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
     CHECK(tool->annotations()->hasUntrustedContentHint());
     script_tool->annotations->untrusted_content =
         tool->annotations()->untrustedContentHint();
+    CHECK(tool->annotations()->hasConsequentialHint());
+    script_tool->annotations->consequential =
+        tool->annotations()->consequentialHint();
+    CHECK(tool->annotations()->hasDebugging());
+    script_tool->annotations->debugging = tool->annotations()->debugging();
   }
 
   auto* tool_data = MakeGarbageCollected<ToolData>(
@@ -491,6 +508,8 @@ std::optional<ScriptToolDeclaration> ModelContext::GetScriptToolDeclaration(
   if (script_tool.annotations) {
     declaration.read_only = script_tool.annotations->read_only;
     declaration.untrusted_content = script_tool.annotations->untrusted_content;
+    declaration.consequential = script_tool.annotations->consequential;
+    declaration.debugging = script_tool.annotations->debugging;
   }
   return declaration;
 }
@@ -505,7 +524,7 @@ void ModelContext::OnToolFailed(ScriptToolExecutedCallback callback,
       blink::BindOnce(std::move(callback), base::unexpected(std::move(error))));
 }
 
-bool ModelContext::ExecuteTool(const base::UnguessableToken& invocation_id,
+bool ModelContext::ExecuteTool(base::UnguessableToken invocation_id,
                                const String& name,
                                const String& input_arguments,
                                ScriptToolExecutedCallback tool_executed_cb) {
@@ -545,42 +564,83 @@ bool ModelContext::ExecuteTool(const base::UnguessableToken& invocation_id,
                            std::move(tool_executed_cb));
   }
 
-  // Fire the `toolactivate` event *after* activating the tool, but potentially
+  // Fire the `toolactivated` event *after* activating the tool, but potentially
   // *before* the tool call finishes. Importantly, if the tool is a declarative
   // WebMCP tool, the form will be filled out synchronously above in
   // ExecuteDeclarativeTool(), so by the time the event is fired, the form will
   // be populated.
-  if (LocalDOMWindow* window = document_->domWindow()) {
-    // This is a synchronous, non-cancelable event.
-    window->DispatchEvent(
-        *WebMCPEvent::Create(event_type_names::kToolactivated, name));
-  }
+  // This is a synchronous, non-cancelable event.
+  DispatchEvent(
+      *ToolActivatedEvent::Create(event_type_names::kToolactivated, name));
 
   return success;
 }
 
-bool ModelContext::CancelTool(const base::UnguessableToken& invocation_id) {
-  auto it = pending_executions_.find(String(invocation_id.ToString()));
+bool ModelContext::CancelTool(base::UnguessableToken invocation_id) {
+  CHECK(document_->IsActive());
+
+  // It's possible for `invocation_id` to not match any pending execution, for
+  // example, if the tool execution finishes before a tool caller's signal to
+  // cancel execution comes in.
+  auto it = pending_executions_.find(invocation_id);
   if (it == pending_executions_.end()) {
     return false;
   }
   String tool_name = it->value.tool_name;
 
-  if (LocalDOMWindow* window = document_->domWindow()) {
-    // This is a synchronous, non-cancelable event. Note that this can re-enter
-    // JavaScript and modify `pending_executions_`.
-    window->DispatchEvent(
-        *WebMCPEvent::Create(event_type_names::kToolcancel, tool_name));
+  // It's possible that `invocation_id` matches an existing ID in
+  // `pending_executions_`, but that `tool_name` is not found in `tool_map_`.
+  // This can only happen for imperative tools. Consider this race:
+  //   1. The caller document of an imperative tool aborts its execution. This
+  //      sends an IPC to this method.
+  //   2. Before this method runs, the tool is unregistered. Imperative tool
+  //      unregistration synchronously removes the tool from `tool_map_`,
+  //      but leaves pending executions in `pending_executions_`. Pending
+  //      executions are cleaned up asynchronously in an IPC sent by the
+  //      unregistration flow.
+  //   3. This method finally runs, which finds a pending execution, but no
+  //      registered tool. The imperative path below can proceed OK!
+  //
+  // Note that this kind of `tool_name_` and `pending_executions_` desync cannot
+  // happen for declarative tools. Whenever a declarative tool is unregistered,
+  // it immediately invokes its `done_callback_` which removes the entry from
+  // `pending_executions_`, and removes the tool from `tool_map_` at the same
+  // time.
+  auto tool_it = tool_map_.find(tool_name);
+  if (tool_it != tool_map_.end() && tool_it->value->DeclarativeTool()) {
+    // For declarative tools, we can forcefully cancel the internal state
+    // machine and make the declarative tool "resolve" with an error. This will
+    // synchronously run the `HTMLFormMcpTool::done_callback_`, which handles
+    // removing the execution from `pending_executions_`.
+    tool_it->value->DeclarativeTool()->CancelTool();
+    CHECK(!pending_executions_.Contains(invocation_id));
+  } else {
+    // For imperative tools, we cannot forcefully reject the Promise that the
+    // tool returned. Instead, we remove the pending execution, manually run its
+    // callback to notify the browser of cancellation, and abort the signal that
+    // the tool execution function is observing. When the tool's returned
+    // Promise eventually settles, it will be safely ignored.
+    auto pending_execution = pending_executions_.Take(invocation_id);
+    CHECK(pending_execution.abort_controller);
+    CHECK(pending_execution.callback);
+
+    ScriptState* script_state =
+        ToScriptStateForMainWorld(document_->GetFrame());
+    if (script_state && script_state->ContextIsValid()) {
+      ScriptState::Scope scope(script_state);
+      pending_execution.abort_controller->abort(script_state);
+    }
+
+    // This invokes a DevTools probe which can enter script and detach the
+    // document.
+    OnToolFailed(std::move(pending_execution.callback), invocation_id,
+                 ScriptToolError(ScriptToolErrorCode::kToolCancelled));
   }
 
-  // The pending_executions_ map might have been rehashed during DispatchEvent.
-  auto pending_execution =
-      pending_executions_.Take(String(invocation_id.ToString()));
-  if (pending_execution.callback.is_null()) {
-    return false;
-  }
-  OnToolFailed(std::move(pending_execution.callback), invocation_id,
-               ScriptToolError(ScriptToolErrorCode::kToolCancelled));
+  // Dispatch the synchronous toolcancel event for both types of tools.
+  DispatchEvent(
+      *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
+
   return true;
 }
 
@@ -630,12 +690,12 @@ void ModelContext::DidFinishParsing() {
 //     but respondWith() isn't called, an error is reported back to the agent.)
 void ModelContext::ExecuteDeclarativeTool(
     DeclarativeWebMCPTool* tool,
-    const base::UnguessableToken& invocation_id,
+    base::UnguessableToken invocation_id,
     const String& input_arguments,
     AbortController* abort_controller,
     ScriptToolExecutedCallback tool_executed_cb) {
-  // TODO(479598776): Add support for tracking execution of
-  // declarative tools in pending_executions_, so that they can be cancelled.
+  CHECK(abort_controller);
+
   std::optional<scheduler::TaskAttributionTracker::TaskScope> task_scope;
   if (auto* tracker = document_->GetAgent().isolate()
                           ? scheduler::TaskAttributionTracker::From(
@@ -644,12 +704,23 @@ void ModelContext::ExecuteDeclarativeTool(
     task_scope = tracker->SetTaskStateVariable(
         MakeGarbageCollected<ScriptToolContext>(invocation_id));
   }
+
+  pending_executions_.insert(invocation_id,
+                             PendingExecution{
+                                 .tool_name = tool->ToolName(),
+                                 .callback = std::move(tool_executed_cb),
+                                 .abort_controller = abort_controller,
+                             });
+
   tool->ExecuteTool(
       invocation_id, input_arguments,
       blink::BindOnce(
           [](Document* document, base::UnguessableToken invocation_id,
-             ScriptToolExecutedCallback tool_executed_cb,
              base::expected<String, ScriptToolError> result) {
+            CHECK(document);
+            ModelContext* model_context =
+                ModelContextSupplement::modelContext(*document);
+            CHECK(model_context);
             if (result.has_value()) {
               // A null string indicates a cross-document navigation, in which
               // case we don't want to emit a toolResponded event here. The
@@ -661,10 +732,13 @@ void ModelContext::ExecuteDeclarativeTool(
               probe::WebMCPToolFailed(document, result.error(), invocation_id,
                                       /*exception=*/std::nullopt);
             }
-            std::move(tool_executed_cb).Run(result);
+            auto it = model_context->pending_executions_.find(invocation_id);
+            if (it != model_context->pending_executions_.end()) {
+              std::move(it->value.callback).Run(result);
+              model_context->pending_executions_.erase(it);
+            }
           },
-          WrapWeakPersistent(document_.Get()), invocation_id,
-          std::move(tool_executed_cb)));
+          WrapWeakPersistent(document_.Get()), invocation_id));
 }
 
 // This overload is used for JS-provided tool functions. It converts the input
@@ -672,14 +746,13 @@ void ModelContext::ExecuteDeclarativeTool(
 // waits for the promise to resolve, JSON-stringifies the result, and passes
 // it to OnToolExecuted().
 bool ModelContext::ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
-                                 const base::UnguessableToken& invocation_id,
+                                 base::UnguessableToken invocation_id,
                                  const String& name,
                                  const String& input_arguments,
                                  AbortController* abort_controller,
                                  ScriptToolExecutedCallback tool_executed_cb) {
   UseCounter::Count(document_, WebFeature::kModelContextExecuteImperativeTool);
   CHECK(abort_controller);
-  AbortSignal* signal = abort_controller->signal();
 
   ScriptState* script_state = tool_function->CallbackRelevantScriptState();
   ScriptState::Scope scope(script_state);
@@ -695,52 +768,35 @@ bool ModelContext::ExecuteV8Tool(V8ToolExecuteCallback* tool_function,
     return false;
   }
 
+  std::optional<scheduler::TaskAttributionTracker::TaskScope> task_scope;
+  if (auto* tracker =
+          scheduler::TaskAttributionTracker::From(script_state->GetIsolate())) {
+    task_scope = tracker->SetTaskStateVariable(
+        MakeGarbageCollected<ScriptToolContext>(invocation_id));
+  }
+  ToolExecuteCallbackOptions* execute_options =
+      ToolExecuteCallbackOptions::Create();
+  execute_options->setSignal(abort_controller->signal());
+  v8::Maybe<ScriptPromise<IDLAny>> maybe_result =
+      tool_function->Invoke(nullptr, std::move(script_object), execute_options);
+
   ScriptPromise<IDLAny> result;
-  if (signal && signal->aborted()) {
-    result = ScriptPromise<IDLAny>::Reject(script_state,
-                                           signal->reason(script_state));
+  // If the callback couldn't be run for some reason, treat it as an empty
+  // promise rejected with an abort exception.
+  if (maybe_result.IsNothing()) {
+    result = ScriptPromise<IDLAny>::RejectWithDOMException(
+        script_state, MakeGarbageCollected<DOMException>(
+                          DOMExceptionCode::kAbortError, "Failure"));
   } else {
-    std::optional<scheduler::TaskAttributionTracker::TaskScope> task_scope;
-    if (auto* tracker = scheduler::TaskAttributionTracker::From(
-            script_state->GetIsolate())) {
-      task_scope = tracker->SetTaskStateVariable(
-          MakeGarbageCollected<ScriptToolContext>(invocation_id));
-    }
-    v8::Maybe<ScriptPromise<IDLAny>> maybe_result =
-        tool_function->Invoke(nullptr, {std::move(script_object)});
-
-    // If the callback couldn't be run for some reason, treat it as an empty
-    // promise rejected with an abort exception.
-    if (maybe_result.IsNothing()) {
-      result = ScriptPromise<IDLAny>::RejectWithDOMException(
-          script_state, MakeGarbageCollected<DOMException>(
-                            DOMExceptionCode::kAbortError, "Failure"));
-    } else {
-      result = maybe_result.FromJust();
-    }
+    result = maybe_result.FromJust();
   }
 
-  // Use blink::ScopedAbortState to manage the abort algorithm lifecycle.
-  // The state is wrapped in a unique_ptr and passed to the cleanup callback
-  // to ensure the abort algorithm is unregistered when the tool finishes.
-  std::unique_ptr<ScopedAbortState> scoped_abort_state;
-  if (signal && !signal->aborted()) {
-    auto callback =
-        blink::BindOnce(base::IgnoreResult(&ModelContext::CancelTool),
-                        WrapWeakPersistent(this), invocation_id);
-    auto* handle = signal->AddAlgorithm(std::move(callback));
-    scoped_abort_state = std::make_unique<ScopedAbortState>(signal, handle);
-  }
-
-  pending_executions_.insert(
-      String(invocation_id.ToString()),
-      PendingExecution{
-          .tool_name = name,
-          .callback = std::move(tool_executed_cb),
-          .invocation_id = invocation_id,
-          .abort_controller = abort_controller,
-          .scoped_abort_state = std::move(scoped_abort_state),
-      });
+  pending_executions_.insert(invocation_id,
+                             PendingExecution{
+                                 .tool_name = name,
+                                 .callback = std::move(tool_executed_cb),
+                                 .abort_controller = abort_controller,
+                             });
 
   result.Then(script_state,
               MakeGarbageCollected<ToolFunctionFinishedCallback>(
@@ -771,6 +827,9 @@ void ModelContext::RegisterDeclarativeTool(
 
   // TODO(https://crbug.com/509983792): Surface an error if the tool's name is
   // not valid.
+  if (!IsValidScriptToolName(declarative_tool->ToolName().Utf8())) {
+    return;
+  }
   UseCounter::Count(document_,
                     WebFeature::kModelContextRegisterDeclarativeTool);
 
@@ -796,8 +855,7 @@ void ModelContext::RegisterDeclarativeTool(
 void ModelContext::OnToolExecuted(
     const base::UnguessableToken& invocation_id,
     base::expected<String, std::pair<ScriptValue, ScriptState*>> result) {
-  auto pending_execution =
-      pending_executions_.Take(String(invocation_id.ToString()));
+  auto pending_execution = pending_executions_.Take(invocation_id);
   if (pending_execution.callback.is_null()) {
     return;
   }
@@ -859,6 +917,11 @@ void ModelContext::ExecuteScriptTool(
                     }
                   },
                   std::move(callback)));
+}
+
+void ModelContext::CancelScriptTool(
+    const base::UnguessableToken& invocation_id) {
+  CancelTool(invocation_id);
 }
 
 HeapVector<Member<const ToolData>> ModelContext::ListTools() const {
@@ -977,12 +1040,23 @@ void ModelContext::OnGetScriptToolsCompleted(
     result->setTitle(t->title);
     result->setDescription(t->description);
     if (!t->input_schema.IsNull()) {
-      result->setInputSchema(t->input_schema);
+      ScriptState* script_state = resolver->GetScriptState();
+      ScriptState::Scope scope(script_state);
+      v8::TryCatch try_catch(script_state->GetIsolate());
+      auto script_object =
+          JSONStringToScriptObject(script_state, t->input_schema);
+      ScriptValue script_value = script_object;
+      if (try_catch.HasCaught() || script_value.IsEmpty()) {
+        continue;
+      }
+      result->setInputSchema(script_object);
     }
     if (t->annotations) {
       auto* annotations = ToolAnnotations::Create();
       annotations->setReadOnlyHint(t->annotations->read_only);
       annotations->setUntrustedContentHint(t->annotations->untrusted_content);
+      annotations->setConsequentialHint(t->annotations->consequential);
+      annotations->setDebugging(t->annotations->debugging);
       result->setAnnotations(annotations);
     }
 
@@ -1006,7 +1080,7 @@ void ModelContext::OnGetScriptToolsCompleted(
 ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
     ScriptState* script_state,
     RegisteredTool* tool,
-    String input_arguments,
+    ScriptValue input_object,
     const ExecuteToolOptions* options) {
   if (!document_->IsActive()) {
     return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
@@ -1031,14 +1105,30 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
                                            kPermissionPolicyNotEnabledError));
   }
 
+  KURL expected_url(NullUrl(), tool->origin());
+  if (!expected_url.IsValid()) {
+    return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
+        script_state,
+        MakeGarbageCollected<DOMException>(DOMExceptionCode::kNotSupportedError,
+                                           "The provided origin is invalid."));
+  }
+
   scoped_refptr<SecurityOrigin> expected_target_origin =
-      SecurityOrigin::CreateFromString(tool->origin());
+      SecurityOrigin::Create(expected_url);
   if (expected_target_origin->IsOpaque()) {
     return ScriptPromise<IDLNullable<IDLString>>::RejectWithDOMException(
         script_state, MakeGarbageCollected<DOMException>(
-                          DOMExceptionCode::kDataError,
+                          DOMExceptionCode::kNotSupportedError,
                           "Cannot execute tools that live in a document with "
                           "an opaque origin."));
+  }
+
+  String input_arguments = ValidateAndStringifyValue(
+      script_state, PassThroughException(script_state->GetIsolate()),
+      input_object, "input object");
+  if (!input_arguments) {
+    // Exception already thrown by ValidateAndStringifyValue.
+    return EmptyPromise();
   }
 
   auto* resolver =
@@ -1064,30 +1154,35 @@ ScriptPromise<IDLNullable<IDLString>> ModelContext::executeTool(
   LocalFrame* local_frame = document_->GetFrame();
   CHECK(local_frame);
 
+  base::UnguessableToken invocation_id = base::UnguessableToken::Create();
+
   std::unique_ptr<ScopedAbortState> scoped_abort_state;
   if (options && options->hasSignal()) {
     AbortSignal* signal = options->signal();
     if (signal->aborted()) {
-      resolver->RejectWithDOMException(DOMExceptionCode::kAbortError,
-                                       "Execution cancelled.");
+      resolver->Reject(signal->reason(resolver->GetScriptState()));
       return promise;
     }
 
-    auto* handle = signal->AddAlgorithm(BindOnce(
-        [](ScriptPromiseResolver<IDLNullable<IDLString>>* resolver,
-           ScriptState* script_state, AbortSignal* signal) {
+    auto* handle = signal->AddAlgorithm(blink::BindOnce(
+        [](ModelContext* self,
+           ScriptPromiseResolver<IDLNullable<IDLString>>* resolver,
+           ScriptState* script_state, AbortSignal* signal,
+           const base::UnguessableToken& invocation_id) {
           if (resolver->GetScriptState() &&
               resolver->GetScriptState()->ContextIsValid()) {
             resolver->Reject(signal->reason(script_state));
           }
+          if (self && self->model_context_host_remote_.is_bound()) {
+            self->model_context_host_remote_->CancelRemoteScriptTool(
+                invocation_id);
+          }
         },
-        WrapPersistent(resolver), WrapPersistent(script_state),
-        WrapPersistent(signal)));
+        WrapWeakPersistent(this), WrapPersistent(resolver),
+        WrapPersistent(script_state), WrapPersistent(signal), invocation_id));
 
     scoped_abort_state = std::make_unique<ScopedAbortState>(signal, handle);
   }
-
-  base::UnguessableToken invocation_id = base::UnguessableToken::Create();
 
   model_context_host_remote_->ExecuteRemoteScriptTool(
       invocation_id, frame_token, expected_target_origin, tool->name(),

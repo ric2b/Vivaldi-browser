@@ -55,6 +55,7 @@ void PrintTo(const BrowsingHistoryService::QueryResultsInfo& info,
 namespace {
 
 using ::testing::AllOf;
+using ::testing::Each;
 using ::testing::ElementsAre;
 using ::testing::Field;
 using ::testing::IsEmpty;
@@ -79,19 +80,38 @@ Time OffsetToTimeWithBaseline(base::Time baseline_time, int64_t hour_offset) {
 }
 
 struct TestResult {
+  TestResult(std::string url,
+             int64_t hour_offset,
+             HistoryEntry::EntryType type = HistoryEntry::LOCAL_ENTRY,
+             std::string remote_icon_url_for_uma = "",
+             VisitSource visit_source = VisitSource::SOURCE_BROWSED,
+             bool is_actor_visit = false,
+             std::string client_id = "")
+      : url(std::move(url)),
+        hour_offset(hour_offset),
+        type(type),
+        remote_icon_url_for_uma(std::move(remote_icon_url_for_uma)),
+        visit_source(visit_source),
+        is_actor_visit(is_actor_visit),
+        client_id(client_id.empty() && type == HistoryEntry::REMOTE_ENTRY
+                      ? FakeWebHistoryService::kDefaultClientId
+                      : std::move(client_id)) {}
+
   std::string url;
   int64_t hour_offset;  // Visit time in hours past the baseline time.
   HistoryEntry::EntryType type;
   std::string remote_icon_url_for_uma;
   VisitSource visit_source = VisitSource::SOURCE_BROWSED;
   bool is_actor_visit = false;
+  std::string client_id;
 };
 
 void PrintTo(const TestResult& result, std::ostream* os) {
   *os << "{url: " << result.url << ", hour_offset: " << result.hour_offset
       << ", type: " << result.type
       << ", remote_icon_url_for_uma: " << result.remote_icon_url_for_uma
-      << ", visit_source: " << static_cast<int>(result.visit_source) << "}";
+      << ", visit_source: " << static_cast<int>(result.visit_source)
+      << ", client_id: " << result.client_id << "}";
 }
 
 MATCHER_P2(MatchesHistory, baseline_time, expected, "") {
@@ -102,7 +122,8 @@ MATCHER_P2(MatchesHistory, baseline_time, expected, "") {
          arg.remote_icon_url_for_uma ==
              GURL(expected.remote_icon_url_for_uma) &&
          arg.is_actor_visit ==
-             (expected.visit_source == VisitSource::SOURCE_ACTOR);
+             (expected.visit_source == VisitSource::SOURCE_ACTOR) &&
+         arg.client_id == expected.client_id;
 }
 
 MATCHER_P3(MatchesQueryResult,
@@ -145,6 +166,11 @@ class TestBrowsingHistoryDriver : public BrowsingHistoryDriver {
 
   int GetHistoryDeletedCount() { return history_deleted_count_; }
 
+  const std::vector<ExpireHistoryArgs>& GetExpireHistoryArgs() const {
+    return expire_list_;
+  }
+  void ClearExpireHistoryArgs() { expire_list_.clear(); }
+
   void RunContinuation() {
     EXPECT_TRUE(continuation_closure_);
     std::move(continuation_closure_).Run();
@@ -162,7 +188,9 @@ class TestBrowsingHistoryDriver : public BrowsingHistoryDriver {
   void OnRemoveVisitsComplete() override {}
   void OnRemoveVisitsFailed() override {}
   void OnRemoveVisits(
-      const std::vector<ExpireHistoryArgs>& expire_list) override {}
+      const std::vector<ExpireHistoryArgs>& expire_list) override {
+    expire_list_ = expire_list;
+  }
   void HistoryDeleted() override { history_deleted_count_++; }
   void HasOtherFormsOfBrowsingHistory(bool has_other_forms,
                                       bool has_synced_results) override {}
@@ -175,6 +203,7 @@ class TestBrowsingHistoryDriver : public BrowsingHistoryDriver {
       base::OnceCallback<void(bool)> callback) override {}
 
   int history_deleted_count_ = 0;
+  std::vector<ExpireHistoryArgs> expire_list_;
   std::vector<QueryResult> query_results_;
   base::OnceClosure continuation_closure_;
   raw_ptr<WebHistoryService> web_history_;
@@ -212,9 +241,10 @@ class ReversedWebHistoryService : public TestWebHistoryService {
       base::Time begin,
       base::Time end,
       size_t count,
+      const std::vector<std::string>& client_ids,
       bool* more_results_left) override {
-    auto result = FakeWebHistoryService::GetVisitsBetween(begin, end, count,
-                                                          more_results_left);
+    auto result = FakeWebHistoryService::GetVisitsBetween(
+        begin, end, count, client_ids, more_results_left);
     std::ranges::reverse(result);
     return result;
   }
@@ -287,7 +317,8 @@ class BrowsingHistoryServiceTest : public ::testing::Test {
                                  OffsetToTime(entry.hour_offset), source);
       } else if (entry.type == kRemote) {
         web_history->AddSyncedVisit(entry.url, OffsetToTime(entry.hour_offset),
-                                    entry.remote_icon_url_for_uma);
+                                    entry.remote_icon_url_for_uma,
+                                    entry.client_id);
       } else {
         NOTREACHED();
       }
@@ -367,12 +398,7 @@ class BrowsingHistoryServiceTest : public ::testing::Test {
   std::unique_ptr<TestBrowsingHistoryService> browsing_history_service_;
 };
 
-
-TEST_F(BrowsingHistoryServiceTest, QueryHistoryExcludes404s) {
-  // Allow saving 404 visits to History.
-  base::test::ScopedFeatureList scoped_featurelist;
-  scoped_featurelist.InitAndEnableFeature(history::kVisitedLinksOn404);
-
+TEST_F(BrowsingHistoryServiceTest, QueryHistoryIncludes404s) {
   // Add a non-404 visit.
   AddHistory({{kUrl1, 1, kLocal}});
 
@@ -385,10 +411,11 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryExcludes404s) {
 
   BlockUntilHistoryProcessesPendingRequests();
 
-  // 404s should be excluded from query results.
+  // 404s should be included in the query results by default.
   EXPECT_THAT(QueryHistory(),
               MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
-                                 std::vector<TestResult>{{kUrl1, 1, kLocal}}));
+                                 std::vector<TestResult>{{kUrl2, 2, kLocal},
+                                                         {kUrl1, 1, kLocal}}));
 }
 
 TEST_F(BrowsingHistoryServiceTest, QueryHistoryNoSources) {
@@ -426,6 +453,31 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryWithAppIdFilter) {
   EXPECT_THAT(QueryHistory(options),
               MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
                                  std::vector<TestResult>{}));
+}
+
+TEST_F(BrowsingHistoryServiceTest, QueryHistoryWithClientIdFilter) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kWebHistoryUseNewApi);
+
+  ResetService(driver(), nullptr, sync());
+  AddHistory({{kUrl1, 1, kRemote, "", VisitSource::SOURCE_BROWSED, false,
+               "client_1"},
+              {kUrl2, 2, kRemote, "", VisitSource::SOURCE_BROWSED, false,
+               "client_2"},
+              {kUrl3, 3, kRemote, "", VisitSource::SOURCE_BROWSED, false,
+               "client_1"}});
+
+  QueryOptions options;
+  options.client_ids = {"client_1"};
+
+  EXPECT_THAT(QueryHistory(options),
+              MatchesQueryResult(
+                  baseline_time_, /*reached_beginning*/ true,
+                  std::vector<TestResult>{
+                      {kUrl3, 3, kRemote, "", VisitSource::SOURCE_BROWSED,
+                       false, "client_1"},
+                      {kUrl1, 1, kRemote, "", VisitSource::SOURCE_BROWSED,
+                       false, "client_1"}}));
 }
 
 TEST_F(BrowsingHistoryServiceTest, EmptyQueryHistoryJustWeb) {
@@ -518,7 +570,6 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryHostOnlyRemote) {
 
   QueryOptions options;
   options.max_count = 0;
-  options.host_only = false;
   EXPECT_THAT(QueryHistory(u"eight.com", options),
               MatchesQueryResult(baseline_time_,
                                  /*reached_beginning*/ true,
@@ -527,12 +578,62 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryHostOnlyRemote) {
                                      {kUrl9, 2, kRemote},
                                      {kUrl8, 1, kRemote},
                                  }));
-  options.host_only = true;
-  EXPECT_THAT(QueryHistory(u"eight.com", options),
+  options.hostname_suffix = "eight.com";
+  EXPECT_THAT(QueryHistory(u"", options),
               MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
                                  std::vector<TestResult>{
                                      {kUrl8, 1, kRemote},
                                  }));
+}
+
+TEST_F(BrowsingHistoryServiceTest, QueryHistoryHostOnlyRemoteSuffixMatching) {
+  const char kSubdomainUrl[] = "http://sub.eight.com";
+  AddHistory({{kUrl8, 1, kRemote}, {kSubdomainUrl, 2, kRemote}});
+
+  QueryOptions options;
+  options.max_count = 0;
+  options.hostname_suffix = "eight.com";
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeature(
+        kBrowsingHistoryImprovedHostnameSuffixMatching);
+
+    // With feature enabled, both sub.eight.com and eight.com match, and
+    // matching is case-insensitive.
+    EXPECT_THAT(QueryHistory(u"", options),
+                MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
+                                   std::vector<TestResult>{
+                                       {kSubdomainUrl, 2, kRemote},
+                                       {kUrl8, 1, kRemote},
+                                   }));
+    options.hostname_suffix = "EiGhT.cOm";
+    EXPECT_THAT(QueryHistory(u"", options),
+                MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
+                                   std::vector<TestResult>{
+                                       {kSubdomainUrl, 2, kRemote},
+                                       {kUrl8, 1, kRemote},
+                                   }));
+  }
+
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndDisableFeature(
+        kBrowsingHistoryImprovedHostnameSuffixMatching);
+
+    // With feature disabled, only exact host eight.com matches, and matching
+    // is case-sensitive.
+    options.hostname_suffix = "eight.com";
+    EXPECT_THAT(QueryHistory(u"", options),
+                MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
+                                   std::vector<TestResult>{
+                                       {kUrl8, 1, kRemote},
+                                   }));
+    options.hostname_suffix = "EiGhT.cOm";
+    EXPECT_THAT(QueryHistory(u"", options),
+                MatchesQueryResult(baseline_time_, /*reached_beginning*/ true,
+                                   std::vector<TestResult>{}));
+  }
 }
 
 TEST_F(BrowsingHistoryServiceTest, QueryHistoryLocalPagingPartial) {
@@ -555,14 +656,13 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryLocalPagingFull) {
   AddHistory({{kUrl1, 1, kLocal}, {kUrl2, 2, kLocal}, {kUrl3, 3, kLocal}});
   // The first query doesn't reach the beginning, since there were just enough
   // local results to fulfill the request and remote hasn't been queried yet.
-  EXPECT_THAT(QueryHistory(3),
-              MatchesQueryResult(baseline_time_,
-                                 /*reached_beginning*/ false,
-                                 std::vector<TestResult>{
-                                     {kUrl3, 3, kLocal},
-                                     {kUrl2, 2, kLocal},
-                                     {kUrl1, 1, kLocal},
-                                 }));
+  EXPECT_THAT(QueryHistory(3), MatchesQueryResult(baseline_time_,
+                                                  /*reached_beginning*/ false,
+                                                  std::vector<TestResult>{
+                                                      {kUrl3, 3, kLocal},
+                                                      {kUrl2, 2, kLocal},
+                                                      {kUrl1, 1, kLocal},
+                                                  }));
 
   EXPECT_THAT(ContinueQuery(), MatchesQueryResult(baseline_time_,
                                                   /*reached_beginning*/ true,
@@ -717,7 +817,6 @@ TEST_F(BrowsingHistoryServiceTest, QueryHistoryPending) {
                                                       {kUrl1, 1, kRemote},
                                                   }));
 }
-
 
 TEST_F(BrowsingHistoryServiceTest, RetryOnRemoteFailureEmpty) {
   web_history()->SetupFakeResponse(false, 0);
@@ -932,6 +1031,50 @@ TEST_F(BrowsingHistoryServiceTest, RemoveVisitsMetric) {
   }
 }
 
+TEST_F(BrowsingHistoryServiceTest, RemoveVisitsDeduplicatedEntries) {
+  std::vector<HistoryEntry> entries;
+
+  {
+    HistoryEntry entry;
+    entry.url = GURL("http://www.a.com");
+    entry.all_timestamps[GURL("http://www.a.com")] = {
+        OffsetToTime(1), OffsetToTime(2), OffsetToTime(3)};
+    entry.all_timestamps[GURL("http://www.a.com/1")] = {OffsetToTime(4),
+                                                        OffsetToTime(5)};
+    entry.all_timestamps[GURL("http://www.a.com/2")] = {OffsetToTime(6)};
+    entries.push_back(std::move(entry));
+  }
+  {
+    HistoryEntry entry;
+    entry.url = GURL("http://www.b.com");
+    entry.all_timestamps[GURL("http://www.b.com")] = {OffsetToTime(1)};
+    entry.all_timestamps[GURL("http://www.b.com/2")] = {
+        OffsetToTime(2), OffsetToTime(3), OffsetToTime(4)};
+    entries.push_back(std::move(entry));
+  }
+
+  service()->RemoveVisits(entries);
+
+  std::vector<ExpireHistoryArgs> expire_list = driver()->GetExpireHistoryArgs();
+  EXPECT_EQ(2u, expire_list.size());
+
+  // Each entry's ExpireHistoryArgs should contain all unique URLs from
+  // `all_timestamps`.
+  EXPECT_THAT(expire_list,
+              ElementsAre(Field(&ExpireHistoryArgs::urls,
+                                ElementsAre(GURL("http://www.a.com"),
+                                            GURL("http://www.a.com/1"),
+                                            GURL("http://www.a.com/2"))),
+                          Field(&ExpireHistoryArgs::urls,
+                                ElementsAre(GURL("http://www.b.com"),
+                                            GURL("http://www.b.com/2")))));
+
+  EXPECT_THAT(expire_list,
+              Each(AllOf(Field(&ExpireHistoryArgs::begin_time, baseline_time_),
+                         Field(&ExpireHistoryArgs::end_time,
+                               baseline_time_ + base::Days(1)))));
+}
+
 #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
 TEST_F(BrowsingHistoryServiceTest, IncludeActorVisits) {
   AddHistory({
@@ -1008,7 +1151,7 @@ TEST_F(BrowsingHistoryServiceTest, GroupSimilarVisits) {
   HistoryAddPageArgs page2;
   page2.url = GURL("http://www.b.com/1");
   page2.time = OffsetToTime(3);
-  page2.title = u"Title B";
+  page2.title = u"Title A";
   local_history()->AddPage(page2);
 
   // Add a remote page with a different URL but the same domain and title as
@@ -1037,14 +1180,13 @@ TEST_F(BrowsingHistoryServiceTest, GroupSimilarVisits) {
 
   BlockUntilHistoryProcessesPendingRequests();
 
-  EXPECT_THAT(
-      QueryHistory(),
-      MatchesQueryResult(baseline_time_, /*reached_beginning=*/true,
-                         std::vector<TestResult>{
-                             {"http://www.a.com/1", 5, kLocal},
-                             {"http://www.b.com/1", 3, kLocal},
-                             {"http://www.a.com/3", 1, kLocal},
-                         }));
+  EXPECT_THAT(QueryHistory(),
+              MatchesQueryResult(baseline_time_, /*reached_beginning=*/true,
+                                 std::vector<TestResult>{
+                                     {"http://www.a.com/1", 5, kLocal},
+                                     {"http://www.b.com/1", 3, kLocal},
+                                     {"http://www.a.com/3", 1, kLocal},
+                                 }));
 }
 
 TEST_F(BrowsingHistoryServiceTest, ShouldQueryActorVisitsOnly) {

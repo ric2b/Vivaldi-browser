@@ -46,6 +46,7 @@ tests = [
   'math',
   'math_coverage_offset',
   'subset_base',
+  'subset_base_v1',
   # TODO: re-enable once colrv1 subsetting is stabilized.
   # 'colrv1.notoemoji',
   'colrv1',
@@ -62,6 +63,7 @@ tests = [
   'instantiate_colrv1',
   'instantiate_glyf',
   'instantiate_cff2',
+  'instantiate_cff2_partial',
   'downgrade_cff2',
   'instantiate_cff2_tsb',
   'full_instance',
@@ -75,6 +77,7 @@ tests = [
   'instantiate_cff2_update_metrics',
   'layout.empty_ligature_offset',
   'glyf_partial_instancing',
+  'hvar_partial_instance_implicit_map',
   'mvar_partial_instance',
   'update_def_wght',
   'feature_variations_partial_instance',
@@ -86,6 +89,7 @@ tests = [
   'colrv1_partial_instance',
   'instantiate_gvar_padding',
   'avar2_full_instance',
+  'avar2_null_varstore_partial_instance',
   'subset_gvar_padding',
 ]
 
@@ -103,6 +107,7 @@ repack_tests = [
   'isolation',
   'advanced_prioritization',
   'space_splitting',
+  'duplicate_before_mutation',
 ]
 
 run_test = find_program('run-tests.py')

@@ -1,0 +1,233 @@
+/* Copyright (c) 2026 Vivaldi Technologies AS. All rights reserved */
+/* Reader Mode WebUI page styles. */
+
+:root {
+  /* Fallbacks, applyStyle() in reader.js overrides these. */
+  --reader-bg: #f6f6f6;
+  --reader-fg: #111111;
+  --reader-link: #2c6cb0;
+  --reader-measure: 64ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --reader-bg: #1a1a1a;
+    --reader-fg: #f0f0f0;
+    --reader-link: #6cb2eb;
+  }
+}
+
+body[data-theme="light"] {
+  --reader-bg: #f6f6f6;
+  --reader-fg: #111111;
+  --reader-link: #2c6cb0;
+}
+
+body[data-theme="dark"] {
+  --reader-bg: #1a1a1a;
+  --reader-fg: #f0f0f0;
+  --reader-link: #6cb2eb;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--reader-bg);
+  color: var(--reader-fg);
+  font-family: sans-serif;
+  font-size: 1.3em;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.5;
+  transition:
+    color 200ms cubic-bezier(0.4, 0, 1, 1),
+    background-color 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Content */
+#reader-content {
+  margin: 0 auto;
+  padding: 40px 10px 80px;
+  text-orientation: upright;
+}
+
+body.vertical #reader-content {
+  box-sizing: border-box;
+  padding: 40px 60px 0;
+  height: 100vh;
+  overflow: auto;
+}
+
+.reader-status {
+  text-align: center;
+  padding: 2em 1em;
+  font-style: italic;
+  opacity: 0.8;
+}
+
+/* Loading state shown while the article is being fetched. */
+.reader-loading-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  min-height: 50vh;
+}
+
+.reader-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid rgba(128, 128, 128, 0.25);
+  border-top-color: var(--reader-fg);
+  border-radius: 50%;
+  animation: reader-spin 0.8s linear infinite;
+}
+
+@keyframes reader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+#reader-article {
+  max-width: var(--reader-measure);
+  margin: 0 auto;
+}
+
+body.vertical #reader-article {
+  max-width: none;
+  height: var(--reader-measure);
+}
+
+/* Article typography (ported from the previous reader.css) */
+#reader-article * {
+  max-width: 100%;
+  line-height: inherit;
+  vertical-align: baseline;
+  background: transparent;
+}
+
+#reader-article p {
+  margin: 1.5em 0;
+}
+
+body.vertical #reader-article p {
+  margin: 0 1.5em;
+}
+
+#reader-article h1 {
+  font-size: 1.8em;
+  line-height: 1.35;
+}
+
+#reader-article h1,
+#reader-article h2,
+#reader-article h3,
+#reader-article h4,
+#reader-article h5,
+#reader-article h6,
+#reader-article b {
+  font-weight: 700;
+}
+
+#reader-article hr {
+  border-style: solid;
+  border-width: 0 0 0.5px 0.5px;
+}
+
+#reader-article .byline,
+#reader-article .figcaption {
+  font-style: italic;
+}
+
+#reader-article img {
+  max-width: 100%;
+  height: auto;
+}
+
+body.vertical #reader-article img {
+  max-height: 100%;
+  width: auto;
+}
+
+#reader-article a {
+  color: var(--reader-link);
+}
+
+#reader-article code {
+  font-weight: 500;
+}
+
+#reader-article pre {
+  font-weight: 300;
+  background-color: rgba(128, 128, 128, 0.05);
+  border: 1px solid rgba(128, 128, 128, 0.1);
+  white-space: pre-wrap;
+  padding: 0.5em;
+  margin: 1.5em 0;
+}
+
+#reader-article code,
+#reader-article pre {
+  text-align: left;
+  max-width: 100%;
+  writing-mode: horizontal-tb;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+body.vertical #reader-article pre {
+  margin: 0 1.5em;
+  max-width: 80%;
+  max-height: 100%;
+}
+
+#reader-article blockquote {
+  border-left: 2px solid currentColor;
+  padding-left: 1em;
+  margin-left: 0;
+}
+
+#reader-article blockquote p {
+  font-style: italic;
+}
+
+#reader-article iframe,
+#reader-article textarea,
+#reader-article input {
+  display: none;
+}
+
+#reader-article img.wp-smiley,
+#reader-article img.emoji {
+  display: inline-block;
+  border-width: 0;
+  width: 1em;
+  margin: 0 0.07em;
+  padding: 0;
+}
+
+#reader-article .visually-hidden,
+#reader-article .visuallyhidden,
+#reader-article .sr-only {
+  display: inline-block;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  border-width: 0;
+}
+
+#reader-article .caption,
+#reader-article .wp-caption-text,
+#reader-article figcaption {
+  font-size: 0.9em;
+  line-height: 1.48em;
+  font-style: italic;
+}

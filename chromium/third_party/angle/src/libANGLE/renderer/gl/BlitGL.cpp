@@ -73,12 +73,15 @@ class [[nodiscard]] ScopedGLState : angle::NonCopyable
 
     ScopedGLState() {}
 
-    ~ScopedGLState() { ASSERT(mExited); }
+    ~ScopedGLState() { (void)exit(); }
 
     angle::Result enter(const gl::Context *context, gl::Rectangle viewport, int keepState = 0)
     {
+        ASSERT(mContext == nullptr);
         ContextGL *contextGL         = GetImplAs<ContextGL>(context);
         StateManagerGL *stateManager = contextGL->getStateManager();
+
+        mContext = context;
 
         if (!(keepState & KEEP_SCISSOR))
         {
@@ -108,9 +111,15 @@ class [[nodiscard]] ScopedGLState : angle::NonCopyable
         return stateManager->pauseAllQueries(context);
     }
 
-    angle::Result exit(const gl::Context *context)
+    angle::Result exit()
     {
-        mExited = true;
+        if (mContext == nullptr)
+        {
+            return angle::Result::Continue;
+        }
+
+        const gl::Context *context = mContext;
+        mContext                   = nullptr;
 
         ContextGL *contextGL         = GetImplAs<ContextGL>(context);
         StateManagerGL *stateManager = contextGL->getStateManager();
@@ -119,9 +128,10 @@ class [[nodiscard]] ScopedGLState : angle::NonCopyable
         return stateManager->resumeAllQueries(context);
     }
 
-    void willUseTextureUnit(const gl::Context *context, int unit)
+    void willUseTextureUnit(int unit)
     {
-        ContextGL *contextGL = GetImplAs<ContextGL>(context);
+        ASSERT(mContext != nullptr);
+        ContextGL *contextGL = GetImplAs<ContextGL>(mContext);
 
         if (contextGL->getFunctions()->bindSampler)
         {
@@ -130,7 +140,7 @@ class [[nodiscard]] ScopedGLState : angle::NonCopyable
     }
 
   private:
-    bool mExited = false;
+    const gl::Context *mContext = nullptr;
 };
 
 angle::Result SetClearState(StateManagerGL *stateManager,
@@ -275,7 +285,7 @@ BlitGL::BlitGL(const FunctionsGL *functions,
 {
     for (size_t i = 0; i < ArraySize(mScratchTextures); i++)
     {
-        ANGLE_UNSAFE_TODO(mScratchTextures[i]) = 0;
+        mScratchTextures[i] = 0;
     }
 
     ASSERT(mFunctions);
@@ -292,10 +302,10 @@ BlitGL::~BlitGL()
 
     for (size_t i = 0; i < ArraySize(mScratchTextures); i++)
     {
-        if (ANGLE_UNSAFE_TODO(mScratchTextures[i]) != 0)
+        if (mScratchTextures[i] != 0)
         {
-            mStateManager->deleteTexture(ANGLE_UNSAFE_TODO(mScratchTextures[i]));
-            ANGLE_UNSAFE_TODO(mScratchTextures[i]) = 0;
+            mStateManager->deleteTexture(mScratchTextures[i]);
+            mScratchTextures[i] = 0;
         }
     }
 
@@ -305,12 +315,12 @@ BlitGL::~BlitGL()
         mScratchFBO = 0;
     }
 
-    if (mOwnsVAOState)
+    if (mOwnsVAO)
     {
         mStateManager->deleteVertexArray(mVAO);
-        SafeDelete(mVAOState);
-        mVAO = 0;
     }
+    mVAO      = 0;
+    mVAOState = nullptr;
 }
 
 angle::Result BlitGL::copyImageToLUMAWorkaroundTexture(const gl::Context *context,
@@ -419,7 +429,7 @@ angle::Result BlitGL::copySubImageToLUMAWorkaroundTexture(const gl::Context *con
     // Render to the destination texture, sampling from the scratch texture
     ScopedGLState scopedState;
     ANGLE_TRY(scopedState.enter(context, gl::Rectangle(0, 0, sourceArea.width, sourceArea.height)));
-    scopedState.willUseTextureUnit(context, 0);
+    scopedState.willUseTextureUnit(0);
 
     ANGLE_TRY(setScratchTextureParameter(context, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
     ANGLE_TRY(setScratchTextureParameter(context, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
@@ -460,7 +470,7 @@ angle::Result BlitGL::copySubImageToLUMAWorkaroundTexture(const gl::Context *con
     ANGLE_TRY(orphanScratchTextures(context));
     ANGLE_TRY(UnbindAttachment(context, mFunctions, GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0));
 
-    ANGLE_TRY(scopedState.exit(context));
+    ANGLE_TRY(scopedState.exit());
     return angle::Result::Continue;
 }
 
@@ -598,7 +608,7 @@ angle::Result BlitGL::blitColorBufferWithShader(const gl::Context *context,
     // rectangle
     ScopedGLState scopedState;
     ANGLE_TRY(scopedState.enter(context, destArea, ScopedGLState::KEEP_SCISSOR));
-    scopedState.willUseTextureUnit(context, 0);
+    scopedState.willUseTextureUnit(0);
 
     // Set the write color mask to potentially not write alpha
     mStateManager->setColorMask(true, true, true, writeAlpha);
@@ -622,7 +632,7 @@ angle::Result BlitGL::blitColorBufferWithShader(const gl::Context *context,
     ANGLE_TRY(setVAOState(context));
     ANGLE_GL_TRY(context, mFunctions->drawArrays(GL_TRIANGLES, 0, 3));
 
-    ANGLE_TRY(scopedState.exit(context));
+    ANGLE_TRY(scopedState.exit());
     return angle::Result::Continue;
 }
 
@@ -697,7 +707,7 @@ angle::Result BlitGL::copySubTexture(const gl::Context *context,
     ScopedGLState scopedState;
     ANGLE_TRY(scopedState.enter(
         context, gl::Rectangle(destOffset.x, destOffset.y, sourceArea.width, sourceArea.height)));
-    scopedState.willUseTextureUnit(context, 0);
+    scopedState.willUseTextureUnit(0);
 
     mStateManager->activeTexture(0);
     mStateManager->bindTexture(source->getType(), source->getTextureID());
@@ -742,7 +752,7 @@ angle::Result BlitGL::copySubTexture(const gl::Context *context,
     ANGLE_TRY(UnbindAttachment(context, mFunctions, GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0));
 
     *copySucceededOut = true;
-    ANGLE_TRY(scopedState.exit(context));
+    ANGLE_TRY(scopedState.exit());
     return angle::Result::Continue;
 }
 
@@ -1076,7 +1086,36 @@ angle::Result BlitGL::clearRenderbuffer(const gl::Context *context,
                      mFunctions->framebufferRenderbuffer(
                          GL_FRAMEBUFFER, bindTarget, GL_RENDERBUFFER, source->getRenderbufferID()));
     }
-    ANGLE_GL_TRY(context, mFunctions->clear(clearMask));
+    const gl::InternalFormat &internalFormatInfo =
+        gl::GetSizedInternalFormatInfo(sizedInternalFormat);
+    if ((clearMask & GL_COLOR_BUFFER_BIT) != 0 && internalFormatInfo.isInt())
+    {
+        ASSERT(clearMask == GL_COLOR_BUFFER_BIT);
+        switch (internalFormatInfo.componentType)
+        {
+            case GL_INT:
+            {
+                constexpr GLint clearValue[] = {0, 0, 0, 0};
+                ANGLE_GL_TRY(context, mFunctions->clearBufferiv(GL_COLOR, 0, clearValue));
+            }
+            break;
+
+            case GL_UNSIGNED_INT:
+            {
+                constexpr GLuint clearValue[] = {0, 0, 0, 0};
+                ANGLE_GL_TRY(context, mFunctions->clearBufferuiv(GL_COLOR, 0, clearValue));
+            }
+            break;
+
+            default:
+                UNREACHABLE();
+                break;
+        }
+    }
+    else
+    {
+        ANGLE_GL_TRY(context, mFunctions->clear(clearMask));
+    }
 
     // Unbind
     for (GLenum bindTarget : bindTargets)
@@ -1243,7 +1282,7 @@ angle::Result BlitGL::generateMipmap(const gl::Context *context,
     ScopedGLState scopedState;
     ANGLE_TRY(scopedState.enter(
         context, gl::Rectangle(0, 0, sourceBaseLevelSize.width, sourceBaseLevelSize.height)));
-    scopedState.willUseTextureUnit(context, 0);
+    scopedState.willUseTextureUnit(0);
     mStateManager->activeTexture(0);
 
     // Copy source to an intermediate texture.
@@ -1313,7 +1352,7 @@ angle::Result BlitGL::generateMipmap(const gl::Context *context,
     ANGLE_TRY(orphanScratchTextures(context));
     ANGLE_TRY(UnbindAttachment(context, mFunctions, GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0));
 
-    ANGLE_TRY(scopedState.exit(context));
+    ANGLE_TRY(scopedState.exit());
     return angle::Result::Continue;
 }
 
@@ -1336,7 +1375,7 @@ angle::Result BlitGL::initializeResources(const gl::Context *context)
 
     for (size_t i = 0; i < ArraySize(mScratchTextures); i++)
     {
-        ANGLE_UNSAFE_TODO(ANGLE_GL_TRY(context, mFunctions->genTextures(1, &mScratchTextures[i])));
+        ANGLE_GL_TRY(context, mFunctions->genTextures(1, &mScratchTextures[i]));
     }
 
     ANGLE_GL_TRY(context, mFunctions->genFramebuffers(1, &mScratchFBO));
@@ -1353,21 +1392,19 @@ angle::Result BlitGL::initializeResources(const gl::Context *context)
     ANGLE_GL_TRY_ALWAYS_CHECK(context, mFunctions->bufferData(GL_ARRAY_BUFFER, sizeof(float) * 6,
                                                               vertexData, GL_STATIC_DRAW));
 
-    VertexArrayStateGL *defaultVAOState = mStateManager->getDefaultVAOState();
     if (!mFeatures.syncAllVertexArraysToDefault.enabled)
     {
         ANGLE_GL_TRY(context, mFunctions->genVertexArrays(1, &mVAO));
-        mVAOState     = new VertexArrayStateGL(defaultVAOState->attributes.size(),
-                                               defaultVAOState->bindings.size());
-        mOwnsVAOState = true;
+        mOwnsVAO  = true;
+        mVAOState = mStateManager->getOrCreateVAOState(mVAO);
         ANGLE_TRY(setVAOState(context));
         ANGLE_TRY(initializeVAOState(context));
     }
     else
     {
         mVAO          = mStateManager->getDefaultVAO();
-        mVAOState     = defaultVAOState;
-        mOwnsVAOState = false;
+        mOwnsVAO      = false;
+        mVAOState     = mStateManager->getOrCreateVAOState(mVAO);
     }
 
     constexpr GLenum potentialSRGBMipmapGenerationFormats[] = {
@@ -1449,7 +1486,7 @@ angle::Result BlitGL::setScratchTextureParameter(const gl::Context *context,
 
 angle::Result BlitGL::setVAOState(const gl::Context *context)
 {
-    mStateManager->bindVertexArray(mVAO, mVAOState);
+    mStateManager->bindVertexArray(mVAO);
     if (mFeatures.syncAllVertexArraysToDefault.enabled)
     {
         ANGLE_TRY(initializeVAOState(context));

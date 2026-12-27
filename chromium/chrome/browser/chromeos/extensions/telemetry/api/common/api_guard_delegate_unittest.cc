@@ -24,9 +24,12 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
+#include "chrome/browser/ash/browser_delegate/browser_controller_impl.h"
 #include "chrome/browser/ash/login/users/fake_chrome_user_manager.h"
 #include "chrome/browser/chromeos/extensions/telemetry/api/common/hardware_info_delegate.h"
 #include "chrome/browser/extensions/extension_management_test_util.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/test/isolated_web_app_test_utils.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/common/chromeos/extensions/chromeos_system_extension_info.h"  // nogncheck
@@ -40,6 +43,7 @@
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "components/user_manager/scoped_user_manager.h"
 #include "components/user_manager/user.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/ssl_status.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -82,6 +86,8 @@ constexpr char kGoogleAllowedUrlPattern[] =
     "*://googlechromelabs.github.io/cros-sample-telemetry-extension/test-page/"
     "*";
 constexpr char kUserEmail[] = "user@example.com";
+constexpr char kSecondUserEmail[] = "second@example.com";
+constexpr GaiaId::Literal kSecondUserGaiaId("fakegaia2");
 
 const std::vector<ExtensionInfoTestParams>& GetAllExtensionInfoTestParams() {
   static const base::NoDestructor<std::vector<ExtensionInfoTestParams>> val({
@@ -244,6 +250,7 @@ class ApiGuardDelegateTest
             .Build();
   }
 
+  ash::BrowserControllerImpl browser_controller_;
   ash::mojo_service_manager::FakeMojoServiceManager fake_service_manager_;
   scoped_refptr<const extensions::Extension> extension_;
 };
@@ -579,6 +586,26 @@ class ApiGuardDelegateShimlessRMAAppTest : public ApiGuardDelegateTest {
   void OnUserProfileCreated(const std::string& email,
                             Profile* profile) override {}
 
+  // Standalone dialogs in Shimless RMA run without a desktop `Browser`.
+  // Returning `nullptr` prevents `BrowserWithTestWindowTest::SetUp()` from
+  // allocating an unmanaged `TestBrowserWindow` on the heap when no `Browser`
+  // is instantiated.
+  std::unique_ptr<BrowserWindow> CreateBrowserWindow() override {
+    return nullptr;
+  }
+
+  // Returning `nullptr` prevents `BrowserWithTestWindowTest::SetUp()` from
+  // creating a desktop `Browser` for `ShimlessRmaAppProfile`. This profile does
+  // not instantiate regular user services like `WaapUIMetricsService`, which
+  // `BrowserWindowFeatures` expects for normal browser windows.
+  std::unique_ptr<BrowserWindowInterface> CreateBrowser(
+      Profile* profile,
+      BrowserWindowInterface::Type browser_type,
+      bool hosted_app,
+      BrowserWindow* browser_window) override {
+    return nullptr;
+  }
+
  private:
   std::unique_ptr<ScopedChromeOSSystemExtensionInfo>
       chromeos_system_extension_info_;
@@ -624,6 +651,61 @@ TEST_P(ApiGuardDelegateShimlessRMAAppTest, NoError) {
   ASSERT_TRUE(future.Wait());
   std::optional<std::string> error = future.Get();
   EXPECT_FALSE(error.has_value()) << error.value();
+}
+
+TEST_P(ApiGuardDelegateTest, OwnerCheckUsesCallingProfile) {
+  OpenAppUIUrlAndSetCertificateWithStatus(/*cert_status=*/net::OK);
+
+  // Log in a second user, mark them as the device owner and make them the
+  // active user. The calling profile still belongs to the first user.
+  const AccountId second_user =
+      AccountId::FromUserEmailGaiaId(kSecondUserEmail, kSecondUserGaiaId);
+  LogIn(kSecondUserEmail, kSecondUserGaiaId);
+  user_manager()->SetOwnerId(second_user);
+  user_manager()->SwitchActiveUser(second_user);
+  ASSERT_TRUE(user_manager()->IsCurrentUserOwner());
+
+  auto api_guard_delegate = ApiGuardDelegate::Factory::Create();
+  base::test::TestFuture<std::optional<std::string>> future;
+  api_guard_delegate->CanAccessApi(profile(), extension(),
+                                   future.GetCallback());
+
+  std::optional<std::string> error = future.Get();
+  ASSERT_TRUE(error.has_value());
+  EXPECT_EQ("This extension is not run by the device owner", error.value());
+}
+
+TEST_P(ApiGuardDelegateTest, AffiliationCheckUsesCallingProfile) {
+  {
+    extensions::ExtensionManagementPrefUpdater<
+        sync_preferences::TestingPrefServiceSyncable>
+        updater(profile()->GetTestingPrefService());
+    updater.SetIndividualExtensionAutoInstalled(
+        extension_id(), extension_urls::kChromeWebstoreUpdateURL,
+        /*forced=*/true);
+  }
+  OpenAppUIUrlAndSetCertificateWithStatus(/*cert_status=*/net::OK);
+
+  // Log in a second user, mark them as the device owner and affiliated, and
+  // make them the active user. The calling profile still belongs to the first
+  // (unaffiliated, non-owner) user.
+  const AccountId second_user =
+      AccountId::FromUserEmailGaiaId(kSecondUserEmail, kSecondUserGaiaId);
+  LogIn(kSecondUserEmail, kSecondUserGaiaId);
+  user_manager()->SetOwnerId(second_user);
+  user_manager()->SetUserPolicyStatus(second_user,
+                                      /*is_managed=*/true,
+                                      /*is_affiliated=*/true);
+  user_manager()->SwitchActiveUser(second_user);
+
+  auto api_guard_delegate = ApiGuardDelegate::Factory::Create();
+  base::test::TestFuture<std::optional<std::string>> future;
+  api_guard_delegate->CanAccessApi(profile(), extension(),
+                                   future.GetCallback());
+
+  std::optional<std::string> error = future.Get();
+  ASSERT_TRUE(error.has_value());
+  EXPECT_EQ("This extension is not run by the device owner", error.value());
 }
 
 INSTANTIATE_TEST_SUITE_P(

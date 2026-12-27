@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "absl/cleanup/cleanup.h"
 #include "dawn/dawn_version.h"
 #include "dawn/native/VulkanBackend.h"
 #include "src/dawn/common/Math.h"
@@ -69,6 +70,7 @@
 #include "src/dawn/native/vulkan/VulkanError.h"
 #include "src/utils/log.h"
 #include "src/utils/non_copyable.h"
+#include "src/utils/numeric.h"
 #include "src/utils/platform.h"
 
 namespace dawn::native::vulkan {
@@ -157,14 +159,14 @@ MaybeError Device::Initialize(const UnpackedPtr<DeviceDescriptor>& descriptor) {
 
     mExternalMemoryService = std::make_unique<external_memory::Service>(this);
 
-    if (uint32_t(HasFeature(Feature::SharedFenceVkSemaphoreOpaqueFD)) +
-            uint32_t(HasFeature(Feature::SharedFenceSyncFD)) +
-            uint32_t(HasFeature(Feature::SharedFenceVkSemaphoreZirconHandle)) >
+    if (uint32_t{HasFeature(Feature::SharedFenceVkSemaphoreOpaqueFD)} +
+            uint32_t{HasFeature(Feature::SharedFenceSyncFD)} +
+            uint32_t{HasFeature(Feature::SharedFenceVkSemaphoreZirconHandle)} >
         1) {
-        return DAWN_VALIDATION_ERROR("At most one of %s, %s, and %s may be enabled.",
-                                     wgpu::FeatureName::SharedFenceVkSemaphoreOpaqueFD,
-                                     wgpu::FeatureName::SharedFenceSyncFD,
-                                     wgpu::FeatureName::SharedFenceVkSemaphoreZirconHandle);
+        return DAWN_FORMAT_INTERNAL_ERROR("At most one of %s, %s, and %s may be enabled.",
+                                          wgpu::FeatureName::SharedFenceVkSemaphoreOpaqueFD,
+                                          wgpu::FeatureName::SharedFenceSyncFD,
+                                          wgpu::FeatureName::SharedFenceVkSemaphoreZirconHandle);
     }
     if (HasFeature(Feature::SharedFenceVkSemaphoreOpaqueFD)) {
         mExternalSemaphoreService = std::make_unique<external_semaphore::Service>(
@@ -552,12 +554,22 @@ ResultOrError<VulkanDeviceKnobs> Device::CreateDevice(VkPhysicalDevice vkPhysica
     }
 
     if (HasFeature(Feature::FramebufferFetch)) {
-        DAWN_ASSERT(usedKnobs.HasExt(DeviceExt::RasterizationOrderAttachmentAccess));
-        auto& usedKnobFeature = usedKnobs.rasterizationOrderAttachmentAccessFeatures;
-        usedKnobFeature = mDeviceInfo.rasterizationOrderAttachmentAccessFeatures;
-        usedKnobFeature.rasterizationOrderDepthAttachmentAccess = VK_FALSE;
-        usedKnobFeature.rasterizationOrderStencilAttachmentAccess = VK_FALSE;
-        featuresChain.Add(&usedKnobs.rasterizationOrderAttachmentAccessFeatures);
+        if (IsToggleEnabled(Toggle::VulkanUseRasterizationOrderAttachmentAccess)) {
+            // Prefer to use the rasterization order extension over subpass self-dependencies when
+            // available. There is a bug in older ARM drivers where subpass self-dependencies add
+            // overhead. The bug is fixed in newer drivers that support the rasterization order
+            // extension, see https://crbug.com/42241389#comment9 for details.
+            DAWN_ASSERT(usedKnobs.HasExt(DeviceExt::RasterizationOrderAttachmentAccess));
+            mFramebufferFetchMode = VulkanFramebufferFetchMode::kCoherentExt;
+
+            auto& usedKnobFeature = usedKnobs.rasterizationOrderAttachmentAccessFeatures;
+            usedKnobFeature = mDeviceInfo.rasterizationOrderAttachmentAccessFeatures;
+            usedKnobFeature.rasterizationOrderDepthAttachmentAccess = VK_FALSE;
+            usedKnobFeature.rasterizationOrderStencilAttachmentAccess = VK_FALSE;
+            featuresChain.Add(&usedKnobs.rasterizationOrderAttachmentAccessFeatures);
+        } else {
+            mFramebufferFetchMode = VulkanFramebufferFetchMode::kCoherentSelfDep;
+        }
     }
 
     if (mDeviceInfo.HasExt(DeviceExt::ShaderIntegerDotProduct)) {
@@ -643,8 +655,9 @@ ResultOrError<VulkanDeviceKnobs> Device::CreateDevice(VkPhysicalDevice vkPhysica
         featuresChain.Add(&usedKnobs.shaderSubgroupExtendedTypes);
     }
 
-    if (HasFeature(Feature::AtomicVec2uMinMax) &&
+    if (HasFeature(Feature::AtomicVec2uMinMax) && mDeviceInfo.features.shaderInt64 &&
         mDeviceInfo.shaderAtomicInt64Features.shaderBufferInt64Atomics == VK_TRUE) {
+        usedKnobs.features.shaderInt64 = VK_TRUE;
         usedKnobs.shaderAtomicInt64Features = mDeviceInfo.shaderAtomicInt64Features;
         featuresChain.Add(&usedKnobs.shaderAtomicInt64Features);
     }
@@ -689,6 +702,13 @@ ResultOrError<VulkanDeviceKnobs> Device::CreateDevice(VkPhysicalDevice vkPhysica
                     &usedKnobs.shaderFloat16Int8Features,
                     VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR);
             }
+        }
+
+        // If robustBufferAccess2 is enabled and cooperativeMatrixRobustBufferAccess is available,
+        // enable it.
+        if (IsRobustnessEnabled() && IsToggleEnabled(Toggle::VulkanUseBufferRobustAccess2) &&
+            IsToggleEnabled(Toggle::VulkanUseCooperativeMatrixRobustBufferAccess)) {
+            usedKnobs.cooperativeMatrixFeatures.cooperativeMatrixRobustBufferAccess = VK_TRUE;
         }
     }
 
@@ -903,7 +923,7 @@ MaybeError Device::ImportExternalImage(const ExternalImageDescriptorVk* descript
         // Therefore, on success, because ImportSemaphore has dup'ed the handle,
         // we need to close the old handle by acquiring and dropping it.
         // TODO(dawn:1745): This entire code path will be deprecated and removed.
-        utils::SystemHandle::Acquire(handle);
+        SystemHandle::Acquire(handle);
         outWaitSemaphores->push_back(semaphore);
     }
 
@@ -935,62 +955,71 @@ bool Device::SignalAndExportExternalTexture(
     }());
 }
 
-Ref<TextureBase> Device::CreateTextureWrappingVulkanImage(
+MaybeValError Device::ValidateTextureWrappingVulkanImage(
+    const ExternalImageDescriptorVk* descriptor) {
+    DAWN_TRY(ValidateIsAlive());
+
+    TextureDescriptor reifiedDescriptor =
+        WithTrivialFrontendDefaults(*FromAPI(descriptor->cTextureDescriptor));
+
+    UnpackedPtr<TextureDescriptor> textureDescriptor;
+    DAWN_TRY_ASSIGN(textureDescriptor, ValidateAndUnpack(&reifiedDescriptor));
+
+    DAWN_TRY(
+        ValidateTextureDescriptor(this, textureDescriptor, AllowMultiPlanarTextureFormat::Yes));
+
+    DAWN_TRY_CONTEXT(ValidateVulkanImageCanBeWrapped(this, textureDescriptor),
+                     "validating that a Vulkan image can be wrapped with %s.", textureDescriptor);
+
+    DAWN_INVALID_IF(GetValidInternalFormat(textureDescriptor->format).IsMultiPlanar() &&
+                        !descriptor->isInitialized,
+                    "External textures with multiplanar formats must be initialized.");
+    return {};
+}
+
+ResultOrError<Ref<TextureBase>> Device::CreateTextureWrappingVulkanImage(
     const ExternalImageDescriptorVk* descriptor,
     ExternalMemoryHandle memoryHandle,
     const std::vector<ExternalSemaphoreHandle>& waitHandles) {
-    // Initial validation
-    if (ConsumedError(ValidateIsAlive())) {
-        return nullptr;
-    }
-    TextureDescriptor reifiedDescriptor =
-        FromAPI(descriptor->cTextureDescriptor)->WithTrivialFrontendDefaults();
-    UnpackedPtr<TextureDescriptor> textureDescriptor;
-    if (ConsumedError(ValidateAndUnpack(&reifiedDescriptor), &textureDescriptor)) {
-        return nullptr;
-    }
-    if (ConsumedError(ValidateTextureDescriptor(this, textureDescriptor,
-                                                AllowMultiPlanarTextureFormat::Yes))) {
-        return nullptr;
-    }
-    if (ConsumedError(ValidateVulkanImageCanBeWrapped(this, textureDescriptor),
-                      "validating that a Vulkan image can be wrapped with %s.",
-                      textureDescriptor)) {
-        return nullptr;
-    }
-    if (GetValidInternalFormat(textureDescriptor->format).IsMultiPlanar() &&
-        !descriptor->isInitialized) {
-        [[maybe_unused]] bool consumed = ConsumedError(DAWN_VALIDATION_ERROR(
-            "External textures with multiplanar formats must be initialized."));
-        return nullptr;
-    }
-
     VkDeviceMemory allocation = VK_NULL_HANDLE;
     std::vector<VkSemaphore> waitSemaphores;
     waitSemaphores.reserve(waitHandles.size());
 
     // Cleanup in case of a failure, the image creation doesn't acquire the external objects
-    // if a failure happems.
+    // if a failure happens.
     Ref<ExternalVkImageTexture> result;
-    // TODO(crbug.com/1026480): Consolidate this into a single CreateFromExternal call.
-    if (ConsumedError(ExternalVkImageTexture::Create(this, descriptor, textureDescriptor,
-                                                     mExternalMemoryService.get()),
-                      &result) ||
-        ConsumedError(ImportExternalImage(descriptor, memoryHandle, result->GetHandle(),
-                                          waitHandles, &allocation, &waitSemaphores)) ||
-        ConsumedError(result->BindExternalMemory(descriptor, allocation, waitSemaphores))) {
+
+    // Setup the cleanup handler. In the case where we fail to create the texture we will execute
+    // the cleanup. Otherwise, we cancel it right before returning.
+    absl::Cleanup texture_cleanup = [&] {
         // Delete the Texture if it was created
         result = nullptr;
 
         // Clear image memory
-        fn.FreeMemory(GetVkDevice(), allocation, nullptr);
+        if (allocation != VK_NULL_HANDLE) {
+            fn.FreeMemory(GetVkDevice(), allocation, nullptr);
+        }
 
         // Clear any wait semaphores we were able to import
         for (VkSemaphore semaphore : waitSemaphores) {
             fn.DestroySemaphore(GetVkDevice(), semaphore, nullptr);
         }
-    }
+    };
 
+    TextureDescriptor reifiedDescriptor =
+        WithTrivialFrontendDefaults(*FromAPI(descriptor->cTextureDescriptor));
+
+    // The ValidateTextureWrappingVulkanImage verified that this validated already.
+    UnpackedPtr<TextureDescriptor> textureDescriptor = Unpack(&reifiedDescriptor);
+
+    // TODO(crbug.com/1026480): Consolidate this into a single CreateFromExternal call
+    DAWN_TRY_ASSIGN(result, ExternalVkImageTexture::Create(this, descriptor, textureDescriptor,
+                                                           mExternalMemoryService.get()));
+    DAWN_TRY(ImportExternalImage(descriptor, memoryHandle, result->GetHandle(), waitHandles,
+                                 &allocation, &waitSemaphores));
+    DAWN_TRY(result->BindExternalMemory(descriptor, allocation, waitSemaphores));
+
+    std::move(texture_cleanup).Cancel();
     return result;
 }
 
@@ -1188,7 +1217,7 @@ MaybeError Device::GetAHardwareBufferPropertiesImpl(void* handle,
 }
 
 uint32_t Device::GetOptimalBytesPerRowAlignment() const {
-    return mDeviceInfo.properties.limits.optimalBufferCopyRowPitchAlignment;
+    return checked_cast<uint32_t>(mDeviceInfo.properties.limits.optimalBufferCopyRowPitchAlignment);
 }
 
 uint64_t Device::GetOptimalBufferToTextureCopyOffsetAlignment() const {
@@ -1261,7 +1290,7 @@ void Device::PerformIdleTasksImpl() {
     if (mMonolithicPipelineCache) {
         MaybeError maybeError = mMonolithicPipelineCache->StoreOnIdle();
         if (maybeError.IsError()) {
-            std::unique_ptr<ErrorData> error = maybeError.AcquireError();
+            std::unique_ptr<InternalError> error = maybeError.AcquireError();
             EmitLog(wgpu::LoggingType::Error, error->GetFormattedMessage().c_str());
             return;
         }
@@ -1282,7 +1311,8 @@ bool Device::CanAddStorageUsageToBufferWithoutSideEffects(wgpu::BufferUsage stor
     DAWN_ASSERT(IsSubset(storageUsage, wgpu::BufferUsage::Storage | kInternalStorageBuffer |
                                            kReadOnlyStorageBuffer));
     if (originalUsage & kMappableBufferUsages) {
-        return HasFeature(Feature::BufferMapExtendedUsages);
+        return HasFeature(Feature::BufferMapExtendedUsages) ||
+               HasFeature(Feature::BufferMapWriteExtendedUsages);
     }
     return true;
 }

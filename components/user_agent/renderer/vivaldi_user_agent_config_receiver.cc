@@ -18,7 +18,7 @@ UAConfigReceiver::~UAConfigReceiver() = default;
 
 void UAConfigReceiver::SetPreferences(mojom::BrandConfigurationPtr config) {
   if (config) {
-    // Pass the received data to the shared, thread-safe holder
+    // Pass the received data to the shared, thread-safe holder.
     UAConfigHolder::GetInstance()->SetConfig(*config);
   }
 }

@@ -20,6 +20,10 @@
 #include "chrome/browser/task_manager/task_manager_observer.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
+#include "content/public/browser/favicon_status.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/web_contents.h"
@@ -58,7 +62,8 @@ std::u16string GetRendererProfileName(
 }
 
 bool IsRendererResourceSamplingDisabled(int64_t flags) {
-  return (flags & (REFRESH_TYPE_V8_MEMORY | REFRESH_TYPE_WEBCACHE_STATS)) == 0;
+  return (flags & (REFRESH_TYPE_V8_MEMORY | REFRESH_TYPE_WEBCACHE_STATS |
+                   REFRESH_TYPE_CPPGC_MEMORY)) == 0;
 }
 
 }  // namespace
@@ -88,7 +93,7 @@ RendererTask::RendererTask(const std::u16string& title,
       render_process_host_(render_process_host),
       renderer_resources_sampler_(
           CreateRendererResourcesSampler(render_process_host_)),
-      render_process_id_(render_process_host_->GetDeprecatedID()),
+      render_process_id_(render_process_host_->GetID()),
       profile_name_(GetRendererProfileName(render_process_host_)) {
   OnNetworkBytesRead(base::ByteSize(0));
 
@@ -148,6 +153,10 @@ void RendererTask::Refresh(const base::TimeDelta& update_interval,
       base::ByteSize(renderer_resources_sampler_->GetV8MemoryAllocated());
   v8_memory_used_ =
       base::ByteSize(renderer_resources_sampler_->GetV8MemoryUsed());
+  cppgc_memory_allocated_ =
+      base::ByteSize(renderer_resources_sampler_->GetCppGCMemoryAllocated());
+  cppgc_memory_used_ =
+      base::ByteSize(renderer_resources_sampler_->GetCppGCMemoryUsed());
   webcache_stats_ = renderer_resources_sampler_->GetBlinkMemoryCacheStats();
 }
 
@@ -155,7 +164,7 @@ Task::Type RendererTask::GetType() const {
   return Task::RENDERER;
 }
 
-int RendererTask::GetChildProcessUniqueID() const {
+content::ChildProcessId RendererTask::GetChildProcessUniqueID() const {
   return render_process_id_;
 }
 
@@ -184,6 +193,14 @@ std::optional<base::ByteSize> RendererTask::GetV8MemoryUsed() const {
   return v8_memory_used_;
 }
 
+std::optional<base::ByteSize> RendererTask::GetCppGCMemoryAllocated() const {
+  return cppgc_memory_allocated_;
+}
+
+std::optional<base::ByteSize> RendererTask::GetCppGCMemoryUsed() const {
+  return cppgc_memory_used_;
+}
+
 bool RendererTask::ReportsWebCacheStats() const {
   return true;
 }
@@ -206,7 +223,9 @@ void RendererTask::OnFaviconUpdated(favicon::FaviconDriver* favicon_driver,
   if (notification_icon_type == NON_TOUCH_LARGEST ||
       notification_icon_type == TOUCH_LARGEST) {
     const gfx::ImageSkia* icon = image.ToImageSkia();
-    set_icon(icon ? *icon : gfx::ImageSkia());
+    set_icon(icon ? *icon : gfx::ImageSkia(),
+             ShouldThemifyFaviconOfEntry(
+                 web_contents()->GetController().GetLastCommittedEntry()));
   }
 #endif
 }
@@ -271,6 +290,13 @@ std::unique_ptr<gfx::ImageSkia> RendererTask::GetFaviconFromWebContents(
 }
 
 // static
+bool RendererTask::ShouldThemifyFaviconOfEntry(
+    content::NavigationEntry* entry) {
+  return entry && (!entry->GetFavicon().valid ||
+                   favicon::ShouldThemifyFaviconForEntry(entry));
+}
+
+// static
 const std::u16string RendererTask::PrefixRendererTitle(
     const std::u16string& title,
     bool is_app,
@@ -301,7 +327,9 @@ const std::u16string RendererTask::PrefixRendererTitle(
 void RendererTask::DefaultUpdateFaviconImpl() {
   std::unique_ptr<gfx::ImageSkia> icon =
       GetFaviconFromWebContents(web_contents());
-  set_icon(icon ? *icon : gfx::ImageSkia());
+  set_icon(icon ? *icon : gfx::ImageSkia(),
+           ShouldThemifyFaviconOfEntry(
+               web_contents()->GetController().GetLastCommittedEntry()));
 }
 
 }  // namespace task_manager

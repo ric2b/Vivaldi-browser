@@ -72,6 +72,7 @@
 #include "crypto/sha2.h"
 #include "net/base/mime_util.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
+#include "ui/base/clipboard/clipboard_util.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/ui_base_types.h"
 
@@ -168,9 +169,16 @@ void ContentAnalysisDelegate::Data::AddClipboardData(
   if (!clipboard_paste_data.rtf.empty()) {
     text.push_back(clipboard_paste_data.rtf);
   }
+  // `png` (populated on paste) and `bitmap` (populated on copy) are mutually
+  // exclusive and do not coexist in `clipboard_paste_data`.
   if (!clipboard_paste_data.png.empty()) {
-      image = std::string(clipboard_paste_data.png.begin(),
-                          clipboard_paste_data.png.end());
+    image.assign(clipboard_paste_data.png.begin(),
+                 clipboard_paste_data.png.end());
+  } else if (!clipboard_paste_data.bitmap.empty()) {
+    std::vector<uint8_t> png_bytes =
+        ui::clipboard_util::EncodeBitmapToPngAcceptJank(
+            clipboard_paste_data.bitmap);
+    image.assign(png_bytes.begin(), png_bytes.end());
   }
   if (!clipboard_paste_data.custom_data.empty()) {
     for (const auto& entry : clipboard_paste_data.custom_data) {
@@ -256,6 +264,18 @@ void ContentAnalysisDelegate::Cancel(bool warning) {
     cancel_requests.ReplaceClosure(
         base::BindOnce(&BinaryUploadService::MaybeCancelRequests,
                        upload_service->AsWeakPtr(), std::move(cancel)));
+  }
+
+  // Cancelling the network requests above does not stop the files that are
+  // still being opened and hashed in the background. Without this, that work
+  // only stops once `files_request_handler_` is destroyed, which happens on
+  // the UI thread and blocks it inside base::JobHandle::Cancel() until the
+  // in-progress reads finish. Signalling here instead lets those workers
+  // unwind on their own before teardown reaches them.
+  if (files_request_handler_ &&
+      base::FeatureList::IsEnabled(
+          enterprise_connectors::kNonBlockingFileOpeningJobCancel)) {
+    files_request_handler_->StopFileWork();
   }
 
   // Make sure to reject everything.
@@ -422,10 +442,11 @@ void ContentAnalysisDelegate::CreateForWebContents(
   // 1. work is ongoing in the background and that the user must wait for a
   // verdict.
   // 2. work is done and fail-closed conditions are met.
-  // For COPY trigger operations, we don't show a dialog. Instead, we communicate
-  // with the user via the content of the clipboard and using toasts. UI toast
-  // elements are handled separately since the copy trigger is the only DLP rule
-  // showing toasts in the context of Chrome Enterprise Premium (CEP).
+  // For COPY trigger operations, we don't show a dialog. Instead, we
+  // communicate with the user via the content of the clipboard and using
+  // toasts. UI toast elements are handled separately since the copy trigger is
+  // the only DLP rule showing toasts in the context of Chrome Enterprise
+  // Premium (CEP).
   bool show_in_progress_ui =
       upload_data_status == UploadDataStatus::kInProgress && wait_for_verdict &&
       (*UIEnabledStorage()) && access_point != DeepScanAccessPoint::COPY;
@@ -555,7 +576,9 @@ ContentAnalysisDelegate::ContentAnalysisDelegate(
   CHECK(web_contents);
   profile_ = Profile::FromBrowserContext(web_contents->GetBrowserContext());
   url_ = web_contents->GetLastCommittedURL();
-  frame_url_chain_ = CollectFrameUrls(web_contents, access_point_);
+  frame_url_chain_ =
+      CollectFrameUrls(web_contents, access_point_, data_.initiating_frame_id);
+  referrer_chain_ = GetReferrerChain(url_, *web_contents);
   title_ = base::UTF16ToUTF8(web_contents->GetTitle());
   user_action_id_ = base::HexEncode(base::RandBytesAsVector(128));
   page_content_type_ = web_contents->GetContentsMimeType();
@@ -651,6 +674,8 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
   // dialog.
   if (access_point_ == DeepScanAccessPoint::COPY) {
 #if !BUILDFLAG(IS_ANDROID)
+    bool wait_for_verdict =
+        data_.settings.block_until_verdict == BlockUntilVerdict::kBlock;
     switch (final_result_) {
       case FinalContentAnalysisResult::WARNING:
         if (web_contents_) {
@@ -659,7 +684,7 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
           CopyWarningDelegateTracker::SetDelegate(web_contents_.get(), this);
           auto* toast_controller =
               ToastController::MaybeGetForWebContents(web_contents_.get());
-          if (toast_controller) {
+          if (toast_controller && wait_for_verdict) {
             toast_controller->MaybeShowToast(
                 ToastParams(ToastId::kEnterpriseCopyWarning));
           }
@@ -688,7 +713,7 @@ bool ContentAnalysisDelegate::ShowFinalResultInDialog() {
         if (web_contents_) {
           auto* toast_controller =
               ToastController::MaybeGetForWebContents(web_contents_.get());
-          if (toast_controller) {
+          if (toast_controller && wait_for_verdict) {
             toast_controller->MaybeShowToast(
                 ToastParams(ToastId::kEnterpriseCopyBlocked));
           }
@@ -1005,9 +1030,11 @@ void ContentAnalysisDelegate::MaybeCompleteScanRequest() {
   }
 
   // The callback can synchronously tear down the WebContents acting as the
-  // context for this analysis, which deletes `this`. Check if we were destroyed.
-  if (!weak_this)
+  // context for this analysis, which deletes `this`. Check if we were
+  // destroyed.
+  if (!weak_this) {
     return;
+  }
 
   AckAllRequests();
 
@@ -1209,10 +1236,7 @@ ContentAnalysisRequest::Reason ContentAnalysisDelegate::reason() const {
 
 google::protobuf::RepeatedPtrField<safe_browsing::ReferrerChainEntry>
 ContentAnalysisDelegate::referrer_chain() const {
-  if (!web_contents_) {
-    return {};
-  }
-  return GetReferrerChain(url_, *web_contents_);
+  return referrer_chain_;
 }
 
 google::protobuf::RepeatedPtrField<std::string>

@@ -28,6 +28,7 @@ import urllib.parse
 
 import gclient_eval
 import subprocess2
+import trace_utils
 
 # Git wrapper retries on a transient error, and some callees do retries too,
 # such as GitWrapper.update (doing clone). One retry attempt should be
@@ -61,7 +62,7 @@ class Error(Exception):
     def __init__(self, msg, *args, **kwargs):
         index = getattr(threading.current_thread(), "index", 0)
         if index:
-            msg = "\n".join("%d> %s" % (index, l) for l in msg.splitlines())
+            msg = "\n".join("%d> %s" % (index, l) for l in msg.splitlines())  # noqa: E741
         super(Error, self).__init__(msg, *args, **kwargs)
 
 
@@ -111,7 +112,7 @@ def SplitUrlRevision(url):
     if url.startswith("ssh:"):
         # Make sure ssh://user-name@example.com/~/test.git@stable works
         regex = r"(ssh://(?:[-.\w]+@)?[-\w:\.]+/[-~\w\./]+)(?:@(.+))?"
-        components = re.search(regex, url).groups()
+        components = list(re.search(regex, url).groups())
     else:
         components = url.rsplit("@", 1)
         if re.match(r"^\w+\@", url) and "@" not in components[0]:
@@ -119,6 +120,10 @@ def SplitUrlRevision(url):
 
         if len(components) == 1:
             components += [None]
+    if components[0] and components[0].startswith("-"):
+        raise Error(
+            f"Invalid repository url '{components[0]}': url cannot start with '-'"
+        )
     return tuple(components)
 
 
@@ -134,12 +139,14 @@ def ExtractRefName(remote, full_refs_str):
 
 def IsGitSha(revision):
     """Returns true if the given string is a valid hex-encoded sha."""
-    return re.match("^[a-fA-F0-9]{6,40}$", revision) is not None
+    return re.match("^[a-fA-F0-9]{6,64}$", revision) is not None
 
 
 def IsFullGitSha(revision):
     """Returns true if the given string is a valid hex-encoded full sha."""
-    return re.match("^[a-fA-F0-9]{40}$", revision) is not None
+    return (
+        re.match("^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$", revision) is not None
+    )
 
 
 def IsDateRevision(revision):
@@ -166,7 +173,7 @@ def SyntaxErrorToError(filename, e):
             e.offset,
             re.sub(r"[\r\n]*$", "", e.text),
         )
-    except:
+    except:  # noqa: E722
         # Something went wrong, re-raise the original exception
         raise e
     else:
@@ -187,7 +194,7 @@ def AskForData(message):
     # Try to load the readline module, so that "elaborate line editing" features
     # such as backspace work for `raw_input` / `input`.
     try:
-        import readline
+        import readline  # noqa: F401
     except ImportError:
         # The readline module does not exist in all Python distributions, e.g.
         # on Windows. Fall back to simple input handling.
@@ -458,7 +465,7 @@ class Annotated(Wrapper):
             # Strings are immutable, requiring to keep a lock for the whole
             # dictionary otherwise. Using an array is faster than using a dummy
             # object.
-            if not index in self.__output_buffers:
+            if index not in self.__output_buffers:
                 obj = self.__output_buffers[index] = [b""]
             else:
                 obj = self.__output_buffers[index]
@@ -492,7 +499,7 @@ class Annotated(Wrapper):
             indexes = (getattr(t, "index", None) for t in threading.enumerate())
             indexes = filter(None, indexes)
             for index in self.__output_buffers:
-                if not index in indexes:
+                if index not in indexes:
                     orphans.append((index, self.__output_buffers[index][0]))
             for orphan in orphans:
                 del self.__output_buffers[orphan[0]]
@@ -640,7 +647,7 @@ def CheckCallAndFilter(
         sys.stdout.flush()
         stdout_write = getattr(sys.stdout, "buffer", sys.stdout).write
     else:
-        stdout_write = lambda _: None
+        stdout_write = lambda _: None  # noqa: E731
 
     sleep_interval = RETRY_INITIAL_SLEEP
     run_cwd = kwargs.get("cwd", os.getcwd())
@@ -1152,7 +1159,7 @@ class ExecutionQueue(object):
                         'gclient is confused, "%s" is already in "%s"'
                         % (t.item.name, ", ".join(self.ran))
                     )
-                if not t.item.name in self.ran:
+                if t.item.name not in self.ran:
                     self.ran.append(t.item.name)
 
     def _run_one_task(self, task_item, args, kwargs):
@@ -1171,7 +1178,12 @@ class ExecutionQueue(object):
                     "[%s] Started." % Elapsed(task_item.start),
                     file=task_item.outbuf,
                 )
-                task_item.run(*args, **kwargs)
+                with trace_utils.trace(
+                    task_item.name,
+                    cat="work_queue",
+                    args={"requirements": list(task_item.requirements)},
+                ):
+                    task_item.run(*args, **kwargs)
                 task_item.finish = datetime.datetime.now()
                 print(
                     "[%s] Finished." % Elapsed(task_item.finish),
@@ -1214,13 +1226,21 @@ class ExecutionQueue(object):
             """Runs in its own thread."""
             logging.debug("_Worker.run(%s)" % self.item.name)
             work_queue = self.kwargs["work_queue"]
+            trace_utils.collector.set_thread_name(
+                f"Worker-{self.index}: {self.item.name}"
+            )
             try:
                 self.item.start = datetime.datetime.now()
                 print(
                     "[%s] Started." % Elapsed(self.item.start),
                     file=self.item.outbuf,
                 )
-                self.item.run(*self.args, **self.kwargs)
+                with trace_utils.trace(
+                    self.item.name,
+                    cat="work_queue",
+                    args={"requirements": list(self.item.requirements)},
+                ):
+                    self.item.run(*self.args, **self.kwargs)
                 self.item.finish = datetime.datetime.now()
                 print(
                     "[%s] Finished." % Elapsed(self.item.finish),
@@ -1380,9 +1400,9 @@ def UpgradeToHttps(url):
 
 def ParseCodereviewSettingsContent(content):
     """Process a codereview.settings file properly."""
-    lines = (l for l in content.splitlines() if not l.strip().startswith("#"))
+    lines = (l for l in content.splitlines() if not l.strip().startswith("#"))  # noqa: E741
     try:
-        keyvals = dict([x.strip() for x in l.split(":", 1)] for l in lines if l)
+        keyvals = dict([x.strip() for x in l.split(":", 1)] for l in lines if l)  # noqa: E741
     except ValueError:
         raise Error(
             "Failed to process settings, please fix. Content:\n\n%s" % content
@@ -1413,9 +1433,8 @@ def NumLocalCpus():
             import multiprocessing
 
             return multiprocessing.cpu_count()
-        except NotImplementedError:  # pylint: disable=bare-except
+        except NotImplementedError:
             # (UNIX) Query 'os.sysconf'.
-            # pylint: disable=no-member
             if (
                 hasattr(os, "sysconf")
                 and "SC_NPROCESSORS_ONLN" in os.sysconf_names

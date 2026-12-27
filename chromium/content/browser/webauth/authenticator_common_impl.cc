@@ -26,6 +26,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
@@ -98,6 +99,7 @@
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/mojom/credentialmanagement/credential_type_flags.mojom.h"
 #include "third_party/blink/public/mojom/webauthn/authenticator.mojom.h"
 #include "third_party/boringssl/src/pki/input.h"
@@ -113,7 +115,9 @@
 #endif
 
 #if BUILDFLAG(IS_WIN)
+#include "base/strings/utf_string_conversions.h"
 #include "device/fido/win/authenticator.h"
+#include "device/fido/win/util.h"
 #include "device/fido/win/webauthn_api.h"
 #endif
 
@@ -138,6 +142,7 @@ enum class RequestExtension {
   kMinPINLength,
   kCrossDeviceFallbackUrl,
   kCmtgKey,
+  kRemoteClientDataJSON,
 };
 
 enum class AttestationErasureOption {
@@ -153,6 +158,7 @@ using GetCredentialCallback =
 using ReportCallback = blink::mojom::Authenticator::ReportCallback;
 using UIPresentation = AuthenticatorRequestClientDelegate::UIPresentation;
 using Mediation = blink::mojom::Mediation;
+using RemoteDesktopParams = WebAuthRequestSecurityChecker::RemoteDesktopParams;
 
 namespace {
 
@@ -161,6 +167,35 @@ const char kImmediateTimeoutWhileWaitingForUi[] =
 
 WebAuthenticationDelegate* GetWebAuthenticationDelegate() {
   return GetContentClient()->browser()->GetWebAuthenticationDelegate();
+}
+
+// Parses and validates a `clientDataJSON` string supplied by the renderer via
+// the `remoteClientDataJSON` extension and returns the `origin` it carries.
+std::optional<url::Origin> ExtractOriginFromClientDataJSON(
+    const std::string& client_data_json,
+    std::string_view expected_type) {
+  std::optional<base::DictValue> dict =
+      base::JSONReader::ReadDict(client_data_json, base::JSON_PARSE_RFC);
+  if (!dict) {
+    return std::nullopt;
+  }
+
+  const std::string* type = dict->FindString("type");
+  if (!type || *type != expected_type) {
+    return std::nullopt;
+  }
+
+  // Sanity-check `crossOrigin` if present.
+  if (const base::Value* cross_origin = dict->Find("crossOrigin");
+      cross_origin && !cross_origin->is_bool()) {
+    return std::nullopt;
+  }
+
+  const std::string* origin_str = dict->FindString("origin");
+  if (!origin_str) {
+    return std::nullopt;
+  }
+  return url::Origin::Create(GURL(*origin_str));
 }
 
 // The application parameter is the SHA-256 hash of the UTF-8 encoding of
@@ -306,6 +341,7 @@ base::flat_set<device::FidoTransportProtocol> GetWebAuthnTransports(
       // them if the testing API is enabled.
       transports.insert(device::FidoTransportProtocol::kBluetoothLowEnergy);
       transports.insert(device::FidoTransportProtocol::kNearFieldCommunication);
+      transports.insert(device::FidoTransportProtocol::kSmartCard);
     }
 
     // Ensure virtual platform authenticators can be instantiated even if they
@@ -712,6 +748,7 @@ base::flat_set<device::FidoTransportProtocol> GetTransportsAllowedByRP(
       device::FidoTransportProtocol::kUsbHumanInterfaceDevice,
       device::FidoTransportProtocol::kBluetoothLowEnergy,
       device::FidoTransportProtocol::kHybrid,
+      device::FidoTransportProtocol::kSmartCard,
   };
 
   const auto& allowed_list = request.allow_list;
@@ -1070,6 +1107,16 @@ void AuthenticatorCommonImpl::MakeCredential(
     req_state_->mode = AuthenticationRequestMode::kModalWebAuthn;
   }
 
+  if (options->remote_client_data_json &&
+      (!base::FeatureList::IsEnabled(device::kWebAuthnRemoteClientDataJson) ||
+       options->is_conditional)) {
+    mojo::ReportBadMessage("invalid remoteClientDataJSON request");
+    req_state_->request_outcome = MakeCredentialOutcome::kOtherFailure;
+    CompleteMakeCredentialRequest(
+        blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
+    return;
+  }
+
   BeginRequestTimeout(options->timeout);
 
   WebAuthRequestSecurityChecker::RequestType request_type =
@@ -1078,8 +1125,10 @@ void AuthenticatorCommonImpl::MakeCredential(
           : WebAuthRequestSecurityChecker::RequestType::kMakeCredential;
   bool is_cross_origin_iframe = false;
   blink::mojom::AuthenticatorStatus status =
-      security_checker_->ValidateAncestorOrigins(caller_origin, request_type,
-                                                 &is_cross_origin_iframe);
+      security_checker_->ValidateAncestorOrigins(
+          caller_origin, request_type,
+          options->remote_client_data_json.has_value(),
+          &is_cross_origin_iframe);
   if (status != blink::mojom::AuthenticatorStatus::SUCCESS) {
     req_state_->request_outcome = MakeCredentialOutcome::kSecurityError;
     CompleteMakeCredentialRequest(status);
@@ -1107,19 +1156,48 @@ void AuthenticatorCommonImpl::MakeCredential(
   const std::string relying_party_id = options->relying_party.id;
   const blink::mojom::RemoteDesktopClientOverridePtr&
       remote_desktop_client_override = options->remote_desktop_client_override;
-  std::optional<url::Origin> remote_desktop_override_origin;
-  if (remote_desktop_client_override) {
-    // SECURITY: RemoteDesktopClientOverride comes from the renderer process and
-    // is untrusted. This `remote_desktop_override_origin` is only used after
+  std::optional<RemoteDesktopParams> remote_desktop_override;
+  // The `remoteClientDataJSON` extension takes precedence over the older
+  // `remoteDesktopClientOverride`.
+  if (options->remote_client_data_json) {
+    // Reject empty `rp.id` with NotAllowedError. The IDL declares `rp.id` as
+    // a USVString with no presence requirement, so a missing one would
+    // otherwise be silently treated as empty and only fail at later RP ID
+    // validation.
+    if (relying_party_id.empty()) {
+      req_state_->request_outcome = MakeCredentialOutcome::kSecurityError;
+      CompleteMakeCredentialRequest(
+          blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
+      return;
+    }
+    // RemoteClientDataJSON comes from the renderer process and is untrusted.
+    // Extract the origin from the provided clientDataJSON for RP ID validation.
+    // The origin is only used after ValidateDomainAndRelyingPartyID verifies
+    // that the caller_origin is explicitly allowlisted.
+    std::optional<url::Origin> extracted = ExtractOriginFromClientDataJSON(
+        *options->remote_client_data_json, "webauthn.create");
+    if (!extracted.has_value()) {
+      req_state_->request_outcome = MakeCredentialOutcome::kOtherFailure;
+      CompleteMakeCredentialRequest(
+          blink::mojom::AuthenticatorStatus::REMOTE_CLIENT_DATA_JSON_INVALID);
+      return;
+    }
+    remote_desktop_override = RemoteDesktopParams{
+        .origin = *extracted, .skip_rp_id_validation = true};
+  } else if (remote_desktop_client_override) {
+    // RemoteDesktopClientOverride comes from the renderer process and is
+    // untrusted. This `remote_desktop_override` is only used after
     // ValidateDomainAndRelyingPartyID verifies that the `caller_origin` is
     // explicitly allowlisted via enterprise policy in
     // WebAuthenticationDelegateBase::OriginMayUseRemoteDesktopClientOverride().
-    remote_desktop_override_origin = remote_desktop_client_override->origin;
+    remote_desktop_override =
+        RemoteDesktopParams{.origin = remote_desktop_client_override->origin,
+                            .skip_rp_id_validation = false};
   }
   std::unique_ptr<webauthn::RemoteValidation> remote_validation =
       security_checker_->ValidateDomainAndRelyingPartyID(
           caller_origin, relying_party_id, request_type,
-          remote_desktop_override_origin,
+          remote_desktop_override,
           base::BindOnce(
               &AuthenticatorCommonImpl::ContinueMakeCredentialAfterRpIdCheck,
               weak_factory_.GetWeakPtr(), GetRequestKey(), caller_origin,
@@ -1175,9 +1253,22 @@ void AuthenticatorCommonImpl::ContinueMakeCredentialAfterRpIdCheck(
   std::optional<std::string> appid_exclude;
   if (options->appid_exclude) {
     appid_exclude = "";
+    std::optional<RemoteDesktopParams> remote_desktop_override;
+    if (options->remote_client_data_json) {
+      auto origin = ExtractOriginFromClientDataJSON(
+          *options->remote_client_data_json, "webauthn.create");
+      if (origin.has_value()) {
+        remote_desktop_override = RemoteDesktopParams{
+            .origin = *origin, .skip_rp_id_validation = true};
+      }
+    } else if (options->remote_desktop_client_override) {
+      remote_desktop_override = RemoteDesktopParams{
+          .origin = options->remote_desktop_client_override->origin,
+          .skip_rp_id_validation = false};
+    }
     auto add_id_status = security_checker_->ValidateAppIdExtension(
-        *options->appid_exclude, caller_origin,
-        options->remote_desktop_client_override, &appid_exclude.value());
+        *options->appid_exclude, caller_origin, remote_desktop_override,
+        &appid_exclude.value());
     if (add_id_status != blink::mojom::AuthenticatorStatus::SUCCESS) {
       req_state_->request_outcome = MakeCredentialOutcome::kSecurityError;
       CompleteMakeCredentialRequest(add_id_status);
@@ -1193,7 +1284,8 @@ void AuthenticatorCommonImpl::ContinueMakeCredentialAfterRpIdCheck(
   WebAuthenticationRequestProxy* proxy =
       GetWebAuthnRequestProxyIfActive(caller_origin);
   if (proxy) {
-    if (options->remote_desktop_client_override) {
+    if (options->remote_desktop_client_override ||
+        options->remote_client_data_json) {
       // Don't allow proxying of an already proxied request.
       req_state_->request_outcome = MakeCredentialOutcome::kOtherFailure;
       CompleteMakeCredentialRequest(
@@ -1320,20 +1412,27 @@ void AuthenticatorCommonImpl::ContinueMakeCredentialAfterRpIdCheck(
   req_state_->request_delegate->SetUIPresentation(ui_presentation);
 
   // Assemble clientDataJSON.
-  webauthn::ClientDataJsonParams client_data_json_params(
-      webauthn::ClientDataRequestType::kWebAuthnCreate,
-      req_state_->caller_origin,
-      GetRenderFrameHost()->GetOutermostMainFrame()->GetLastCommittedOrigin(),
-      options->challenge, is_cross_origin_iframe);
-  if (options->remote_desktop_client_override) {
-    client_data_json_params.origin =
-        options->remote_desktop_client_override->origin;
-    client_data_json_params.is_cross_origin_iframe =
-        !options->remote_desktop_client_override->same_origin_with_ancestors;
+  if (options->remote_client_data_json) {
+    // Use the provided clientDataJSON directly instead of building one.
+    req_state_->client_data_json = *options->remote_client_data_json;
+    req_state_->requested_extensions.insert(
+        RequestExtension::kRemoteClientDataJSON);
+  } else {
+    webauthn::ClientDataJsonParams client_data_json_params(
+        webauthn::ClientDataRequestType::kWebAuthnCreate,
+        req_state_->caller_origin,
+        GetRenderFrameHost()->GetOutermostMainFrame()->GetLastCommittedOrigin(),
+        options->challenge, is_cross_origin_iframe);
+    if (options->remote_desktop_client_override) {
+      client_data_json_params.origin =
+          options->remote_desktop_client_override->origin;
+      client_data_json_params.is_cross_origin_iframe =
+          !options->remote_desktop_client_override->same_origin_with_ancestors;
+    }
+    req_state_->client_data_json = BuildClientDataJsonWithPayment(
+        std::move(client_data_json_params), std::move(payment_options),
+        /*payment_rp=*/"");
   }
-  req_state_->client_data_json = BuildClientDataJsonWithPayment(
-      std::move(client_data_json_params), std::move(payment_options),
-      /*payment_rp=*/"");
 
   req_state_->ctap_request = device::CtapMakeCredentialRequest(
       req_state_->client_data_json, options->relying_party, options->user,
@@ -1501,6 +1600,17 @@ void AuthenticatorCommonImpl::GetCredential(
   }
   req_state_->hints = public_key_options->hints;
 
+  if (public_key_options->extensions->remote_client_data_json &&
+      !base::FeatureList::IsEnabled(device::kWebAuthnRemoteClientDataJson)) {
+    mojo::ReportBadMessage(
+        "remoteClientDataJSON sent without the "
+        "WebAuthenticationRemoteClientDataJson feature enabled");
+    req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
+    CompleteGetAssertionRequest(
+        blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
+    return;
+  }
+
   if (options->mediation != Mediation::CONDITIONAL &&
       options->mediation != Mediation::AMBIENT) {
     BeginRequestTimeout(public_key_options->timeout);
@@ -1516,10 +1626,27 @@ void AuthenticatorCommonImpl::GetCredential(
     return;
   }
 
-  if (public_key_options->extensions->remote_desktop_client_override &&
+  if ((public_key_options->extensions->remote_desktop_client_override ||
+       public_key_options->extensions->remote_client_data_json) &&
       options->mediation == Mediation::IMMEDIATE) {
     mojo::ReportBadMessage(
         "Immediate mediation cannot be used with a remote desktop override "
+        "request");
+    req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
+    CompleteGetAssertionRequest(
+        blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
+    return;
+  }
+
+  // remoteClientDataJSON forwards a verbatim clientDataJSON from a remote
+  // desktop session. Conditional mediation (autofill UI) is incompatible with
+  // that passthrough model, so the renderer should never combine them. Scoped
+  // to remoteClientDataJSON only; the legacy remoteDesktopClientOverride
+  // extension is unaffected.
+  if (public_key_options->extensions->remote_client_data_json &&
+      options->mediation == Mediation::CONDITIONAL) {
+    mojo::ReportBadMessage(
+        "Conditional mediation cannot be used with a remoteClientDataJSON "
         "request");
     req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
     CompleteGetAssertionRequest(
@@ -1545,8 +1672,10 @@ void AuthenticatorCommonImpl::GetCredential(
   }
   bool is_cross_origin_iframe = false;
   blink::mojom::AuthenticatorStatus status =
-      security_checker_->ValidateAncestorOrigins(caller_origin, request_type,
-                                                 &is_cross_origin_iframe);
+      security_checker_->ValidateAncestorOrigins(
+          caller_origin, request_type,
+          public_key_options->extensions->remote_client_data_json.has_value(),
+          &is_cross_origin_iframe);
   if (status != blink::mojom::AuthenticatorStatus::SUCCESS) {
     req_state_->request_outcome = GetAssertionOutcome::kSecurityError;
     CompleteGetAssertionRequest(status);
@@ -1575,19 +1704,49 @@ void AuthenticatorCommonImpl::GetCredential(
   const blink::mojom::RemoteDesktopClientOverridePtr&
       remote_desktop_client_override =
           public_key_options->extensions->remote_desktop_client_override;
-  std::optional<url::Origin> remote_desktop_override_origin;
-  if (remote_desktop_client_override) {
-    // SECURITY: RemoteDesktopClientOverride comes from the renderer process and
-    // is untrusted. This `remote_desktop_override_origin` is only used after
+  std::optional<RemoteDesktopParams> remote_desktop_override;
+  // The `remoteClientDataJSON` extension takes precedence over the older
+  // `remoteDesktopClientOverride`.
+  if (public_key_options->extensions->remote_client_data_json) {
+    // Reject empty `rp.id` with NotAllowedError, mirroring the create() path.
+    // The IDL declares `rp.id` as a USVString with no presence requirement, so
+    // a missing one would otherwise be silently treated as empty. The spec
+    // requires `rp.id` to be present for both registration and authentication.
+    if (relying_party_id.empty()) {
+      req_state_->request_outcome = GetAssertionOutcome::kSecurityError;
+      CompleteGetAssertionRequest(
+          blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
+      return;
+    }
+    // RemoteClientDataJSON comes from the renderer process and is untrusted.
+    // Extract the origin from the provided clientDataJSON for RP ID validation.
+    // The origin is only used after ValidateDomainAndRelyingPartyID verifies
+    // that the caller_origin is explicitly allowlisted.
+    std::optional<url::Origin> extracted = ExtractOriginFromClientDataJSON(
+        *public_key_options->extensions->remote_client_data_json,
+        "webauthn.get");
+    if (!extracted.has_value()) {
+      req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
+      CompleteGetAssertionRequest(
+          blink::mojom::AuthenticatorStatus::REMOTE_CLIENT_DATA_JSON_INVALID);
+      return;
+    }
+    remote_desktop_override = RemoteDesktopParams{
+        .origin = *extracted, .skip_rp_id_validation = true};
+  } else if (remote_desktop_client_override) {
+    // RemoteDesktopClientOverride comes from the renderer process and is
+    // untrusted. This `remote_desktop_override` is only used after
     // ValidateDomainAndRelyingPartyID verifies that the `caller_origin` is
     // explicitly allowlisted via enterprise policy in
     // WebAuthenticationDelegateBase::OriginMayUseRemoteDesktopClientOverride().
-    remote_desktop_override_origin = remote_desktop_client_override->origin;
+    remote_desktop_override =
+        RemoteDesktopParams{.origin = remote_desktop_client_override->origin,
+                            .skip_rp_id_validation = false};
   }
   std::unique_ptr<webauthn::RemoteValidation> remote_validation =
       security_checker_->ValidateDomainAndRelyingPartyID(
           caller_origin, relying_party_id, request_type,
-          remote_desktop_override_origin,
+          remote_desktop_override,
           base::BindOnce(
               &AuthenticatorCommonImpl::ContinueGetAssertionAfterRpIdCheck,
               weak_factory_.GetWeakPtr(), GetRequestKey(), caller_origin,
@@ -1618,7 +1777,7 @@ void AuthenticatorCommonImpl::GetPasswordOnlyCredential(
       security_checker_->ValidateAncestorOrigins(
           caller_origin,
           WebAuthRequestSecurityChecker::RequestType::kGetAssertion,
-          &is_cross_origin_iframe);
+          /*uses_remote_client_data_json=*/false, &is_cross_origin_iframe);
   if (status != blink::mojom::AuthenticatorStatus::SUCCESS) {
     req_state_->request_outcome = GetAssertionOutcome::kSecurityError;
     CompleteGetAssertionRequest(status);
@@ -1762,10 +1921,24 @@ void AuthenticatorCommonImpl::ContinueGetAssertionAfterRpIdCheck(
   if (public_key_options->extensions->appid) {
     req_state_->requested_extensions.insert(RequestExtension::kAppID);
     std::string app_id;
+    std::optional<RemoteDesktopParams> remote_desktop_override;
+    if (public_key_options->extensions->remote_client_data_json) {
+      auto origin = ExtractOriginFromClientDataJSON(
+          *public_key_options->extensions->remote_client_data_json,
+          "webauthn.get");
+      if (origin.has_value()) {
+        remote_desktop_override = RemoteDesktopParams{
+            .origin = *origin, .skip_rp_id_validation = true};
+      }
+    } else if (public_key_options->extensions->remote_desktop_client_override) {
+      remote_desktop_override = RemoteDesktopParams{
+          .origin = public_key_options->extensions
+                        ->remote_desktop_client_override->origin,
+          .skip_rp_id_validation = false};
+    }
     auto add_id_status = security_checker_->ValidateAppIdExtension(
         *public_key_options->extensions->appid, caller_origin,
-        public_key_options->extensions->remote_desktop_client_override,
-        &app_id);
+        remote_desktop_override, &app_id);
     if (add_id_status != blink::mojom::AuthenticatorStatus::SUCCESS) {
       req_state_->request_outcome = GetAssertionOutcome::kSecurityError;
       CompleteGetAssertionRequest(add_id_status);
@@ -1781,7 +1954,8 @@ void AuthenticatorCommonImpl::ContinueGetAssertionAfterRpIdCheck(
       GetWebAuthnRequestProxyIfActive(caller_origin);
   if (proxy) {
     if (options->mediation == Mediation::CONDITIONAL ||
-        (public_key_options->extensions->remote_desktop_client_override)) {
+        public_key_options->extensions->remote_desktop_client_override ||
+        public_key_options->extensions->remote_client_data_json) {
       // Don't allow proxying of an already proxied or conditional request.
       req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
       CompleteGetAssertionRequest(
@@ -1835,23 +2009,32 @@ void AuthenticatorCommonImpl::ContinueGetAssertionAfterRpIdCheck(
   req_state_->request_delegate->SetUIPresentation(ui_presentation);
 
   // Assemble clientDataJSON.
-  webauthn::ClientDataJsonParams client_data_json_params(
-      webauthn::ClientDataRequestType::kWebAuthnGet, caller_origin,
-      GetRenderFrameHost()->GetOutermostMainFrame()->GetLastCommittedOrigin(),
-      public_key_options->challenge, is_cross_origin_iframe);
-  if (payment_options) {
-    client_data_json_params.type = webauthn::ClientDataRequestType::kPaymentGet;
-  } else if (public_key_options->extensions->remote_desktop_client_override) {
-    client_data_json_params.origin =
-        public_key_options->extensions->remote_desktop_client_override->origin;
-    client_data_json_params.is_cross_origin_iframe =
-        !public_key_options->extensions->remote_desktop_client_override
-             ->same_origin_with_ancestors;
-  }
+  if (public_key_options->extensions->remote_client_data_json) {
+    req_state_->client_data_json =
+        *public_key_options->extensions->remote_client_data_json;
+    req_state_->requested_extensions.insert(
+        RequestExtension::kRemoteClientDataJSON);
+  } else {
+    webauthn::ClientDataJsonParams client_data_json_params(
+        webauthn::ClientDataRequestType::kWebAuthnGet, caller_origin,
+        GetRenderFrameHost()->GetOutermostMainFrame()->GetLastCommittedOrigin(),
+        public_key_options->challenge, is_cross_origin_iframe);
+    if (payment_options) {
+      client_data_json_params.type =
+          webauthn::ClientDataRequestType::kPaymentGet;
+    } else if (public_key_options->extensions->remote_desktop_client_override) {
+      client_data_json_params.origin =
+          public_key_options->extensions->remote_desktop_client_override
+              ->origin;
+      client_data_json_params.is_cross_origin_iframe =
+          !public_key_options->extensions->remote_desktop_client_override
+               ->same_origin_with_ancestors;
+    }
 
-  req_state_->client_data_json = BuildClientDataJsonWithPayment(
-      std::move(client_data_json_params), std::move(payment_options),
-      req_state_->relying_party_id);
+    req_state_->client_data_json = BuildClientDataJsonWithPayment(
+        std::move(client_data_json_params), std::move(payment_options),
+        req_state_->relying_party_id);
+  }
 
   if (options->mediation == Mediation::CONDITIONAL ||
       options->mediation == Mediation::AMBIENT ||
@@ -2191,7 +2374,7 @@ void AuthenticatorCommonImpl::Report(
       security_checker_->ValidateAncestorOrigins(
           req_state_->caller_origin,
           WebAuthRequestSecurityChecker::RequestType::kReport,
-          &is_cross_origin_iframe);
+          /*uses_remote_client_data_json=*/false, &is_cross_origin_iframe);
 
   // TODO(crbug.com/347727501): Add test for ValidateAncestorOrigins's status.
   if (status != blink::mojom::AuthenticatorStatus::SUCCESS) {
@@ -2202,7 +2385,7 @@ void AuthenticatorCommonImpl::Report(
       security_checker_->ValidateDomainAndRelyingPartyID(
           req_state_->caller_origin, req_state_->relying_party_id,
           WebAuthRequestSecurityChecker::RequestType::kReport,
-          /*remote_desktop_client_override_origin=*/std::nullopt,
+          /*remote_desktop_client_override=*/std::nullopt,
           base::BindOnce(&AuthenticatorCommonImpl::ContinueReportAfterRpIdCheck,
                          weak_factory_.GetWeakPtr(), GetRequestKey(),
                          std::move(options)));
@@ -2379,6 +2562,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
             nullptr, Focus::kDoCheck);
       } else {
         SignalFailureToRequestDelegate(
+            authenticator->GetType(),
             AuthenticatorRequestClientDelegate::InterestingFailureReason::
                 kKeyAlreadyRegistered,
             blink::mojom::AuthenticatorStatus::CREDENTIAL_EXCLUDED);
@@ -2396,6 +2580,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
       req_state_->request_outcome =
           MakeCredentialOutcome::kHybridTransportError;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kHybridTransportError,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2403,6 +2588,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kEnclaveError:
       req_state_->request_outcome = MakeCredentialOutcome::kEnclaveError;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kEnclaveError,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2410,6 +2596,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kUserConsentDenied:
       req_state_->request_outcome = MakeCredentialOutcome::kUserCancellation;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kUserConsentDenied,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2417,6 +2604,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kSoftPINBlock:
       req_state_->request_outcome = MakeCredentialOutcome::kSoftPinBlock;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kSoftPINBlock,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2424,6 +2612,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kHardPINBlock:
       req_state_->request_outcome = MakeCredentialOutcome::kHardPinBlock;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kHardPINBlock,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2431,6 +2620,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kAuthenticatorRemovedDuringPINEntry:
       req_state_->request_outcome = MakeCredentialOutcome::kOtherFailure;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorRemovedDuringPINEntry,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2438,6 +2628,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kAuthenticatorMissingResidentKeys:
       req_state_->request_outcome = MakeCredentialOutcome::kRkNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorMissingResidentKeys,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2445,6 +2636,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kAuthenticatorMissingUserVerification:
       req_state_->request_outcome = MakeCredentialOutcome::kUvNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorMissingUserVerification,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2453,6 +2645,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
       req_state_->request_outcome =
           MakeCredentialOutcome::kLargeBlobNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorMissingLargeBlob,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2461,6 +2654,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
       req_state_->request_outcome =
           MakeCredentialOutcome::kAlgorithmNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kNoCommonAlgorithms,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2468,6 +2662,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kStorageFull:
       req_state_->request_outcome = MakeCredentialOutcome::kStorageFull;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kStorageFull,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2475,6 +2670,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kWinNotAllowedError:
       req_state_->request_outcome = MakeCredentialOutcome::kPlatformNotAllowed;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kWinUserCancelled,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2482,6 +2678,7 @@ void AuthenticatorCommonImpl::OnRegisterResponse(
     case device::MakeCredentialStatus::kEnclaveCancel:
       req_state_->request_outcome = MakeCredentialOutcome::kUserCancellation;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kEnclaveCancel,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2591,6 +2788,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
       req_state_->request_outcome =
           GetAssertionOutcome::kCredentialNotRecognized;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kKeyNotRegistered,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2605,6 +2803,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kUserConsentDenied:
       req_state_->request_outcome = GetAssertionOutcome::kUserCancellation;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kUserConsentDenied,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2612,6 +2811,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kSoftPINBlock:
       req_state_->request_outcome = GetAssertionOutcome::kSoftPinBlock;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kSoftPINBlock,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2619,6 +2819,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kHardPINBlock:
       req_state_->request_outcome = GetAssertionOutcome::kHardPinBlock;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kHardPINBlock,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2626,6 +2827,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kAuthenticatorRemovedDuringPINEntry:
       req_state_->request_outcome = GetAssertionOutcome::kOtherFailure;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorRemovedDuringPINEntry,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2633,6 +2835,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kAuthenticatorMissingResidentKeys:
       req_state_->request_outcome = GetAssertionOutcome::kRkNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorMissingResidentKeys,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2640,6 +2843,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kAuthenticatorMissingUserVerification:
       req_state_->request_outcome = GetAssertionOutcome::kUvNotSupported;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kAuthenticatorMissingUserVerification,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2647,6 +2851,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kWinNotAllowedError:
       req_state_->request_outcome = GetAssertionOutcome::kPlatformNotAllowed;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kWinUserCancelled,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2654,6 +2859,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kHybridTransportError:
       req_state_->request_outcome = GetAssertionOutcome::kHybridTransportError;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kHybridTransportError,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2662,6 +2868,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
       req_state_->request_outcome =
           GetAssertionOutcome::kCredentialNotRecognized;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kNoPasskeys,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2669,6 +2876,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kEnclaveError:
       req_state_->request_outcome = GetAssertionOutcome::kEnclaveError;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kEnclaveError,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2676,6 +2884,7 @@ void AuthenticatorCommonImpl::OnSignResponse(
     case device::GetAssertionStatus::kEnclaveCancel:
       req_state_->request_outcome = GetAssertionOutcome::kUserCancellation;
       SignalFailureToRequestDelegate(
+          authenticator->GetType(),
           AuthenticatorRequestClientDelegate::InterestingFailureReason::
               kEnclaveCancel,
           blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
@@ -2739,6 +2948,7 @@ void AuthenticatorCommonImpl::OnAccountSelected(
 }
 
 void AuthenticatorCommonImpl::SignalFailureToRequestDelegate(
+    std::optional<device::AuthenticatorType> authenticator_type,
     AuthenticatorRequestClientDelegate::InterestingFailureReason reason,
     blink::mojom::AuthenticatorStatus status) {
   req_state_->error_awaiting_user_acknowledgement = status;
@@ -2749,6 +2959,8 @@ void AuthenticatorCommonImpl::SignalFailureToRequestDelegate(
     req_state_->request_handler->StopDiscoveries();
     req_state_->request_handler->CancelActiveAuthenticators();
   }
+
+  req_state_->request_delegate->OnTransactionFailed(authenticator_type, reason);
 
   if (req_state_->request_delegate->DoesBlockRequestOnFailure(reason)) {
     // The UI may have decided to start the request over. Thus do not assume
@@ -2784,6 +2996,7 @@ void AuthenticatorCommonImpl::OnTimeout() {
     req_state_->request_outcome = MakeCredentialOutcome::kUiTimeout;
   }
   SignalFailureToRequestDelegate(
+      std::nullopt,
       AuthenticatorRequestClientDelegate::InterestingFailureReason::kTimeout,
       blink::mojom::AuthenticatorStatus::NOT_ALLOWED_ERROR);
 }
@@ -3021,6 +3234,9 @@ AuthenticatorCommonImpl::CreateMakeCredentialResponse(
         // [1]
         // https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html#sctn-minpinlength-extension
         break;
+      case RequestExtension::kRemoteClientDataJSON:
+        response->echo_remote_client_data_json = true;
+        break;
       case RequestExtension::kAppID:
       case RequestExtension::kLargeBlobRead:
       case RequestExtension::kLargeBlobWrite:
@@ -3175,6 +3391,9 @@ AuthenticatorCommonImpl::CreateGetAssertionResponse(
       }
       case RequestExtension::kCrossDeviceFallbackUrl:
         response_extensions->cross_device_fallback_url = true;
+        break;
+      case RequestExtension::kRemoteClientDataJSON:
+        response_extensions->echo_remote_client_data_json = true;
         break;
       case RequestExtension::kHMACSecret:
       case RequestExtension::kCredProps:
@@ -3393,6 +3612,54 @@ AuthenticatorCommonImpl::RequestKey AuthenticatorCommonImpl::GetRequestKey() {
 
 bool AuthenticatorCommonImpl::CheckRequestKey(RequestKey request_key) {
   return req_state_.get() && req_state_->request_key == request_key;
+}
+
+bool AuthenticatorCommonImpl::IsGetMatchingCredentialIdsSupported() {
+#if BUILDFLAG(IS_WIN)
+  return device::WinWebAuthnApi::GetDefault() &&
+         device::WinWebAuthnApi::GetDefault()->IsAvailable() &&
+         device::WinWebAuthnApi::GetDefault()->SupportsSilentDiscovery() &&
+         !device::fido::win::IsRemoteDesktopSession();
+#else
+  return false;
+#endif
+}
+
+void AuthenticatorCommonImpl::GetMatchingCredentialIds(
+    std::string_view relying_party_id,
+    base::span<const std::vector<uint8_t>> credential_ids,
+    bool require_third_party_payment_bit,
+    base::OnceCallback<void(std::vector<std::vector<uint8_t>>)> callback) {
+#if BUILDFLAG(IS_WIN)
+  // Third-party payment bit checking in OS stores is not yet supported.
+  // TODO(crbug.com/40868539): Support `require_third_party_payment_bit` by
+  // checking for `bThirdPartyPayment` being present.
+  CHECK(!require_third_party_payment_bit);
+
+  if (!IsGetMatchingCredentialIdsSupported()) {
+    std::move(callback).Run({});
+    return;
+  }
+
+  device::WinWebAuthnApiAuthenticator::EnumeratePlatformCredentials(
+      device::WinWebAuthnApi::GetDefault(), base::UTF8ToUTF16(relying_party_id),
+      base::BindOnce(
+          [](base::span<const std::vector<uint8_t>> credential_ids,
+             base::OnceCallback<void(std::vector<std::vector<uint8_t>>)>
+                 callback,
+             std::vector<device::DiscoverableCredentialMetadata> credentials) {
+            std::vector<std::vector<uint8_t>> matches;
+            for (auto& credential : credentials) {
+              if (std::ranges::contains(credential_ids, credential.cred_id)) {
+                matches.push_back(std::move(credential.cred_id));
+              }
+            }
+            std::move(callback).Run(std::move(matches));
+          },
+          base::ToVector(credential_ids), std::move(callback)));
+#else
+  std::move(callback).Run({});
+#endif
 }
 
 }  // namespace content

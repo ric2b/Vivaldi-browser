@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="uz">
-<translation id="1035560095760914532">Istalgan vaqtda ochish uchun Chromeni pastki qismga joylang</translation>
 <translation id="1076643793026027628">Chrome YouTube Inkognito havolalarini Inkognito rejimida avtomatik tarzda ochadi.</translation>
 <translation id="1081114897601629648">Talablarga javob bermagani sababli Google Parollar menejeriga quyidagi parollar import qilinmadi.</translation>
 <translation id="1086486568852410168">Google Lens orqali qidirish</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chromedan</translation>
 <translation id="124228879633599436">Chrome eskirgan. Himoya ostida qolish uchun yangilang.</translation>
 <translation id="1258531953614971819">Chrome maslahati: Chromeni bosh ekranga oling</translation>
+<translation id="1333577334443425318">Boshqa ilovalardan havolalarni nusxalamaslik uchun Chromeni birlamchi brauzer qilib belgilang.</translation>
 <translation id="1333745675627230582">Chrome Dino oʻyinini boshlash</translation>
 <translation id="1343830902827845050">Chrome hisobiga kirish</translation>
 <translation id="1352919863522755794">Google Parollar menejeri parollarni tekshira olmadi. Internet aloqasini tekshiring.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Chrome brauzerini varaqlar, parollar va toʻlov axborotlarini barcha qurilmalarga sinxronlovchi asosiy ilova sifatida belgilash</translation>
 <translation id="1504372625950710826">Chrome yangilanishlar chiqqanini tekshira olmadi. Internet aloqasini tekshiring.</translation>
 <translation id="1516692594929310090">Chromeda varaqlar jadvalini ochadi.</translation>
-<translation id="152319127067424683">Chromeni iPhone dok-paneliga mahkamlab, tezroq oching.</translation>
 <translation id="1526327845902180576">Yoniq boʻlsa:
 <ph name="BEGIN_INDENT" />  • Chrome siz kabi foydalanuvchilar uchun yaxshilashga yordam beradi<ph name="END_INDENT" />
 
@@ -40,13 +39,17 @@ Bularni hisobga olish kerak:
 <translation id="1554731936187952550">Sizdagi Chromium zararli saytlarga qarshi eng kuchli himoya tizimiga ega</translation>
 <translation id="155816064895200734">Chrome birlamchi brauzer boʻlsin</translation>
 <translation id="1580570086594302477">Chromeda yangi inkognito varaq ochadi.</translation>
+<translation id="1605168141396675642">Nusxalashga hojat qolmasin. Havolalarni bevosita Chrome orqali oching.</translation>
 <translation id="1646463005043273333">Chromeni birlamchi brauzer etib belgilash Chrome sozlamasini ochadi.</translation>
+<translation id="1665695109862533986">Havolalarni bir teginishda ochish uchun Chromeni birlamchi brauzer sifatida sozlang</translation>
+<translation id="1668930590094369898">Chromeni birlamchi brauzer etib belgilash</translation>
 <translation id="1670609221633730681">Chrome maslahati: Manzillar qatori joylashuvini tanlang</translation>
 <translation id="1683863426423719967">Chrome varaqlar haqidagi bildirishnomalarini olish uchun iOS sozlamalari orqali bildirishnomalarni yoqing.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Parollarni Chromeda saqlang</translation>
 <translation id="1790080846677398234">Kiritilgan URL manzillarni Chrome bukmarklariga kiritadi.</translation>
 <translation id="1799920918471566157">Chrome maslahatlari</translation>
+<translation id="1802420021606590788">Chrome sahifa nomlari va URL manzillarni bulutdagi maxfiy xotirada qayta ishlaydi</translation>
 <translation id="1830634592642484976">Hozir bu manzil Chromega saqlangan. Boshqa Google xizmatlarida ishlatish uchun manzilni Google hisobiga (<ph name="USER_EMAIL" />) saqlang.</translation>
 <translation id="1891812034154776216">Chrome tark etilganda ochiq inkognito varaqlarni berkitish</translation>
 <translation id="1894434821386148799">Bu yerda Chrome sozlamalari va boshqa axborotlar chiqadi</translation>
@@ -57,6 +60,7 @@ Bularni hisobga olish kerak:
 <translation id="1973910962341002002">“<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />” sozlamalarida “Chrome” parametrini yoqing</translation>
 <translation id="1984705450038014246">Chrome axborotini sinxronlash</translation>
 <translation id="1987779152850321833">Chromedan maksimal foydalanish uchun quyidagi tavsiya etilgan amallarni bajaring.</translation>
+<translation id="2049569996960148258">“Chromeni birlamchi brauzer etib belgilash” taklifini berkitish</translation>
 <translation id="2055826352861631739">iPad uchun Chrome birlamchi brauzer boʻlsin</translation>
 <translation id="2056123005618757196">Oddiy, xavfsiz va har qachongidan tezkor Google Chrome brauzerida koʻplab imkoniyatlar.</translation>
 <translation id="2120238739383482109">Chrome bukmarklarini ochadi.</translation>
@@ -65,7 +69,6 @@ Bularni hisobga olish kerak:
 <translation id="2212318912894837281">Bu parolni saqlash va barcha qurilmalarda Chrome maʼlumotlarini olish uchun kodli iborani kiriting</translation>
 <translation id="2213327331203157297">Chromeda Lokdaun rejimini faolsizlantirish uchun iPhone qurilmangizdan oʻchiring.</translation>
 <translation id="2242467532204595597">Xabarlar, hujjatlar va boshqa ilovalardagi havolalarni bosganda Chrome ochiladi.</translation>
-<translation id="2256384876478573507">iPhone qurilmangizda kezishga tayyor boʻlganingizda Chromeni tezroq oching.</translation>
 <translation id="2270691132923135296">Ishni boshlash uchun foydali Chrome tavsiyalari bilan tanishing</translation>
 <translation id="2311240109311056604">Chrome Dino oʻyinini ochadi.</translation>
 <translation id="2339201583852607431">Parolingiz Google hisobingizda (<ph name="EMAIL" />) saqlanadi.</translation>
@@ -74,8 +77,9 @@ Bularni hisobga olish kerak:
 <translation id="2423077901494354337">Endi qurilmangizda Chromedan unumli foydalanasiz.</translation>
 <translation id="2427791862912929107">Google Chrome brauzerida Internet maʼlumotlarini qayta ishlash parametrlari va sahifalarning yuklanish tezligini belgilash mumkin.
 <ph name="BEGIN_LINK" />Batafsil axborot<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Xabarlar va hujjatlardagi havolalarni bevosita Chrome orqali oching.</translation>
+<translation id="2459400997522001951">Tezkor vazifalarni bajaring va Chromedan unumli foydalanish yoʻllarini bilib oling:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi. Bunga tarix va avtomatik kiritish maʼlumotlari kirishi mumkin.}other{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi. Bunga tarix va avtomatik kiritish maʼlumotlari kirishi mumkin.}}</translation>
-<translation id="2531823184391665648">iPad qurilmangizda internetga kirishga tayyor boʻlganingizda Chromeni tezroq oching.</translation>
 <translation id="2561231791489583059">Internetni xavfsiz kezish va parollaringizni himoyalashda Chrome birlamchi brauzer sifatida ishlatilsin</translation>
 <translation id="2574249610672786438">Boshqa qurilmalardagi Chrome varaqlarini koʻrish uchun barcha qurilmalarda hisobingizga kiring</translation>
 <translation id="2576431527583832481">Chrome ancha yaxshilandi! Uning yangi versiyasi chiqdi.</translation>
@@ -90,7 +94,6 @@ Bularni hisobga olish kerak:
 <translation id="288992067439702510">Google Chrome brauzeridagi bukmarklar soni limitiga (<ph name="LIMIT" />) yetdi, shu sababli ayrim bukmarklar Google hisobingizga saqlanmadi.
 
 Ayrim bukmarklar hisobingizdan oʻchirilmaguncha yangilari saqlanmaydi. Hozir hisobdan chiqsangiz, saqlanmagan bukmarklar oʻchib ketadi.</translation>
-<translation id="2901621928549457170">iPad qurilmangizda Chrome brauzerini darhol oching</translation>
 <translation id="2922914028977213693">iPad qurilmangizda Chromedan unumli foydalanish uchun bu yerga bosing.</translation>
 <translation id="292371311537977079">Chrome sozlamalari</translation>
 <translation id="2923827943290349720">Chrome yopilganda Inkognito varaqlar qulflansin</translation>
@@ -108,10 +111,10 @@ Ayrim bukmarklar hisobingizdan oʻchirilmaguncha yangilari saqlanmaydi. Hozir hi
 <translation id="3140589780564632473">Chrome orqali vizual qidiruv</translation>
 <translation id="314782365035065913">Chromeni bosh ekranga mahkamlab, tezroq oching</translation>
 <translation id="3167189358072330585">Hisobingiz Google Chrome tizimida ishlamaydi. Domen administratoriga murojaat qiling yoki tizimga oddiy Google hisobidan kiring.</translation>
-<translation id="320747600144551583">Chrome maslahati: Saytlarni kuchaytirilgan rejimda xavfsiz kezish vaqtingizni tejaydi</translation>
 <translation id="322254490661677575">Chrome maʼlumotlarini Google hisobida saqlash va ulardan foydalanish uchun kodli iborani kiriting.</translation>
 <translation id="3303503998967553377">iOS tizimida Chrome amallarini ishlatish</translation>
 <translation id="3348862487678490430">Saqlangan sahifalar bandini Chromega qoʻshish</translation>
+<translation id="3350281376951945723">Chromeni birlamchi brauzer qilib belgilash orqali havolalarni tezroq oching</translation>
 <translation id="3357827134511189025">Chrome avtomatik kiritishi orqali istalgan ilovada saqlangan parol va kalitlar bilan hisobga kiring</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi}other{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi}}</translation>
 <translation id="3367797402528056312">Chromeni sozlashni nihoyasiga yetkazing</translation>
@@ -132,26 +135,29 @@ Ayrim bukmarklar hisobingizdan oʻchirilmaguncha yangilari saqlanmaydi. Hozir hi
 <translation id="3827545470516145620">Bu qurilmada standart xavfsizlik sozlamasi amal qiladi</translation>
 <translation id="384394811301901750">Google Chrome hozir kamerangizdan foydalana olmaydi.</translation>
 <translation id="3863841106411295595">Kiritilgan URL manzillarni Chrome Saqlangan sahifalariga qoʻshadi.</translation>
+<translation id="3878515067127964393">Nusxalashga hojat qolmasin. Chromeni iOS uchun asosiy brauzeringiz qilib belgilang.</translation>
 <translation id="3901001113120561395">Chromedan unumli foydalaning</translation>
 <translation id="3913386780052199712">Chrome hisobiga kirildi</translation>
+<translation id="3913747277937572860">Chromeni birlamchi brauzer qilib belgilang va veb-kontentni avtomatik oching.</translation>
 <translation id="3984746313391923992">Tashkilotingiz Chrome hisobidan chiqishingizni talab qilmoqda.</translation>
 <translation id="3988789688219830639">Google Chrome rasm va videolaringizni ko‘ra olmayapti. “Sozlamalar &gt; Maxfiylik &gt; Rasmlar” oynasida ruxsat bering.</translation>
 <translation id="4064699917955374540">Chrome maʼlumotlarini Google hisobida saqlash va ulardan foydalanish uchun shaxsingizni tasdiqlang.</translation>
+<translation id="4093789416346364876">Internetni kezishda Gemini imkoniyatlaridan foydalanish uchun Chromeni asosiy brauzer qilib belgilang</translation>
 <translation id="411154422556990518">Chrome foydali maslahatlari va narx kuzatuvi xabarlarini olish.</translation>
-<translation id="4167555379306984168">Yangilangan Chrome bilan tanishing</translation>
 <translation id="417201473131094001">Chrome Canary nashrida ishlamaydi</translation>
 <translation id="424864128008805179">Chrome hisobidan chiqmoqchimisiz?</translation>
+<translation id="4314240881330431451">Chrome ichidagi Google Lens yordamida koʻzingiz tushgan har qanday narsani qidirishingiz mumkin</translation>
 <translation id="4409545895715116037">Talablarga javob bermagani sababli Google Parollar menejeriga quyidagi kirish kalitlari import qilinmadi.</translation>
 <translation id="4430797724889237570">Gmail, Xaritalar, YouTube va boshqa ilovalardagi havolalarni Chrome orqali ochish</translation>
 <translation id="447252321002412580">Chrome funksiyalari va unumdorligini yaxshilashga yordam bering</translation>
 <translation id="4523886039239821078">Ba’zi kengaytmalar Chrome brauzerini ishdan chiqaradi. O‘chirilishi kerak bo‘lgan kengaytmalar:</translation>
 <translation id="4568024439284012497">Chromeni iPhone bosh ekraniga mahkamlab, tezroq oching.</translation>
 <translation id="4574806550936185355">“Chrome yopilganda Inkognito varaqlar qulflansin” parametrini yoqing</translation>
+<translation id="457825396414281646">Havolalarni bir teginishda ochish uchun Chromeni birlamchi brauzer sifatida belgilang</translation>
 <translation id="4633328489441962921">Chrome yangilanishlar chiqqanini tekshira olmadi</translation>
 <translation id="4636900170638246267">Bu sayt va Chrome hisobiga kiring.</translation>
 <translation id="4647910807533196601">Oxirgi varaq Chromeda ochilsin</translation>
 <translation id="4693084815234024320">Siz Chrome Inkognito rejimidasiz</translation>
-<translation id="4708857722625759026">Chromeni iPad dok-paneliga mahkamlab, tezroq oching.</translation>
 <translation id="4713740144985377441">Faylni yuklash uchun Chrome brauzeriga qayting</translation>
 <translation id="4724297637870447613">Chrome doim yoningizda</translation>
 <translation id="4738647308035481133">Google Chrome sahifasi</translation>
@@ -165,17 +171,15 @@ Ayrim bukmarklar hisobingizdan oʻchirilmaguncha yangilari saqlanmaydi. Hozir hi
 <translation id="4903674399067644695">Bu bildirgi Chromening barcha imkoniyatlaridan foydalanish yuzasidan takliflar chiqaradi.</translation>
 <translation id="49200511069271369">Siz kirayotgan hisob va Chrome profilingiz qanday ishlatilishi tashkilotingiz (<ph name="DOMAIN" />) boshqaruvida. Administrator ayrim funksiyalarni sozlashi va cheklashi mumkin.</translation>
 <translation id="4925322001044117929">iPadda Chrome birlamchi brauzer boʻlsin</translation>
-<translation id="4934496192263958600">Maʼlumotlaringizdan foydalanish uchun Chrome hisobiga kiring</translation>
 <translation id="496747131578053942">Chrome maslahati: Google Lens yordamida koʻrgan narsangizni qidiring</translation>
 <translation id="498985224078955265">Bu varaqni boshqa qurilmaga yuborish uchun har ikki qurilmada Chrome hisobiga kiring.</translation>
 <translation id="5030102366287574140">Chrome maʼlumotlaringizni axborotlar sizib chiqishi va xavfsizlikka oid boshqa muammolardan himoyalaydi.</translation>
 <translation id="5109169629909011627">Chrome bukmarklarini koʻrish</translation>
 <translation id="5112925986883715005">Chrome saqlangan sahifalarini koʻrish</translation>
+<translation id="5116239826668864748">Chromium brauzerini har doim xabarlar, hujjatlar va boshqa ilovalardagi havolalar ustiga bosib ishga tushirishingiz mumkin</translation>
 <translation id="5119391094379141756">Chrome brauzerini tanlang</translation>
 <translation id="5123188916260706415">Chromeda ovoz bilan qidirish</translation>
 <translation id="5162467219239570114">Chrome versiyasi eskirgan. Agar <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" /> orqali chiqmasa, demak qurilmangizda yangi versiyadagi Chrome nashrlari ishlamasligi mumkin.</translation>
-<translation id="5172049865623113551">iPhone qurilmangizda Chrome brauzerini darhol oching</translation>
-<translation id="5179095426828744632">Chromeni dokka mahkamlab, tezroq oching</translation>
 <translation id="5184329579814168207">Chrome brauzerida ochish</translation>
 <translation id="5190139289262548459">Siz kirgan hisob va Chrome profilingiz qanday ishlatilishi tashkilotingiz (<ph name="DOMAIN" />) boshqaruvida.</translation>
 <translation id="5209238444239954363">Chrome yangilanishlar chiqqanini tekshira olmadi. Keyinroq qayta urining.</translation>
@@ -239,10 +243,10 @@ Hisoblarni almashtirishdan oldin bir necha daqiqa kuting. Hisoblarni hozir almas
 <translation id="6484712497741564393"><ph name="EMAIL" /> hisobi bilan kirgansiz.
 
 Maʼlumotlaringiz kodli ibora bilan shifrlangan. Chrome maʼlumotlarini Google hisobingizda saqlash va ulardan foydalanish uchun uni kiriting.</translation>
-<translation id="6511034852811155835">Istalgan joyda Chrome ishlating</translation>
 <translation id="6533470733797826516">Chrome avtomatik kiritish bilan hisobga tezroq kiring</translation>
 <translation id="6536544321553662809">Havolalarni oson ochish va ulashish uchun Chromeni birlamchi brauzer deb belgilang</translation>
 <translation id="6545449117344801102">Chrome marshrut va mahalliy axborot berish uchun manzillarni Google Xaritalar yordamida aniqlaydi.</translation>
+<translation id="660537754475262202">Havolalarni shu yerda bir zumda ochish uchun Chromeni birlamchi brauzeringizga aylantiring.</translation>
 <translation id="6611692150236062461">Boshqa ilovalarda saqlangan parollarni oson ochish uchun Chrome avtomatik kiritishini tanlang.</translation>
 <translation id="6636941099779251629">Chrome brauzeridan foydalanishingiz uchun tashkilotingiz roʻyxatdan oʻtishni talab qiladi. <ph name="BEGIN_LINK" />Batafsil<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">Himoyalangan URL parchasini IP manzilni yashiruvchi maxfiy server orqali Googlega yuboradi. Agar sayt parolingizni oʻgʻirlashga urinsa yoki zararli fayl yuklab olsangiz, Chrome URL manzillar va sahifa elementlarini ham Googlega yuborishi mumkin.</translation>
@@ -250,7 +254,6 @@ Maʼlumotlaringiz kodli ibora bilan shifrlangan. Chrome maʼlumotlarini Google h
 <translation id="6684809838922667136">Chromeni yaxshilash</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi. Hisobga kirilganda faqat shu qurilmada saqlangan maʼlumotlar oʻchirib tashlanadi. Bunga tarix va parollar kirishi mumkin.}other{Chrome {THRESHOLD} daqiqa ishlatilmasa, mazkur amal bajariladi. Hisobga kirilganda faqat shu qurilmada saqlangan maʼlumotlar oʻchirib tashlanadi. Bunga tarix va parollar kirishi mumkin.}}</translation>
 <translation id="6709398533399187136">Parolingiz oshkor qilingan. Google Parollar menejeri uni hoziroq almashtirishni tavsiya etadi.</translation>
-<translation id="6718973358446066955">Chrome deyarli sozlandi!</translation>
 <translation id="6820553595690137150">Kodli ibora bilan shifrlash ichiga toʻlov usullari va manzillar kirmaydi.
 
 Bu sozlamani oʻzgartirish uchun <ph name="BEGIN_LINK" />hisobingizda Chrome maʼlumotlarini oʻchiring<ph name="END_LINK" />.</translation>
@@ -261,13 +264,14 @@ Bu sozlamani oʻzgartirish uchun <ph name="BEGIN_LINK" />hisobingizda Chrome ma�
 Chromeni yaxshilashda ishlatiladigan maʼlumotlar qoʻshimcha sozlamalarini <ph name="BEGIN_LINK" />Google xizmatlari<ph name="END_LINK" /> sahifasida ochish mumkin.</translation>
 <translation id="6922332667202044570">Chrome brauzeri maʼlumotlarini oʻchirish.</translation>
 <translation id="6924922227983877439">Havolalarni doim Chromeda oching</translation>
+<translation id="6926395711547387358">Chromeni birlamchi brauzer etib belgilash</translation>
 <translation id="6975725306479268850">Avtomatik kiritish uchun Chromeni tanlang</translation>
-<translation id="7001031184470316752">Chromeni dok-panelga oling</translation>
 <translation id="7038674195294813388">iOS sozlamalarida Birlamchi ilovalar sahifasini ochib, “Brauzer ilovasi” ustiga bosing va Chromiumni tanlang.</translation>
 <translation id="7056826488869329999">Chromeda xavfsizliktekshiruvini ishga tushiradi.</translation>
 <translation id="7061455974939528301">Chrome belgisini bosib turing va "Bosh ekranni tahrirlash" ustiga bosing</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" /> uchun Google Parollar menejerida</translation>
 <translation id="7124339256045485976">Chrome brauzerini yangilab boring</translation>
+<translation id="7135936755418321901">Joylashuvingizni veb-saytlarga ulashish uchun Chromega joylashuvingizdan foydalanishga ruxsat berish uchun Sozlamalar ustiga bosing.</translation>
 <translation id="7145599899567697473">Chromeda parollarni saqlash va avtomatik kiritish</translation>
 <translation id="7161390184744336561">Google Chrome versiyasi eskirdi</translation>
 <translation id="7165736900384873061">Google Chrome QR-kod skaneridan foydalaning</translation>
@@ -278,9 +282,11 @@ Chromeni yaxshilashda ishlatiladigan maʼlumotlar qoʻshimcha sozlamalarini <ph 
 <translation id="722167379782941918">Chrome kuchaytirilgan himoyani tavsiya qiladi</translation>
 <translation id="723787869754590019">Avtomatik kiritish uchun Chrome ishlatish</translation>
 <translation id="7261678641327190792">Chrome parollaringizni tekshira olmadi</translation>
+<translation id="7272091023280308138">Keyingi safar URL manzillarni nusxalamasdan, havolalarni bevosita Chrome brauzerida oching.</translation>
 <translation id="7272930098487145294">Rasmlarni saqlash uchun Sozlamalar ustiga bosib, Chromega rasmlarni ochishga ruxsat bering.</translation>
 <translation id="7275945473750112644">Hisobingiz <ph name="HOSTED_DOMAIN" /> domenida boshqariladi, shuning uchun bu qurilmadagi Chrome maʼlumotlari tozalanadi</translation>
 <translation id="7284245284340063465">Agar kodli iborani unutsangiz yoki bu sozlamani oʻzgartirmoqchi boʻlsangiz, <ph name="BEGIN_LINK" />hisobingizda Chrome maʼlumotlarini oʻchiring<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Takliflarni tanlashingiz yoki rad etishingiz asosida Chrome kelgusida yanada mos va foydali maʼlumotlarni chiqarish uchun moslashib boradi.</translation>
 <translation id="7296102444587051536">iOS uchun Chrome</translation>
 <translation id="7299681342915173313">Siz endi Chrome brauzerini har doim xatlar, hujjatlar va boshqa ilovalardagi havolalar ustiga bosib ishga tushirishingiz mumkin.</translation>
 <translation id="7334364820047587268">Mazkur hisoblar uchun parollar Google Parollar menejerida allaqachon mavjud. Quyidagi parollardan biri import qilinsa, mavjud parol yangilanadi.</translation>
@@ -293,6 +299,7 @@ Chromeni yaxshilashda ishlatiladigan maʼlumotlar qoʻshimcha sozlamalarini <ph 
 <translation id="7466693328838535498">Qidiruv vidjetlari maydonida Chrome kiriting</translation>
 <translation id="7477056987201678345">Chrome maʼlumotlari oʻchirilmoqda…</translation>
 <translation id="7492574581995589075">Google hisobida saqlangan Chrome maʼlumotlaridan foydalanish tashkilotingiz tomonidan faolsizlantierilgan. Yangi bukmarklar, parollar va boshqalar faqat shu qurilmada saqlanadi.</translation>
+<translation id="752120807649195785">Havolalarni nusxalamasdan, birgina teginish bilan ochish uchun Chromeni asosiy brauzer qilib belgilang.</translation>
 <translation id="7540272326042438331">Chromeni ulashish</translation>
 <translation id="7575971113404272499">Chrome maslahati: Chromeni asosiy brauzer etib tayinlang</translation>
 <translation id="7581063337314642333">Chromeda varaqlar jadvaliga kirish</translation>
@@ -332,13 +339,13 @@ Chromeni yaxshilashda ishlatiladigan maʼlumotlar qoʻshimcha sozlamalarini <ph 
 <translation id="8245080522851805544">Chrome yopilganda Inkognito varaqlar qulflansin</translation>
 <translation id="8248887045858762645">Chrome maslahati</translation>
 <translation id="8265730590513812063">Chrome menyusini oching</translation>
+<translation id="8276803169904409881">Boshqa ilovalardagi havolalarni darhol ochish uchun Chromeni asosiy brauzer sifatida belgilang.</translation>
 <translation id="8284376267694582021">Bolalar xavfsizligi funksiyalarini olish uchun farzandingiz uchun sozlangan Google hisobidan foydalanishingiz yoki Chromedan hisobsiz foydalanishingiz mumkin. <ph name="BEGIN_LINK" />Batafsil<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Toʻlov usullari va manzillar shifrlanmaydi. Chrome brauzer tarixi sinxronlanmaydi.
 
 Shifrlangan maʼlumotlarni faqatgina kodli ibora yordamida oʻqish mumkin. Kodli ibora ulashilmaydi va Google serverlarida saqlanmaydi. Agar kodli iborani unutsangiz yoki bu sozlamani oʻzgartirmoqchi boʻlsangiz, <ph name="BEGIN_LINK" />hisobingizda Chrome maʼlumotlarini oʻchiring<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">© Google LLC, <ph name="YEAR" /> Barcha huquqlar himoyalangan.</translation>
 <translation id="8371138994040262994">Chromeda sozlamalar sahifasini ochadi.</translation>
-<translation id="8375378038757507658">Xabarlar yoki boshqa ilovalardagi havolalar bosilganda Chrome oson ochilsin.</translation>
 <translation id="8387459386171870978">Chrome yopilmasin</translation>
 <translation id="8392023217086447677">Chrome Inkognito rejimida ochildi</translation>
 <translation id="840168496893712993">Ba’zi kengaytmalar Chrome brauzerini ishdan chiqaradi. Ularni o‘chirib tashlang.</translation>
@@ -353,10 +360,12 @@ Maʼlumotlaringiz <ph name="TIME" /> sanasida kodli ibora bilan shifrlangan. Chr
 <translation id="8544583291890527417">Maxfiylik va xavfsizlikka oid muammolar haqidagi Chrome bildirishnomalari</translation>
 <translation id="855027533751209304">Chrome maslahati: Koʻrgan narsangizni qidiring</translation>
 <translation id="8558480467877843976">Siz endi Chrome brauzerini har doim internetni kezish vaqtida yoki xabarlar, hujjatlar va boshqa ilovalardagi havolalar ustiga bosib ishga tushirishingiz mumkin.</translation>
+<translation id="8589791109349384456">Takliflarni faolsizlantirish Chrome brauzerining boshqa funksiyalar uchun sahifa sarlavhalari va URL manzillarini qayta ishlashini nazorat qilmaydi. Bu maʼlumotlarga ruxsatni <ph name="BEGIN_LINK" />sinxronizatsiya sozlamalari<ph name="END_LINK" /> orqali boshqarish mumkin.</translation>
 <translation id="8603022514504485810">Google Parollar menejeri barcha parollarni tekshira olmadi. Ertaga qaytadan urining yoki <ph name="BEGIN_LINK" />Google hisobingizdagi parollarni tekshiring.<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Safarida saqlangan parollar, tarix, bukmarklar va kredit kartalarni Chromeda ishlating</translation>
 <translation id="8630122478628016441">“Chrome yopilganda Inkognito varaqlar qulflansin” parametrini yoqing.</translation>
 <translation id="8673726683583791503">Google Lens orqali xaridlar</translation>
+<translation id="869525545193934083">Chromeni birlamchi brauzer sifatida sozlash haqidagi butun ekran videosi: iOS qurilmasida Chrome sozlamalarini oching, “Birlamchi brauzer ilovasi” bandini bosib, Chromeni tanlang.</translation>
 <translation id="8765470054473112089">Manzillar qatori yoki qidiruv oynasiga matn kiritilganda Chrome yaxshiroq takliflar olish uchun yozilgan matnni birlamchi qidiruv tizimiga yuboradi. Inkognito rejimda bu funksiya yoqilmasin</translation>
 <translation id="8772179140489533211">Chrome orqali kirish oynasi chiqadi.</translation>
 <translation id="8788269841521769222">Bu parolni eslab qolishingiz shart emas. U Google Parollar menejerida <ph name="EMAIL" /> hisobiga saqlanadi.</translation>
@@ -370,6 +379,7 @@ Maʼlumotlaringiz <ph name="TIME" /> sanasida kodli ibora bilan shifrlangan. Chr
 <translation id="8865415417596392024">Hisobingizdagi Chrome maʼlumotlari</translation>
 <translation id="8874688701962049679">Chromedan unumli foydalanish maslahatlari.</translation>
 <translation id="8897749957032330183">Parollar shu qurilmadagi Google Parollar menejeriga saqlanadi.</translation>
+<translation id="898288749595466683">URL manzillarni nusxalashdan charchadingizmi? Sahifalarni bevosita ochish uchun Chromeni asosiy brauzer qilib belgilang.</translation>
 <translation id="9004772704776174843">Chrome hisobidan chiqildi</translation>
 <translation id="9068336935206019333">Chrome Inkognito oynasida ochish</translation>
 <translation id="9082304295862405388">Gemini aniq joylashuvingizdan Chromega ilgari berilgan ruxsat asosida foydalanishi mumkin</translation>

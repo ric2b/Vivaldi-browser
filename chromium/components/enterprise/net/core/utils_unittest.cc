@@ -15,6 +15,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "net/base/proxy_chain.h"
 #include "net/base/proxy_server.h"
 #include "net/base/proxy_string_util.h"
@@ -73,6 +74,17 @@ ProvisioningDomainProxyConfig::RoutingRule MakeRoutingRule(
     net::ProxyHostMatchingRules matchers) {
   return ProvisioningDomainProxyConfig::RoutingRule(std::move(proxies),
                                                     std::move(matchers));
+}
+
+// Returns the destination matcher expected for `host` combined with `port`.
+// Platforms that do not support port matchers strip the port at parse time and
+// match the whole host instead.
+std::string ExpectedPortMatcher(std::string_view host, uint16_t port) {
+#if BUILDFLAG(IS_IOS)
+  return std::string(host);
+#else
+  return base::StrCat({host, ":", base::NumberToString(port)});
+#endif
 }
 
 // Constructs a comprehensive valid PvD JSON response string matching the
@@ -191,6 +203,16 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
       ProxyExtraHeader(kTestHeaderKeyLanguages, "${accept_language}",
                        ProxyExtraHeader::HeaderType::kVariable),
 
+      // kVariable header with direct variable names (expanded)
+      ProxyExtraHeader("X-Profile-Camel", "profileId",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Profile-Snake", "profile_id",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Lang-Camel", "acceptLanguage",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Lang-Snake", "accept_language",
+                       ProxyExtraHeader::HeaderType::kVariable),
+
       // kVariable header with static value (kept)
       ProxyExtraHeader("X-Variable-Static", "hello",
                        ProxyExtraHeader::HeaderType::kVariable),
@@ -209,6 +231,10 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
   ExpectHeader(headers, kTestHeaderKeyProfileId,
                "profile_" + std::string(kTestProfileId));
   ExpectHeader(headers, kTestHeaderKeyLanguages, kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Profile-Camel", kTestProfileId);
+  ExpectHeader(headers, "X-Profile-Snake", kTestProfileId);
+  ExpectHeader(headers, "X-Lang-Camel", kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Lang-Snake", kTestAcceptLanguages);
   ExpectHeader(headers, "X-Variable-Static", "hello");
   EXPECT_FALSE(headers.HasHeader("X-Variable-Unknown"));
 }
@@ -244,6 +270,112 @@ TEST(ParseProxyProvisioningDomainPolicyTest, ParsesValidPolicyDict) {
   expected.extra_headers = {ProxyExtraHeader("x-custom-key", "custom-value")};
 
   EXPECT_EQ(*policy, expected);
+}
+
+TEST(ParseProxyProvisioningDomainPolicyTest, ParsesPolicyDictWithHyphenKey) {
+  std::string policy_json = R"({
+    "pvd_id": "example.pvd.com",
+    "auth_config": {
+      "type": "PROFILE_BEARER_TOKEN",
+      "scope": "CLOUD_SECURE_GATEWAY"
+    },
+    "extra-headers": [
+      {
+        "key": "x-custom-key",
+        "value": "custom-value"
+      }
+    ]
+  })";
+
+  std::optional<base::DictValue> domain_dict =
+      base::JSONReader::ReadDict(policy_json, 0);
+  ASSERT_TRUE(domain_dict.has_value());
+
+  std::optional<ProvisioningDomainConfig> policy =
+      ParseProxyProvisioningDomainPolicy(*domain_dict);
+
+  ASSERT_TRUE(policy.has_value());
+
+  ProvisioningDomainConfig expected;
+  expected.pvd_id = "example.pvd.com";
+  expected.auth_config = ProxyAuthConfig{AuthType::kProfileBearerToken,
+                                         AuthScope::kCloudSecureGateway};
+  expected.extra_headers = {ProxyExtraHeader("x-custom-key", "custom-value")};
+
+  EXPECT_EQ(*policy, expected);
+}
+
+TEST(ParseProxyProvisioningDomainPolicyTest,
+     ParsesAndResolvesVariablePlaceholdersInPolicy) {
+  std::string policy_json = R"({
+    "pvd_id": "example.pvd.com",
+    "auth_config": {
+      "type": "profile_bearer_token",
+      "scope": "cloud_secure_gateway"
+    },
+    "extra_headers": [
+      {
+        "key": "x-resource-key",
+        "value": "arbitrary-resource-key-value"
+      },
+      {
+        "key": "x-profile-id",
+        "value": "${profile_id}"
+      },
+      {
+        "key": "x-prefixed-profile-id",
+        "value": "prefix-${profile_id}"
+      },
+      {
+        "key": "accept-language",
+        "value": "${accept_language}"
+      },
+      {
+        "key": "x-unknown",
+        "value": "${unknown_var}"
+      },
+      {
+        "key": "x-explicit-constant-placeholder",
+        "value": "${profile_id}",
+        "type": "constant"
+      }
+    ]
+  })";
+
+  std::optional<base::DictValue> domain_dict =
+      base::JSONReader::ReadDict(policy_json, 0);
+  ASSERT_TRUE(domain_dict.has_value());
+
+  std::optional<ProvisioningDomainConfig> policy =
+      ParseProxyProvisioningDomainPolicy(*domain_dict);
+  ASSERT_TRUE(policy.has_value());
+
+  std::vector<ProxyExtraHeader> expected_headers = {
+      ProxyExtraHeader("x-resource-key", "arbitrary-resource-key-value",
+                       ProxyExtraHeader::HeaderType::kConstant),
+      ProxyExtraHeader("x-profile-id", "${profile_id}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("x-prefixed-profile-id", "prefix-${profile_id}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("accept-language", "${accept_language}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("x-unknown", "${unknown_var}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("x-explicit-constant-placeholder", "${profile_id}",
+                       ProxyExtraHeader::HeaderType::kConstant),
+  };
+  EXPECT_EQ(policy->extra_headers, expected_headers);
+
+  net::HttpRequestHeaders resolved = ResolveExtraHeadersWithValues(
+      policy->extra_headers, kTestProfileId, kTestAcceptLanguages);
+
+  ExpectHeader(resolved, "x-resource-key", "arbitrary-resource-key-value");
+  ExpectHeader(resolved, "x-profile-id", kTestProfileId);
+  ExpectHeader(resolved, "x-prefixed-profile-id",
+               "prefix-" + std::string(kTestProfileId));
+  ExpectHeader(resolved, "accept-language", kTestAcceptLanguages);
+  EXPECT_FALSE(resolved.HasHeader("x-unknown"));
+  ExpectHeader(resolved, "x-explicit-constant-placeholder", "${profile_id}");
 }
 
 TEST(ParseProxyProvisioningDomainPolicyTest, RejectsInvalidPolicyDict) {
@@ -290,10 +422,8 @@ TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
        ProxyEndpoint(MakeHttpsProxyChain(kTestProxyHost3))});
 
   net::ProxyHostMatchingRules matchers1;
-  matchers1.AddRuleFromString(
-      base::StrCat({kTestDomain, ":", base::NumberToString(kTestPort)}));
-  matchers1.AddRuleFromString(
-      base::StrCat({kTestSubnet, ":", base::NumberToString(kTestPort)}));
+  matchers1.AddRuleFromString(ExpectedPortMatcher(kTestDomain, kTestPort));
+  matchers1.AddRuleFromString(ExpectedPortMatcher(kTestSubnet, kTestPort));
   expected.routing_rules.push_back(
       MakeRoutingRule({kTestProxyIdentity1}, std::move(matchers1)));
 
@@ -323,6 +453,57 @@ TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
             dynamic_config.routing_rules[0].destination_matchers);
   EXPECT_EQ(MakeHttpsProxyChain(kTestProxyHost1),
             dynamic_config.routing_rules[0].proxy_list.First());
+}
+
+TEST(ParseProvisioningDomainConfigTest, SupportsExtraHeadersHyphenKey) {
+  std::string pvd_json = R"({
+    "identifier": "example.com",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "proxy": "proxy.example.com:443",
+        "identifier": "test-proxy",
+        "google_chrome": {
+          "auth": {
+            "type": "PROFILE_BEARER_TOKEN",
+            "scope": "CLOUD_SECURE_GATEWAY"
+          },
+          "extra-headers": [
+            {
+              "key": "x-resource-key",
+              "constant": "projects/test/locations/global/securityGateways/gw"
+            },
+            {
+              "key": "x-profile-id",
+              "variable": "profileId"
+            }
+          ]
+        }
+      }
+    ],
+    "proxy-match": [
+      {
+        "domains": ["*.example.com"],
+        "proxies": ["test-proxy"]
+      }
+    ]
+  })";
+
+  std::optional<ProvisioningDomainProxyConfig> config =
+      ParseProvisioningDomainConfig(pvd_json);
+  ASSERT_TRUE(config.has_value());
+  auto it = config->proxy_endpoints.find("test-proxy");
+  ASSERT_NE(it, config->proxy_endpoints.end());
+  ASSERT_EQ(2u, it->second.extra_headers.size());
+  EXPECT_EQ("x-resource-key", it->second.extra_headers[0].key);
+  EXPECT_EQ("projects/test/locations/global/securityGateways/gw",
+            it->second.extra_headers[0].value);
+  EXPECT_EQ(ProxyExtraHeader::HeaderType::kConstant,
+            it->second.extra_headers[0].type);
+  EXPECT_EQ("x-profile-id", it->second.extra_headers[1].key);
+  EXPECT_EQ("profileId", it->second.extra_headers[1].value);
+  EXPECT_EQ(ProxyExtraHeader::HeaderType::kVariable,
+            it->second.extra_headers[1].type);
 }
 
 // Test that the parsing function handles various protocols correctly.
@@ -453,6 +634,11 @@ TEST(FindMatchingProxyEndpointTest, FindsFirstMatchingEndpoint) {
       FindMatchingProxyEndpoint(*config, GURL("https://test.domain.com/path"),
                                 MakeHttpsProxyChain("unknown.proxy.com:443"));
   EXPECT_EQ(nullptr, non_matching);
+
+  // Request with an invalid URL should return nullptr.
+  const auto* invalid_url_endpoint = FindMatchingProxyEndpoint(
+      *config, GURL(), MakeHttpsProxyChain(kTestProxyHost1));
+  EXPECT_EQ(nullptr, invalid_url_endpoint);
 }
 
 TEST(ProvisioningDomainConfigToDictTest, SerializesConfigToDict) {
@@ -479,7 +665,7 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   ASSERT_TRUE(config.has_value());
 
   base::DictValue dict = ProvisioningDomainProxyConfigToDict(*config);
-  EXPECT_EQ("api.example.com", *dict.FindString("pvd_id"));
+  EXPECT_EQ("api.example.com", *dict.FindString("identifier"));
   EXPECT_EQ("RefreshNeeded", *dict.FindString("state"));
 
   const base::ListValue* proxies = dict.FindList("proxies");
@@ -497,15 +683,19 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   }
   ASSERT_NE(nullptr, proxy1_dict);
   EXPECT_EQ(kTestProxyIdentity1, *proxy1_dict->FindString("identifier"));
-  EXPECT_EQ("[https://proxy1.example.com:443]",
-            *proxy1_dict->FindString("proxy_chain"));
+  EXPECT_EQ("https-connect", *proxy1_dict->FindString("protocol"));
+  EXPECT_EQ("https://proxy1.example.com:443",
+            *proxy1_dict->FindString("proxy"));
 
-  const base::DictValue* auth_dict = proxy1_dict->FindDict("auth");
+  const base::DictValue* chrome_dict = proxy1_dict->FindDict("google_chrome");
+  ASSERT_NE(nullptr, chrome_dict);
+
+  const base::DictValue* auth_dict = chrome_dict->FindDict("auth");
   ASSERT_NE(nullptr, auth_dict);
   EXPECT_EQ("profile_bearer_token", *auth_dict->FindString("type"));
   EXPECT_EQ("cloud_secure_gateway", *auth_dict->FindString("scope"));
 
-  const base::ListValue* headers = proxy1_dict->FindList("extra_headers");
+  const base::ListValue* headers = chrome_dict->FindList("extra_headers");
   ASSERT_NE(nullptr, headers);
   EXPECT_EQ(2u, headers->size());
   EXPECT_EQ("x-chrome-custom", *(*headers)[0].GetDict().FindString("key"));
@@ -523,11 +713,32 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   EXPECT_EQ(1u, rule0_proxies->size());
   EXPECT_EQ(kTestProxyIdentity1, (*rule0_proxies)[0].GetString());
 
-  const base::ListValue* rule0_matchers =
-      rule0.FindList("destination_matchers");
+  const base::ListValue* rule0_matchers = rule0.FindList("domains");
   ASSERT_NE(nullptr, rule0_matchers);
-  EXPECT_EQ(1u, rule0_matchers->size());
-  EXPECT_EQ("test.domain.com:443", (*rule0_matchers)[0].GetString());
+  std::vector<std::string> rule0_matcher_strings;
+  for (const auto& matcher : *rule0_matchers) {
+    rule0_matcher_strings.push_back(matcher.GetString());
+  }
+#if BUILDFLAG(IS_IOS)
+  // Stripping the port also preserves the subnet matcher: `10.0.0.0/8:443` is
+  // not a pattern `net::ProxyHostMatchingRules` accepts, while `10.0.0.0/8` is.
+  EXPECT_THAT(rule0_matcher_strings, ElementsAre(kTestDomain, kTestSubnet));
+#else
+  EXPECT_THAT(rule0_matcher_strings,
+              ElementsAre(base::StrCat(
+                  {kTestDomain, ":", base::NumberToString(kTestPort)})));
+#endif  // BUILDFLAG(IS_IOS)
+
+  // Verify 2-way roundtrip: parse serialized dict back into
+  // ProvisioningDomainProxyConfig.
+  std::optional<ProvisioningDomainProxyConfig> roundtrip_config =
+      ParseProvisioningDomainConfig(dict);
+  ASSERT_TRUE(roundtrip_config.has_value());
+  EXPECT_EQ(config->pvd_id, roundtrip_config->pvd_id);
+  EXPECT_EQ(config->proxy_endpoints.size(),
+            roundtrip_config->proxy_endpoints.size());
+  EXPECT_EQ(config->routing_rules.size(),
+            roundtrip_config->routing_rules.size());
 }
 
 TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
@@ -554,6 +765,93 @@ TEST(ParseRoutingRuleTest, WildcardApexDomainExpansion) {
   EXPECT_FALSE(
       rule->destination_matchers.Matches(GURL("https://otherdomain.co/")));
 }
+
+#if BUILDFLAG(IS_IOS)
+
+// Test that port matchers are dropped from a rule scoped to domains, widening
+// it to every port of those domains.
+TEST(ParseRoutingRuleTest, StripsPortMatchersFromDomainRule) {
+  base::DictValue match_dict;
+  base::ListValue domains;
+  domains.Append("example.com");
+  match_dict.Set("domains", std::move(domains));
+
+  base::ListValue ports;
+  ports.Append("80");
+  ports.Append(8080);
+  match_dict.Set("ports", std::move(ports));
+
+  base::ListValue proxies;
+  proxies.Append("proxy1");
+  match_dict.Set("proxies", std::move(proxies));
+
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> rule =
+      ParseRoutingRule(match_dict);
+  ASSERT_TRUE(rule.has_value());
+
+  // The declared ports still match, and so does every other port.
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://example.com:80/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://example.com:8080/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("https://example.com:443/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://example.com:9999/")));
+
+  // Stripping ports must not widen the rule beyond the declared domain.
+  EXPECT_FALSE(rule->destination_matchers.Matches(GURL("https://other.com/")));
+}
+
+// Test that a rule declaring only ports matches every destination once its
+// ports are stripped.
+TEST(ParseRoutingRuleTest, StripsPortMatchersFromWildcardRule) {
+  base::DictValue match_dict;
+  base::ListValue ports;
+  ports.Append(kTestPort);
+  match_dict.Set("ports", std::move(ports));
+
+  base::ListValue proxies;
+  proxies.Append("proxy1");
+  match_dict.Set("proxies", std::move(proxies));
+
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> rule =
+      ParseRoutingRule(match_dict);
+  ASSERT_TRUE(rule.has_value());
+
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("https://example.com:443/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://other.com:8080/")));
+}
+
+// Test that port matchers are also dropped from subnet rules.
+TEST(ParseRoutingRuleTest, StripsPortMatchersFromSubnetRule) {
+  base::DictValue match_dict;
+  base::ListValue subnets;
+  subnets.Append(kTestSubnet);
+  match_dict.Set("subnets", std::move(subnets));
+
+  base::ListValue ports;
+  ports.Append(kTestPort);
+  match_dict.Set("ports", std::move(ports));
+
+  base::ListValue proxies;
+  proxies.Append("proxy1");
+  match_dict.Set("proxies", std::move(proxies));
+
+  std::optional<ProvisioningDomainProxyConfig::RoutingRule> rule =
+      ParseRoutingRule(match_dict);
+  ASSERT_TRUE(rule.has_value());
+
+  EXPECT_TRUE(rule->destination_matchers.Matches(GURL("https://10.1.2.3/")));
+  EXPECT_TRUE(
+      rule->destination_matchers.Matches(GURL("http://10.1.2.3:8080/")));
+  EXPECT_FALSE(
+      rule->destination_matchers.Matches(GURL("http://192.168.1.1:443/")));
+}
+
+#else
 
 TEST(ParseRoutingRuleTest, SinglePortParsingAndIgnoredPortRanges) {
   base::DictValue match_dict;
@@ -591,6 +889,8 @@ TEST(ParseRoutingRuleTest, SinglePortParsingAndIgnoredPortRanges) {
   EXPECT_FALSE(
       rule->destination_matchers.Matches(GURL("http://example.com:8001/")));
 }
+
+#endif  // BUILDFLAG(IS_IOS)
 
 }  // namespace
 }  // namespace enterprise_net

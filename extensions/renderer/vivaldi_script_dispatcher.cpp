@@ -48,18 +48,16 @@ void VivaldiRegisterNativeHandler(extensions::ModuleSystem* module_system,
 // Called by Dispatcher::GetJsResources()
 void VivaldiAddScriptResources(
     extensions::ResourceBundleSourceMap* source_map) {
-  source_map->RegisterSource("webViewPrivateImpl",
-                             IDR_WEB_VIEW_PRIVATE_API_IMPL_JS);
-  source_map->RegisterSource("webViewPrivateMethods",
-                             IDR_WEB_VIEW_PRIVATE_API_METHODS_JS);
+  static constexpr auto kVivaldiSources = base::MakeFixedFlatMap<std::string_view,
+                                                          int>({
+    {"webViewPrivateImpl", IDR_WEB_VIEW_PRIVATE_API_IMPL_JS},
+    {"webViewPrivateMethods", IDR_WEB_VIEW_PRIVATE_API_METHODS_JS},
+    {"webViewEventsPrivate", IDR_WEB_VIEW_PRIVATE_EVENTS_JS},
+    {"webViewAttributesPrivate", IDR_WEB_VIEW_PRIVATE_ATTRIBUTES_JS},
+    {"webViewConstantsPrivate", IDR_WEB_VIEW_PRIVATE_CONSTANTS_JS},
+  });
 
-  source_map->RegisterSource("webViewEventsPrivate",
-                             IDR_WEB_VIEW_PRIVATE_EVENTS_JS);
-
-  source_map->RegisterSource("webViewAttributesPrivate",
-                             IDR_WEB_VIEW_PRIVATE_ATTRIBUTES_JS);
-  source_map->RegisterSource("webViewConstantsPrivate",
-                             IDR_WEB_VIEW_PRIVATE_CONSTANTS_JS);
+  source_map->RegisterSources(kVivaldiSources);
 }
 
 // Called by Dispatcher::RequireGuestViewModules()

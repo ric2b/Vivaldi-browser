@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/containers/span.h"
@@ -62,6 +63,9 @@
 namespace base {
 class Location;
 class SingleThreadTaskRunner;
+#if BUILDFLAG(IS_ANDROID)
+class UnsafeSharedMemoryRegion;
+#endif
 }
 
 namespace cc {
@@ -103,6 +107,7 @@ class WebPerformanceMetricsForNestedContexts;
 class WebPlugin;
 class WebPrintClient;
 class WebRange;
+class WebSecurityOrigin;
 class WebSpellCheckPanelHostClient;
 class WebString;
 class WebTextCheckClient;
@@ -117,6 +122,10 @@ struct WebPrintPageDescription;
 struct WebPrintParams;
 struct WebPrintPresetOptions;
 struct WebScriptSource;
+
+#if BUILDFLAG(IS_ANDROID)
+class MessagePortDescriptor;
+#endif
 
 #if BUILDFLAG(IS_WIN)
 struct WebFontFamilyNames;
@@ -144,6 +153,7 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
       CrossVariantMojoRemote<mojom::BrowserInterfaceBrokerInterfaceBase>,
       const LocalFrameToken& frame_token,
       const DocumentToken& document_token,
+      const InitiatorStateToken& initiator_state_token,
       std::unique_ptr<blink::WebPolicyContainer> policy_container,
       WebFrame* opener = nullptr,
       const WebString& name = WebString(),
@@ -226,6 +236,7 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   }
 
   virtual WebDocument GetDocument() const = 0;
+  virtual InitiatorStateToken GetInitiatorStateToken() const = 0;
 
   // The name of this frame. If no name is given, empty string is returned.
   virtual WebString AssignedName() const = 0;
@@ -455,9 +466,11 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
                                         v8::Local<v8::Value> argv[],
                                         WebScriptExecutionCallback) = 0;
 
-  // Executes the script in the main world of the page.
+  // Executes the script in the specified world of the page.
   // Use kMainDOMWorldId to execute in the main world; otherwise,
   // `world_id` must be a positive integer and less than kEmbedderWorldIdLimit.
+  // If `script_injector_id` is non-empty, the script is marked by the
+  // ExtensionScriptTracker.
   virtual void RequestExecuteScript(int32_t world_id,
                                     base::span<const WebScriptSource> sources,
                                     mojom::UserActivationOption,
@@ -466,7 +479,8 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
                                     WebScriptExecutionCallback,
                                     BackForwardCacheAware,
                                     mojom::WantResultOption,
-                                    mojom::PromiseResultOption) = 0;
+                                    mojom::PromiseResultOption,
+                                    const WebString& script_injector_id) = 0;
 
   // Returns if devtools is connected to the frame.
   virtual bool IsInspectorConnected() = 0;
@@ -743,6 +757,28 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   // cache, or unloaded).
   virtual bool DispatchedPagehideAndStillHidden() const = 0;
 
+#if BUILDFLAG(IS_ANDROID)
+  // Dispatches a `message` event targeting the frame's window on behalf of
+  // the embedder. This is used to support passing a SharedArrayBuffer
+  // (constructed from `region`) from an app embedding an Android WebView to
+  // the page. `region` must be valid; `ports` may be empty.
+  //
+  // If `target_origin` is not null and it does not match the window's
+  // origin, the event will be dropped, similar to a regular `postMessage()`.
+  // Specifying a null `target_origin` means the message will always be
+  // delivered; use caution as this can potentially race with navigations in
+  // the frame.
+  //
+  // Note that the `message` event will always be treated as originating from
+  // the target window's agent cluster; there are no additional safety checks
+  // beyond `target_origin`, so the caller must ensure that the target window
+  // is the intended recipient of `ports` and `region`.
+  virtual void PostEmbedderMessageEvent(
+      const WebSecurityOrigin& target_origin,
+      std::vector<MessagePortDescriptor> ports,
+      base::UnsafeSharedMemoryRegion region) = 0;
+#endif
+
   // Scheduling ---------------------------------------------------------------
 
   // Returns FrameScheduler
@@ -896,7 +932,6 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   // created. This is not currently propagated when a frame navigates
   // cross-origin.
   virtual bool IsFrameCreatedByAdScript() = 0;
-
   // User activation -----------------------------------------------------------
 
   // See |blink::LocalFrame::NotifyUserActivation()|.

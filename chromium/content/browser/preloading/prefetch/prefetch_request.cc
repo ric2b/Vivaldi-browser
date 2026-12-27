@@ -92,6 +92,8 @@ PrefetchRequest::PrefetchRequest(
     bool should_append_variations_header,
     bool should_disable_block_until_head_timeout,
     bool should_bypass_http_cache,
+    bool should_ignore_saver_modes,
+    bool is_ahead_of_actual_navigation,
     std::variant<PrefetchRendererInitiatorInfo, PrefetchBrowserInitiatorInfo>
         initiator_info)
     : prefetch_type_(prefetch_type),
@@ -114,6 +116,8 @@ PrefetchRequest::PrefetchRequest(
       should_disable_block_until_head_timeout_(
           should_disable_block_until_head_timeout),
       should_bypass_http_cache_(should_bypass_http_cache),
+      should_ignore_saver_modes_(should_ignore_saver_modes),
+      is_ahead_of_actual_navigation_(is_ahead_of_actual_navigation),
       initiator_info_(std::move(initiator_info)) {
   // This can be called from non-main thread, which means that this
   // should not touch any UI thread bound objects mentioned in the
@@ -127,6 +131,8 @@ PrefetchRequest::PrefetchRequest(
     CHECK_EQ(holdback_status_override_, PreloadingHoldbackStatus::kUnspecified);
     CHECK(should_append_variations_header_);
     CHECK(!should_disable_block_until_head_timeout_);
+    CHECK(!should_ignore_saver_modes_);
+    CHECK(!is_ahead_of_actual_navigation_);
   } else {
     CHECK(!GetRendererInitiatorInfo());
     CHECK(GetBrowserInitiatorInfo());
@@ -149,7 +155,7 @@ std::unique_ptr<const PrefetchRequest> PrefetchRequest::CreateRendererInitiated(
     base::WeakPtr<PrefetchDocumentManager> prefetch_document_manager,
     scoped_refptr<PreloadPipelineInfo> preload_pipeline_info,
     base::WeakPtr<PreloadingAttempt> attempt) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   return std::make_unique<PrefetchRequest>(
       base::PassKey<PrefetchRequest>(), prefetch_type,
       PrefetchKey(referring_document_token, url),
@@ -169,6 +175,8 @@ std::unique_ptr<const PrefetchRequest> PrefetchRequest::CreateRendererInitiated(
       /*should_append_variations_header=*/true,
       /*should_disable_block_until_head_timeout=*/false,
       /*should_bypass_http_cache=*/false,
+      /*should_ignore_saver_modes=*/false,
+      /*is_ahead_of_actual_navigation=*/false,
       PrefetchRendererInitiatorInfo(referring_render_frame_host,
                                     std::move(prefetch_document_manager)));
 }
@@ -186,8 +194,10 @@ std::unique_ptr<const PrefetchRequest> PrefetchRequest::CreateBrowserInitiated(
     scoped_refptr<PreloadPipelineInfo> preload_pipeline_info,
     base::WeakPtr<PreloadingAttempt> attempt,
     PreloadingHoldbackStatus holdback_status_override,
-    std::optional<base::TimeDelta> ttl) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+    std::optional<base::TimeDelta> ttl,
+    bool should_ignore_saver_modes,
+    bool is_ahead_of_actual_navigation) {
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   return std::make_unique<PrefetchRequest>(
       base::PassKey<PrefetchRequest>(), prefetch_type,
       PrefetchKey(std::optional<blink::DocumentToken>(std::nullopt), url),
@@ -204,7 +214,8 @@ std::unique_ptr<const PrefetchRequest> PrefetchRequest::CreateBrowserInitiated(
       std::move(holdback_status_override),
       /*should_append_variations_header=*/true,
       /*should_disable_block_until_head_timeout=*/false,
-      /*should_bypass_http_cache=*/false,
+      /*should_bypass_http_cache=*/false, should_ignore_saver_modes,
+      is_ahead_of_actual_navigation,
       PrefetchBrowserInitiatorInfo(histogram_suffix,
                                    /*request_status_listener=*/nullptr));
 }
@@ -229,7 +240,7 @@ PrefetchRequest::CreateBrowserInitiatedWithoutWebContents(
     bool should_append_variations_header,
     bool should_disable_block_until_head_timeout,
     bool should_bypass_http_cache) {
-  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M159);
   return std::make_unique<PrefetchRequest>(
       base::PassKey<PrefetchRequest>(), prefetch_type,
       PrefetchKey(std::optional<blink::DocumentToken>(std::nullopt), url),
@@ -241,7 +252,8 @@ PrefetchRequest::CreateBrowserInitiatedWithoutWebContents(
       std::nullopt, additional_headers, ttl,
       /*holdback_status_override=*/PreloadingHoldbackStatus::kUnspecified,
       should_append_variations_header, should_disable_block_until_head_timeout,
-      should_bypass_http_cache,
+      should_bypass_http_cache, /*should_ignore_saver_modes=*/false,
+      /*is_ahead_of_actual_navigation=*/false,
       PrefetchBrowserInitiatorInfo(histogram_suffix,
                                    std::move(request_status_listener)));
 }
@@ -280,7 +292,8 @@ PrefetchRequest::CreateBrowserInitiatedWithoutWebContentsOffTheMainThread(
       additional_headers, ttl,
       /*holdback_status_override=*/PreloadingHoldbackStatus::kUnspecified,
       should_append_variations_header, should_disable_block_until_head_timeout,
-      should_bypass_http_cache,
+      should_bypass_http_cache, /*should_ignore_saver_modes=*/false,
+      /*is_ahead_of_actual_navigation=*/false,
       PrefetchBrowserInitiatorInfo(histogram_suffix,
                                    std::move(request_status_listener)));
 }

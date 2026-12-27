@@ -138,5 +138,45 @@
             "mac",
             "win"
         ]
+    },
+    "152": {
+        "name": "m152",
+        "chromium_project": "chromium-m152",
+        "ref": "refs/heads/chromium/7977",
+        "platforms": [
+            "linux",
+            "mac",
+            "win"
+        ]
+    },
+    "153": {
+        "name": "m153",
+        "chromium_project": "chromium-m153",
+        "ref": "refs/heads/chromium/8010",
+        "platforms": [
+            "linux",
+            "mac",
+            "win"
+        ]
+    },
+    "154": {
+        "name": "m154",
+        "chromium_project": "chromium-m154",
+        "ref": "refs/heads/chromium/8037",
+        "platforms": [
+            "linux",
+            "mac",
+            "win"
+        ]
+    },
+    "155": {
+        "name": "m155",
+        "chromium_project": "chromium-m155",
+        "ref": "refs/heads/chromium/8059",
+        "platforms": [
+            "linux",
+            "mac",
+            "win"
+        ]
     }
 }

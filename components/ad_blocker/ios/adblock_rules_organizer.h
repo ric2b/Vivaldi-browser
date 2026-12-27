@@ -28,8 +28,12 @@ class CompiledRules : public base::RefCountedThreadSafe<CompiledRules> {
   const std::string checksum_;
 };
 
-base::Value OrganizeRules(std::map<uint32_t, scoped_refptr<CompiledRules>>,
-                          base::Value exception_rule);
+std::optional<base::DictValue> OrganizeRules(
+    std::map<uint32_t, scoped_refptr<CompiledRules>>,
+    bool add_builtin_list,
+    base::Value category_override_rule,
+    base::Value document_blocking_override_rule,
+    base::Value first_party_blocking_override_rule);
 }  // namespace adblock_filter
 
 #endif  // COMPONENTS_AD_BLOCKER_IOS_ADBLOCK_RULE_ORGANIZER_H_

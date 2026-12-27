@@ -212,8 +212,15 @@ class FuseboxAttachmentDetailsFetcher extends AsyncTask<Boolean> {
 
         @Nullable CompressFormat outputFormat = getCompressionFormat(mimeType);
         boolean oomOccurred = false;
+        boolean downscalingEnabled =
+                outputFormat != null && OmniboxFeatures.sOmniboxAimImageDownscaling.isEnabled();
+        boolean hasC2pa =
+                downscalingEnabled && C2paMetadataUtils.hasC2paMetadata(mContentResolver, mUri);
+        if (downscalingEnabled) {
+            FuseboxMetrics.recordAttachmentC2paDetected(hasC2pa);
+        }
 
-        if (outputFormat != null && OmniboxFeatures.sOmniboxAimImageDownscaling.isEnabled()) {
+        if (outputFormat != null && downscalingEnabled && !hasC2pa) {
             try {
                 data = loadDownscaledImage(outputFormat);
             } catch (OutOfMemoryError e) {
@@ -385,21 +392,6 @@ class FuseboxAttachmentDetailsFetcher extends AsyncTask<Boolean> {
         }
     }
 
-    static void setBitmapDecoderForTesting(BitmapDecoder decoder) {
-        sBitmapDecoder = decoder;
-        ResettersForTesting.register(() -> sBitmapDecoder = BitmapFactory::decodeByteArray);
-    }
-
-    static void setFileStreamReaderForTesting(FileStreamReader reader) {
-        sFileStreamReader = reader;
-        ResettersForTesting.register(() -> sFileStreamReader = FileUtils::readStream);
-    }
-
-    static void setImageDecoderForTesting(DownscaledImageDecoder decoder) {
-        sImageDecoder = decoder;
-        ResettersForTesting.register(() -> sImageDecoder = ImageDecoder::decodeBitmap);
-    }
-
     @VisibleForTesting
     interface BitmapDecoder {
         @Nullable Bitmap decodeByteArray(
@@ -422,5 +414,20 @@ class FuseboxAttachmentDetailsFetcher extends AsyncTask<Boolean> {
     private static final class ImageDimensions {
         int mWidth;
         int mHeight;
+    }
+
+    static void setBitmapDecoderForTesting(BitmapDecoder decoder) {
+        sBitmapDecoder = decoder;
+        ResettersForTesting.register(() -> sBitmapDecoder = BitmapFactory::decodeByteArray);
+    }
+
+    static void setFileStreamReaderForTesting(FileStreamReader reader) {
+        sFileStreamReader = reader;
+        ResettersForTesting.register(() -> sFileStreamReader = FileUtils::readStream);
+    }
+
+    static void setImageDecoderForTesting(DownscaledImageDecoder decoder) {
+        sImageDecoder = decoder;
+        ResettersForTesting.register(() -> sImageDecoder = ImageDecoder::decodeBitmap);
     }
 }

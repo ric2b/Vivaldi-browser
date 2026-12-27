@@ -11,6 +11,7 @@
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -362,6 +363,7 @@ void LayerTreeImpl::UpdateScrollbarGeometries(const ScrollNode& scroll_node) {
     }
     bounds_size = ToCeiledSize(viewport_bounds);
   }
+  current_offset = gfx::PointF(gfx::ToRoundedPoint(current_offset));
   for (auto* scrollbar : ScrollbarsFor(scroll_node.element_id)) {
     if (scrollbar->orientation() == ScrollbarOrientation::kHorizontal) {
       scrollbar->SetCurrentPos(current_offset.x());
@@ -472,8 +474,19 @@ void LayerTreeImpl::UpdateViewportContainerSizes() {
     return;
   }
 
-  ViewportAnchor anchor(inner_viewport_scroll_node, outer_viewport_scroll_node,
-                        this);
+  // A Viz display tree mirrors the client's compositor state. The client runs
+  // this same anchoring logic and sends the resulting inner and outer viewport
+  // scroll offsets, so re-running it here applies the correction a second
+  // time, possibly against intermediate state (e.g. SetBrowserControlsParams()
+  // runs this with the new params but the old shown ratio). Any offset change
+  // made here is never corrected, because the client only sends scroll updates
+  // when its own offsets change. Viz has no authority over these offsets, so
+  // don't anchor at all.
+  std::optional<ViewportAnchor> anchor;
+  if (!settings().trees_in_viz_in_viz_process) {
+    anchor.emplace(inner_viewport_scroll_node, outer_viewport_scroll_node,
+                   this);
+  }
   const float top_controls_shown_ratio =
       top_controls_shown_ratio_->Current(IsActiveTree());
   const float bottom_controls_shown_ratio =
@@ -569,7 +582,9 @@ void LayerTreeImpl::UpdateViewportContainerSizes() {
     }
   }
 
-  anchor.ResetViewportToAnchoredPosition();
+  if (anchor) {
+    anchor->ResetViewportToAnchoredPosition();
+  }
 
   property_trees->clip_tree_mutable().set_needs_update(true);
   property_trees->set_full_tree_damaged(true);
@@ -1504,8 +1519,17 @@ void LayerTreeImpl::SetBrowserControlsParams(
   UpdateViewportContainerSizes();
 
   if (IsActiveTree()) {
+    // Without TreeAnimationsInViz, the Viz display tree mirrors browser
+    // controls ratios produced by the renderer. Do not initialize a local
+    // height-change animation because it will never be ticked and its
+    // animation bounds would clamp the incoming renderer ratios.
+    const bool can_animate_browser_controls =
+        !settings().trees_in_viz_in_viz_process ||
+        settings().TreeAnimationsInVizInVizProcess();
+
     host_impl_->browser_controls_manager()->OnBrowserControlsParamsChanged(
-        params.animate_browser_controls_height_changes);
+        params.animate_browser_controls_height_changes &&
+        can_animate_browser_controls);
   }
 }
 
@@ -1873,7 +1897,8 @@ bool LayerTreeImpl::UpdateDrawProperties(
   TRACE_EVENT2("cc,benchmark", "LayerTreeImpl::UpdateDrawProperties::Occlusion",
                "IsActive", IsActiveTree(), "SourceFrameNumber",
                source_frame_number_);
-  OcclusionTracker occlusion_tracker(RootRenderSurface()->content_rect());
+  OcclusionTracker occlusion_tracker(RootRenderSurface()->content_rect(),
+                                     &property_trees()->effect_tree());
   occlusion_tracker.set_minimum_tracking_size(
       settings().minimum_occlusion_tracking_size);
 
@@ -1979,6 +2004,14 @@ const RenderSurfaceList& LayerTreeImpl::GetRenderSurfaceList() const {
   // If this assert triggers, then the list is dirty.
   DCHECK(!needs_update_draw_properties_);
   return render_surface_list_;
+}
+
+RenderSurfaceImpl* LayerTreeImpl::GetRenderSurface(int effect_id) {
+  return property_trees_.effect_tree_mutable().GetRenderSurface(effect_id);
+}
+
+const RenderSurfaceImpl* LayerTreeImpl::GetRenderSurface(int effect_id) const {
+  return property_trees_.effect_tree().GetRenderSurface(effect_id);
 }
 
 const Region& LayerTreeImpl::UnoccludedScreenSpaceRegion() const {
@@ -2566,20 +2599,24 @@ static bool PointIsClippedByAncestorClipNode(
   // clip's bounds. Also, the point can be clipped by the content rect of an
   // ancestor render surface.
 
-  // We first check if the point is clipped by viewport.
+  // We first check if the point is clipped by viewport, unless the layer is
+  // part of an unbounded element which extends beyond the viewport.
   const PropertyTrees* property_trees =
       layer->layer_tree_impl()->property_trees();
   const ClipTree& clip_tree = property_trees->clip_tree();
   const TransformTree& transform_tree = property_trees->transform_tree();
-  gfx::Rect clip = gfx::ToEnclosingRect(clip_tree.Node(1).clip);
-  if (!PointHitsRect(screen_space_point, gfx::Transform(), clip, nullptr))
-    return true;
+  if (!layer->IsUnboundedMember()) {
+    gfx::Rect clip = gfx::ToEnclosingRect(clip_tree.Node(1).clip);
+    if (!PointHitsRect(screen_space_point, gfx::Transform(), clip, nullptr)) {
+      return true;
+    }
+  }
 
   for (int id = layer->clip_tree_index(); id > kViewportPropertyNodeId;
        id = clip_tree.Node(id).parent_id) {
     const ClipNode& clip_node = clip_tree.Node(id);
     if (clip_node.AppliesLocalClip()) {
-      clip = gfx::ToEnclosingRect(clip_node.clip);
+      gfx::Rect clip = gfx::ToEnclosingRect(clip_node.clip);
 
       gfx::Transform screen_space_transform =
           transform_tree.ToScreen(clip_node.transform_id);

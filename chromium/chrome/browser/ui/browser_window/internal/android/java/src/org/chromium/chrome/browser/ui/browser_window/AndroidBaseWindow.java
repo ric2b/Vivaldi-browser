@@ -49,7 +49,11 @@ final class AndroidBaseWindow {
 
     @CalledByNative
     private boolean isActive() {
-        return mAndroidBrowserWindow.getTask().isActive();
+        // Vivaldi VAB-13631
+        return mAndroidBrowserWindow.getTask().isActive()
+                && mAndroidBrowserWindow
+                        .getTask()
+                        .isActiveBrowserWindowForProfile(mAndroidBrowserWindow.getProfile());
     }
 
     @CalledByNative

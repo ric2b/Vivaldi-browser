@@ -4,4 +4,5 @@
 
 namespace adblock_filter {
 RuleServiceCore::~RuleServiceCore() = default;
+RuleServiceCore::Client::~Client() = default;
 }  // namespace adblock_filter

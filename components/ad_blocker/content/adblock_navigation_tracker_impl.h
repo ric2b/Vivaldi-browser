@@ -5,9 +5,9 @@
 
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
+#include "components/ad_blocker/content/adblock_activation_states_impl.h"
 #include "components/ad_blocker/public/content/adblock_navigation_tracker.h"
 #include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
-#include "components/ad_blocker/public/core/adblock_types.h"
 #include "content/public/browser/navigation_handle_user_data.h"
 
 namespace adblock_filter {
@@ -19,16 +19,17 @@ class NavigationTrackerImpl
  public:
   ~NavigationTrackerImpl() override;
 
-  void OnBlockedByRule(RuleGroup group, const RequestFilterRuleStub& stub);
+  void OnBlockedByRule(const RequestFilterRuleStub& stub);
+  void Finalize();
 
-  const ActivationResults& GetActivations(RuleGroup group) override;
-  std::optional<std::pair<RuleGroup, RequestFilterRuleStub>> GetBlockedByRule()
-      const override;
+  // Implementing NavigationTracker
+  const ActivationStates& GetActivations() override;
+  std::optional<RequestFilterRuleStub> GetBlockedByRule() const override;
 
   int64_t navigation_id() { return navigation_id_; }
 
  private:
-  bool UpdateActivationsIfNeeded(RuleGroup group);
+  bool UpdateActivationsIfNeeded();
 
   friend NavigationHandleUserData;
 
@@ -40,10 +41,12 @@ class NavigationTrackerImpl
   // `navigation_handle_` is already gone.
   int64_t navigation_id_;
   const base::WeakPtr<StateAndLogsImpl> state_and_logs_;
-  RuleGroupArray<GURL> determined_for_url_;
-  RuleGroupArray<ActivationResults> activations_;
+  GURL determined_for_url_;
+  std::optional<ActivationStatesImpl> activations_;
 
-  std::optional<std::pair<RuleGroup, RequestFilterRuleStub>> blocked_by_rule_;
+  bool was_finalized_ = false;
+
+  std::optional<RequestFilterRuleStub> blocked_by_rule_;
 
   NAVIGATION_HANDLE_USER_DATA_KEY_DECL();
 };

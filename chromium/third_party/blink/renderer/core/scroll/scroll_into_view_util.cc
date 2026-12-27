@@ -211,6 +211,15 @@ bool AllowedToPropagateToParent(
   return !from_frame.GetDocument()->IsVerticalScrollEnforced();
 }
 
+// Anchor-positioned fixed boxes still need to move with the anchor when the
+// frame scrolls (https://www.w3.org/TR/css-anchor-position/#scroll).
+bool IsFixedToFrame(const LayoutBox& box) {
+  return box.StyleRef().GetPosition() == EPosition::kFixed &&
+         box.Container() == box.View() &&
+         !box.NeedsAnchorPositionScrollAdjustmentInX() &&
+         !box.NeedsAnchorPositionScrollAdjustmentInY();
+}
+
 // Helper to return the parent LayoutBox, crossing local frame boundaries, that
 // a scroll should bubble up to or nullptr if the local root has been reached.
 // The return optional will be empty if the scroll is blocked from bubbling to
@@ -218,8 +227,7 @@ bool AllowedToPropagateToParent(
 std::optional<LayoutBox*> GetScrollParent(
     const LayoutBox& box,
     const mojom::blink::ScrollIntoViewParamsPtr& params) {
-  bool is_fixed_to_frame = box.StyleRef().GetPosition() == EPosition::kFixed &&
-                           box.Container() == box.View();
+  bool is_fixed_to_frame = IsFixedToFrame(box);
 
   // Within a document scrolls bubble along the containing block chain but if
   // we're in a position:fixed element, we want to immediately bubble up across
@@ -276,7 +284,8 @@ ALWAYS_INLINE void AdjustRectAndParamsForParentFrame(
         *next_box->View());
 
     absolute_rect_to_scroll = current_box.View()->LocalToAncestorRect(
-        absolute_rect_to_scroll, next_box->View(), kTraverseDocumentBoundaries);
+        absolute_rect_to_scroll, next_box->View(),
+        {MapCoordinatesMode::kTraverseDocumentBoundaries});
   }
 }
 
@@ -407,9 +416,7 @@ BubblingScrollResult PerformBubblingScrollIntoViewWithResult(
       previous_current_box = current_box;
     }
 
-    bool is_fixed_to_frame =
-        current_box->StyleRef().GetPosition() == EPosition::kFixed &&
-        current_box->Container() == current_box->View();
+    bool is_fixed_to_frame = IsFixedToFrame(*current_box);
 
     VisualViewport& visual_viewport =
         current_box->GetFrame()->GetPage()->GetVisualViewport();
@@ -592,9 +599,8 @@ bool ScrollRectToVisible(const LayoutObject& layout_object,
   params->is_for_scroll_sequence |=
       params->type == mojom::blink::ScrollType::kProgrammatic;
 
-  PhysicalBoxStrut scroll_margin =
-      layout_object.Style() ? layout_object.StyleRef().ScrollMarginStrut()
-                            : PhysicalBoxStrut();
+  const PhysicalBoxStrut scroll_margin =
+      layout_object.StyleRef().ScrollMarginStrut();
   BubblingScrollResult result = PerformBubblingScrollIntoViewWithResult(
       *enclosing_box, absolute_rect_to_scroll, params, scroll_margin, container,
       from_remote_frame, include_self, resolver);
@@ -658,11 +664,11 @@ void ConvertParamsToParentFrame(mojom::blink::ScrollIntoViewParamsPtr& params,
 
   PhysicalRect editable_bounds_in_dest = src_frame.LocalToAncestorRect(
       PhysicalRect::EnclosingRect(editable_bounds_in_src), &dest_frame,
-      kTraverseDocumentBoundaries);
+      {MapCoordinatesMode::kTraverseDocumentBoundaries});
 
   PhysicalRect caret_rect_in_dest = src_frame.LocalToAncestorRect(
       PhysicalRect::EnclosingRect(caret_rect_in_src), &dest_frame,
-      kTraverseDocumentBoundaries);
+      {MapCoordinatesMode::kTraverseDocumentBoundaries});
 
   params->for_focused_editable->relative_location = gfx::Vector2dF(
       editable_bounds_in_dest.offset - caret_rect_in_dest.offset);

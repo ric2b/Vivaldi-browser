@@ -5,29 +5,30 @@
 #include "app/vivaldi_apptools.h"
 #include "base/command_line.h"
 #include "base/functional/callback_helpers.h"
+#include "browser/tab_positioning.h"
 #include "browser/tab_probe.h"
 #include "browser/tab_strip_sanitizer.h"
 #include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/browser/extensions/window_controller_list.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/browser_with_test_window_test.h"
 #include "components/ext_data/tab_ext_data_impl.h"
+#include "components/ext_data/tab_positioning_params.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/web_contents_tester.h"
+#include "extensions/api/tabs_private/tabs_private_api.h"
+#include "extensions/api/tabs_private/tests/unit_test_snapshots.h"
+#include "extensions/ext_data/stack_group_mapping.h"
 #include "extensions/vivaldi_browser_component_wrapper.h"
 #include "testing/gtest/include/gtest/gtest.h"
-
-#include "browser/tab_positioning.h"
-#include "components/ext_data/tab_positioning_params.h"
-#include "extensions/api/tabs_private/tests/unit_test_snapshots.h"
 
 // ./out/Debug/unit_tests --gtest_filter=TabsMotionHelperTest.*
 namespace tpos = ::vivaldi::tab_positioning;
 namespace vivaldi {
-
 namespace {
 
 constexpr tpos::TabPlacingStrategy kStrategies[] = {
@@ -106,6 +107,8 @@ std::string DescribeInvokedBy(TabInvokedBy invoked_by) {
       return "vivaldiUi";
     case TabInvokedBy::kDownload:
       return "Download";
+    case TabInvokedBy::kLinkDrop:
+      return "LinkDrop";
   }
 }
 
@@ -157,6 +160,11 @@ class ParamsFactory {
     return *this;
   }
 
+  ParamsFactory& SetWindowId(int window_id) {
+    window_id_ = window_id;
+    return *this;
+  }
+
   base::DictValue Build() {
     base::DictValue move_props;
     if (target_tab_) {
@@ -171,6 +179,10 @@ class ParamsFactory {
 
     if (workspace_id_) {
       move_props.Set("workspaceId", *workspace_id_);
+    }
+
+    if (window_id_) {
+      move_props.Set("windowId", *window_id_);
     }
 
     if (!source_.empty()) {
@@ -199,6 +211,7 @@ class ParamsFactory {
   std::vector<std::string> source_;
   std::vector<std::string> tweaks_;
   std::optional<double> workspace_id_;
+  std::optional<int> window_id_;
 };
 
 class SnapshotSampler {
@@ -257,18 +270,32 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
   ~TabsMotionHelperTest() override = default;
 
   raw_ptr<BrowserWindow> window2_;
-  std::unique_ptr<Browser> browser2_;
+  std::unique_ptr<BrowserWindowInterface> browser2_;
 
-  Browser* browser2() {
+  BrowserWindowInterface* browser2() {
     CHECK(browser2_.get());
     return browser2_.get();
   }
 
+  int GetWindowId(BrowserWindowInterface* br) {
+    int rv = -1;
+    for (extensions::WindowController* window :
+         *extensions::WindowControllerList::GetInstance()) {
+      if (window->GetBrowser() == br) {
+        rv = window->GetWindowId();
+        break;
+      }
+    }
+    CHECK(rv != -1);
+    return rv;
+  }
+
   void SetUp() override {
+    vivaldi::UseVivaldiStackMappingForTesting();
     base::CommandLine& command_line = *base::CommandLine::ForCurrentProcess();
     command_line.AppendSwitch(::switches::kTestType);
-    ForceVivaldiRunning(true);
     BrowserWithTestWindowTest::SetUp();
+    ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(profile());
     VivaldiBrowserComponentWrapper::CreateImpl();
 
     auto window2 = CreateBrowserWindow();
@@ -294,7 +321,7 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
   }
 
   // Helper to create a tab with Vivaldi-specific extension data.
-  content::WebContents* AddTabWithExtData(Browser* browser,
+  content::WebContents* AddTabWithExtData(BrowserWindowInterface* browser,
                                           const std::string& ext_id) {
     std::unique_ptr<content::WebContents> contents =
         content::WebContentsTester::CreateTestWebContents(profile(), nullptr);
@@ -329,6 +356,19 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
     return *ext_id;
   }
 
+  int FindExtId(TabStripModel* tab_strip, const std::string& ext_id) {
+    for (int i = 0; i < tab_strip->count(); ++i) {
+      content::WebContents* contents = tab_strip->GetWebContentsAt(i);
+      if (TabExtData::Get(contents)->GetExtId() == ext_id)
+        return i;
+    }
+    return -1;
+  }
+
+  int FindExtId(const std::string& ext_id) {
+    return FindExtId(browser()->tab_strip_model(), ext_id);
+  }
+
   // Helper to set a group ID for a tab.
   void SetGroupId(content::WebContents* contents, const std::string& group_id) {
     TabExtData::Get(contents)->SetForTesting(
@@ -344,12 +384,35 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
         TabExtKey::kGroupId_, base::Value(std::string(group_id)));
   }
 
+  void SetWorkspace(int index, double workspace_id) {
+    TabStripModel* tab_strip = browser()->tab_strip_model();
+    content::WebContents* contents = tab_strip->GetWebContentsAt(index);
+    CHECK(contents);
+    TabExtData::Get(contents)->SetForTesting(
+        TabExtKey::kWorkspaceId, base::Value(workspace_id));
+  }
+
+  void SetParentId(int index, const std::string& parent_id) {
+    TabStripModel* tab_strip = browser()->tab_strip_model();
+    content::WebContents* contents = tab_strip->GetWebContentsAt(index);
+    CHECK(contents);
+    TabExtData::Get(contents)->SetForTesting(
+        TabExtKey::kParentExtId, base::Value(std::string(parent_id)));
+  }
+
   void RunMoves(const TabsMotionHelper& helper) {
     TabStripModel* tab_strip = browser()->tab_strip_model();
     for (auto& m : helper.GetMoves()) {
       int source_index = FindTabId(tab_strip, m.id);
       tab_strip->MoveWebContentsAt(source_index, m.insert_index, false);
     }
+  }
+
+  void RunMoves(ParamsFactory& factory) {
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
   }
 
   TabsMotionHelper::Expected CreateHelper(base::DictValue&& move_properties,
@@ -364,11 +427,27 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
       return base::unexpected(error);
     }
     CHECK(params);
-    return TabsMotionHelper::Create(std::move(*params), true);
+    ::vivaldi::TabsMotionHelper::LocalParams local;
+    std::string error_message;
+    TabsMotionHelper::Error e;
+    if (!ToLocalParams(*params, &local, &e.error_message)) {
+      return base::unexpected(e);
+    }
+    return TabsMotionHelper::Create(local, true);
+  }
+
+  TabExtData* GetExtData(int index) {
+    BrowserWindowInterface* browser_ptr = nullptr;
+    browser_ptr = browser();
+    CHECK(browser_ptr);
+    TabStripModel* tab_strip = browser_ptr->tab_strip_model();
+    CHECK(tab_strip);
+    content::WebContents* contents = tab_strip->GetWebContentsAt(index);
+    return TabExtData::Get(contents);
   }
 
   std::string DescribeTabStrip(int browser_index = 0) {
-    Browser* browser_ptr = nullptr;
+    BrowserWindowInterface* browser_ptr = nullptr;
     if (browser_index == 0) {
       browser_ptr = browser();
     } else if (browser_index == 1) {
@@ -416,8 +495,7 @@ class TabsMotionHelperTest : public BrowserWithTestWindowTest {
   };
 
   // Move every tab everywhere, all the combinations.
-  void
-  CheckMoveSnapshotScenario(
+  void CheckMoveSnapshotScenario(
       const SnapshotContent& content,
       std::set<std::string> expected,
       std::function<void(ParamsFactory*)> setup_factory_fn) {
@@ -502,23 +580,6 @@ TEST_F(TabsMotionHelperTest, TabProbeResolvesTabsCorrectly) {
 
 // ./out/Debug/unit_tests --gtest_filter=TabsMotionHelperTest.*
 // out/Debug/gen/vivaldi/extensions/schema/tabs_private.h
-
-// 4: Placeholder for TabsMotionHelper tests.
-TEST_F(TabsMotionHelperTest, TabsMotionHelperMoveInBetween) {
-  namespace mv = extensions::vivaldi::tabs_private::Move;
-  CreateTabs(6);
-  base::DictValue move_props;
-  move_props.Set("target", 2);
-  base::ListValue extIds;
-  extIds.Append("t0");
-  extIds.Append("t5");
-  move_props.Set("extIds", std::move(extIds));
-  auto helper_or_error = CreateHelper(std::move(move_props));
-  ASSERT_TRUE(helper_or_error.has_value());
-  RunMoves(*helper_or_error.value());
-  ASSERT_EQ(DescribeTabStrip(), "t1;;;;|t2;;;;|t0;;;;|t5;;;;|t3;;;;|t4;;;;");
-}
-
 TEST_F(TabsMotionHelperTest, TabsMotionHelperMoveSpecial) {
   namespace mv = extensions::vivaldi::tabs_private::Move;
   CreateTabs(5);
@@ -701,7 +762,6 @@ TEST_F(TabsMotionHelperTest, BelowAbove) {
 
 // Move to last/first
 TEST_F(TabsMotionHelperTest, MoveToEdge) {
-#if 0  // needs: ondrej/tab-motion-helper-refactoring
   {
     CreateTabs(5);
     ParamsFactory factory;
@@ -714,7 +774,6 @@ TEST_F(TabsMotionHelperTest, MoveToEdge) {
     RunMoves(*helper);
     ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t2;;;;|t3;;;;|t4;;;;|t1;;;;");
   }
-#endif
   {
     CreateTabs(5);
     ParamsFactory factory;
@@ -724,17 +783,6 @@ TEST_F(TabsMotionHelperTest, MoveToEdge) {
     RunMoves(*helper_or_error.value());
     ASSERT_EQ(DescribeTabStrip(), "t1;;;;|t0;;;;|t2;;;;|t3;;;;|t4;;;;");
   }
-}
-
-// Move tab to index
-TEST_F(TabsMotionHelperTest, MoveToIndex) {
-  CreateTabs(5);
-  ParamsFactory factory;
-  factory.SetTarget(2).AddSource("t4");
-  auto helper_or_error = CreateHelper(factory.Build());
-  ASSERT_TRUE(helper_or_error.has_value());
-  RunMoves(*helper_or_error.value());
-  ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t1;;;;|t4;;;;|t2;;;;|t3;;;;");
 }
 
 // Move tab into the group.
@@ -767,10 +815,12 @@ TEST_F(TabsMotionHelperTest, BelowAboveStack) {
   factory.ResetTweaks("above");
   auto helper_or_error = CreateHelper(factory.Build());
   ASSERT_TRUE(helper_or_error.has_value());
+
   RunMoves(*helper_or_error.value());
   ASSERT_EQ(DescribeTabStrip(),
             "t1;;;;|t2;;;;|t0;;;;|t6;;;;|t3;;a;;|t4;;a;;|t5;;;;");
   ASSERT_FALSE(helper_or_error.value()->SuggestGroup());
+
   factory.ResetTweaks("below");
   helper_or_error = CreateHelper(factory.Build());
   ASSERT_TRUE(helper_or_error.has_value());
@@ -828,18 +878,25 @@ TEST_F(TabsMotionHelperTest, WorkspaceTarget) {
   ext->Set(TabExtKey::kWorkspaceId, double(8));
 
   ParamsFactory factory;
-  factory.SetTarget(1).AddSource("s0").AddSource("t0");
+  factory.SetTarget("s1").AddSource("s0").AddSource("t0");
 
   {
     factory.SetWorkspaceId(7);
     auto helper_or_error = CreateHelper(factory.Build());
+    if (!helper_or_error.has_value()) {
+      LOG(ERROR) << helper_or_error.error().error_message;
+    }
     ASSERT_TRUE(helper_or_error.has_value());
     ASSERT_EQ(helper_or_error.value()->GetWindowId(), GetWindowIdOfTab("s2"));
   }
 
   {
-    factory.SetWorkspaceId(8);
+    factory.SetWorkspaceId(8).SetTarget("t1");
     auto helper_or_error = CreateHelper(factory.Build());
+    if (!helper_or_error.has_value()) {
+      LOG(ERROR) << helper_or_error.error().error_message;
+    }
+
     ASSERT_TRUE(helper_or_error.has_value());
     ASSERT_EQ(helper_or_error.value()->GetWindowId(), GetWindowIdOfTab("t2"));
   }
@@ -971,7 +1028,6 @@ TEST_F(TabsMotionHelperTest, MoveToGroupExtId) {
     ASSERT_EQ(DescribeTabStrip(),
               "t1;;;;|t0;;;;|t2;;a;;|t3;;a;;|t4;;a;;|t5;;;;|t6;;;;");
   }
-
   {
     CreateTabs(7);
     SetGroupId(2, "a");
@@ -1042,26 +1098,6 @@ TEST_F(TabsMotionHelperTest, MoveStackToStack) {
     ASSERT_EQ(DescribeTabStrip(),
               "t0;;;;|t1;;;;|t4;;;;|t5;;b;;|t2;;;;|t3;;;;|t6;;b;;|t7;;;;");
   }
-
-  {
-    CreateTabs(8);
-    SetGroupId(5, "b");
-    SetGroupId(6, "b");
-    ParamsFactory factory;
-    factory
-        // Put content of group a into middle of group b.
-        .SetTarget(5)
-        .AddSource("t2")
-        .AddSource("t3")
-        .AddTweak("below");
-    auto helper_or_error = CreateHelper(factory.Build());
-    ASSERT_TRUE(helper_or_error.has_value());
-    auto& helper = helper_or_error.value();
-    RunMoves(*helper);
-    ASSERT_EQ(DescribeTabStrip(),
-              "t0;;;;|t1;;;;|t4;;;;|t5;;b;;|t2;;;;|t3;;;;|t6;;b;;|t7;;;;");
-    ASSERT_EQ(helper->SuggestGroup().value_or("ggg"), "b");
-  }
 }
 
 TEST_F(TabsMotionHelperTest, BaseMoveOn) {
@@ -1085,6 +1121,79 @@ TEST_F(TabsMotionHelperTest, BaseMoveOn) {
     auto& helper = helper_or_error.value();
     RunMoves(*helper);
     ASSERT_EQ(helper->GetReparentId().value_or("-"), "-");
+  }
+}
+
+TEST_F(TabsMotionHelperTest, MoveToTabComplex) {
+  for (int i = 0; i < 8; ++i) {
+    CreateTabs(8);
+    ParamsFactory factory;
+    std::string target_ext_id = "t" + base::NumberToString(i);
+    factory.SetTarget(target_ext_id).AddSource("t4");
+    RunMoves(factory);
+    if (i == 4) {
+      ASSERT_EQ(FindExtId("t4"), 4);
+      continue;
+    } else {
+      ASSERT_EQ(FindExtId("t4"), FindExtId(target_ext_id) - 1);
+    }
+  }
+}
+
+TEST_F(TabsMotionHelperTest, Ungroup) {
+  CreateTabs(7);
+  SetGroupId(2, "b");
+  SetGroupId(3, "b");
+  ParamsFactory factory;
+  factory.SetTarget("last").AddSource("t2").AddTweak("ungroup");
+  auto helper_or_error = CreateHelper(factory.Build());
+  ASSERT_TRUE(helper_or_error.has_value());
+  ASSERT_EQ(helper_or_error.value()->GetTargetIndex(), 6);
+}
+
+
+TEST_F(TabsMotionHelperTest, CreateGroupByDragging) {
+  {
+    // 3 -> 4
+    CreateTabs(8);
+    ParamsFactory factory;
+    factory.SetTarget("t4").AddSource("t3").AddTweak("on").AddTweak("above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetMoves().size(), 1);
+    ASSERT_EQ(helper->GetMoves()[0].insert_index, 3);
+  }
+
+  const char* expected_result =
+      "t0;;;;|t1;;;;|t2;;;;|t4;;;;|t3;;;;|t5;;;;|t6;;;;|t7;;;;";
+
+  {
+    // 3 -> 4
+    CreateTabs(8);
+    ParamsFactory factory;
+    factory.SetTarget("t4").AddSource("t3").AddTweak("on")
+        // without "above"
+        ;
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetMoves().size(), 1);
+    ASSERT_EQ(helper->GetMoves()[0].insert_index, 4);
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(), expected_result);
+  }
+
+  {
+    // 4 -> 3
+    CreateTabs(8);
+    ParamsFactory factory;
+    factory.SetTarget("t3").AddSource("t4").AddTweak("on").AddTweak("above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(), expected_result);
   }
 }
 
@@ -1134,22 +1243,193 @@ TEST_F(TabsMotionHelperTest, MoveStripDown) {
   }
 }
 
-TEST_F(TabsMotionHelperTest, MoveOnGroup) {
+TEST_F(TabsMotionHelperTest, MoveTabOnTab) {
   {
-    CreateTabs(8);
-    SetGroupId(5, "b");
-    SetGroupId(6, "b");
+    CreateTabs(2);
     ParamsFactory factory;
-    factory.SetTarget("b").AddSource("t1").AddTweak("on");
+    factory.SetTarget("t1").AddSource("t0").AddTweak("on");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(), "t1;;;;|t0;;;;");
+  }
+
+  {
+    CreateTabs(2);
+    ParamsFactory factory;
+    factory.SetTarget("t1").AddSource("t0").AddTweak("on").AddTweak("above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t1;;;;");
+  }
+}
+
+TEST_F(TabsMotionHelperTest, OveOverSelf) {
+  {
+    CreateTabs(5);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    ParamsFactory factory;
+    factory.SetTarget("t3").AddSource("t3");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_FALSE(helper->GetReparentId().has_value());
+  }
+  {
+    CreateTabs(5);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    ParamsFactory factory;
+    factory.SetTarget("t3").AddSource("t2");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetReparentId().value_or("-"), "t1");
+  }
+}
+
+TEST_F(TabsMotionHelperTest, CollapsedAbove) {
+  {
+    CreateTabs(10);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    ParamsFactory factory;
+    factory.SetTarget("t1").AddSource("t4").AddTweak("below").AddTweak(
+        "collapsed-above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetTargetIndex(), 4);
+  }
+
+  {
+    CreateTabs(10);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    ParamsFactory factory;
+    factory.SetTarget("t4").AddSource("t7").AddTweak("above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetTargetIndex(), 4);
+    ASSERT_EQ(helper->GetReparentId().value_or("-"), "t1");
+  }
+
+  {
+    CreateTabs(10);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    ParamsFactory factory;
+    factory.SetTarget("t4").AddSource("t7").AddTweak("above").AddTweak(
+        "collapsed-above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetTargetIndex(), 4);
+    ASSERT_FALSE(helper->GetReparentId().has_value());
+  }
+}
+
+TEST_F(TabsMotionHelperTest, CollapsedAboveGroupSplitsTree) {
+  {
+    CreateTabs(10);
+    SetParentId(2, "t1");
+    SetParentId(3, "t1");
+    SetParentId(4, "t1");
+    SetParentId(5, "t1");
+    SetGroupId(4, "b");
+    SetGroupId(5, "b");
+
+    ParamsFactory factory;
+    factory.SetTarget("t1")
+        .AddSource("t7")
+        .AddTweak("below")
+        .AddTweak("expand-related")
+        .AddTweak("collapsed-above");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_EQ(helper->GetTargetIndex(), 4);
+    ASSERT_FALSE(helper->GetReparentId().has_value());
+  }
+}
+
+TEST_F(TabsMotionHelperTest, MoveTabOnGroup) {
+  // move tab above group
+  {
+    CreateTabs(7);
+    SetGroupId(2, "b");
+    SetGroupId(3, "b");
+    ParamsFactory factory;
+    factory.SetTarget("b").AddSource("t5").AddTweak("on");
+
     auto helper_or_error = CreateHelper(factory.Build());
     ASSERT_TRUE(helper_or_error.has_value());
     auto& helper = helper_or_error.value();
     RunMoves(*helper);
     ASSERT_EQ(DescribeTabStrip(),
-              "t0;;;;|t2;;;;|t3;;;;|t4;;;;|t1;;;;|t5;;b;;|t6;;b;;|t7;;;;");
+              "t0;;;;|t1;;;;|t5;;;;|t2;;b;;|t3;;b;;|t4;;;;|t6;;;;");
+    ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
+  }
+
+  // move tab below group
+  {
+    CreateTabs(7);
+    SetGroupId(2, "b");
+    SetGroupId(3, "b");
+    ParamsFactory factory;
+    factory.SetTarget("b").AddSource("t4").AddTweak("below").AddTweak("on");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(),
+              "t0;;;;|t1;;;;|t2;;b;;|t3;;b;;|t4;;;;|t5;;;;|t6;;;;");
     ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
   }
 }
+
+TEST_F(TabsMotionHelperTest, MoveGroupOnGroup) {
+  {
+    CreateTabs(7);
+    SetGroupId(2, "b");
+    SetGroupId(3, "b");
+    SetGroupId(4, "c");
+    SetGroupId(5, "c");
+
+    // Move b on c.
+    ParamsFactory factory;
+    factory.SetTarget("b").AddSource("c").AddTweak("on");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(),
+              "t0;;;;|t1;;;;|t4;;c;;|t5;;c;;|t2;;b;;|t3;;b;;|t6;;;;");
+    ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
+  }
+
+  {
+    CreateTabs(7);
+    SetGroupId(2, "b");
+    SetGroupId(3, "b");
+    SetGroupId(4, "c");
+    SetGroupId(5, "c");
+    // Move c below b. Note c is already below b, no move is expected.
+    ParamsFactory factory;
+    factory.SetTarget("b").AddSource("c").AddTweak("on").AddTweak("below");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    ASSERT_TRUE(helper->GetMoves().empty());  // No move is expected
+    ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
+  }
+}
+
 // Test by snapshot. The main purpose of this test is to avoid regressions.
 //
 // If the snapshot does not match, it logs an expected
@@ -1585,4 +1865,135 @@ TEST_F(TabsMotionHelperTest, MoveSnapshotOn) {
       [](ParamsFactory* factory) { factory->AddTweak("on"); });
 }
 
+TEST_F(TabsMotionHelperTest, MoveToEmptyWindow) {
+  CreateTabs(3);
+  CreateTabs2(0);  // The second window has no tabs.
+  ParamsFactory factory;
+  factory
+    .AddSource("t1")
+    .SetTarget("last")
+    .SetWindowId(GetWindowId(browser2()));
+  auto helper_or_error = CreateHelper(factory.Build());
+  if (!helper_or_error.has_value()) {
+    LOG(ERROR) << helper_or_error.error().error_message;
+  }
+  ASSERT_EQ(browser2()->tab_strip_model()->count(), 0);
+  ASSERT_TRUE(helper_or_error.has_value());
+  const TabsMotionHelper& helper = *helper_or_error.value();
+  ASSERT_EQ(helper.GetTargetIndex(), 0);
+  ASSERT_NE(browser2()->tab_strip_model(), browser()->tab_strip_model());
+  ASSERT_EQ(browser2()->tab_strip_model(), helper.GetTargetTabStrip());
+  ASSERT_EQ(helper.GetMoves().size(), 1);
+  ASSERT_EQ(helper.GetMoves()[0].insert_index, 0);
+}
+
+TEST_F(TabsMotionHelperTest, BelowGroup) {
+  {
+    CreateTabs(10);
+    SetGroupId(3, "b");
+    SetGroupId(4, "b");
+    ParamsFactory factory;
+    factory.AddSource("t7").SetTarget("b").AddTweak("below").AddTweak("on");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(),
+              "t0;;;;|t1;;;;|t2;;;;|t3;;b;;|t4;;b;;|t7;;;;|t5;;;;|t6;;;;|t8;;;;"
+              "|t9;;;;");
+    ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
+  }
+
+  {
+    CreateTabs(10);
+    SetGroupId(3, "b");
+    SetGroupId(4, "b");
+    ParamsFactory factory;
+    factory.AddSource("t7").SetTarget("b").AddTweak("on");
+    auto helper_or_error = CreateHelper(factory.Build());
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(),
+              "t0;;;;|t1;;;;|t2;;;;|t7;;;;|t3;;b;;|t4;;b;;|t5;;;;|t6;;;;|t8;;;;"
+              "|t9;;;;");
+    ASSERT_EQ(helper->SuggestGroup().value_or("-"), "b");
+  }
+}
+
+TEST_F(TabsMotionHelperTest, MoveToWorkspaceLastAndFirst) {
+  auto move_to_target = [this](std::string target, double active_workspace,
+                               std::optional<double> target_workspace)
+      -> TabsMotionHelper::Expected {
+    CreateTabs(5);
+    SetWorkspace(1, 5);
+    SetWorkspace(2, 5);
+    SetWorkspace(3, 5);
+    TabStripModel* tab_strip = browser()->tab_strip_model();
+    tab_strip->SetActiveWorkspace(active_workspace);
+    CHECK(tab_strip);
+    ParamsFactory factory;
+    factory.AddSource("t2").SetTarget(target);
+    if (target_workspace) {
+      factory.SetWorkspaceId(*target_workspace);
+    }
+    return CreateHelper(factory.Build());
+  };
+
+  {
+    // Move to window with no active workspace
+    auto helper_or_error = move_to_target("last", 0, 0);
+    ASSERT_TRUE(!helper_or_error.has_value());
+  }
+
+  {
+    // Move to window with no active workspace
+    auto helper_or_error = move_to_target("first", 0, 0);
+    ASSERT_TRUE(!helper_or_error.has_value());
+  }
+
+  {
+    auto helper_or_error = move_to_target("last", 0, std::nullopt);
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t1;;;;5|t3;;;;5|t2;;;;5|t4;;;;");
+  }
+
+  {
+    auto helper_or_error = move_to_target("last", 5, 0);
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_TRUE(!helper->GetTargetWorkspaceId().has_value());
+    ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t1;;;;5|t3;;;;5|t4;;;;|t2;;;;5");
+  }
+
+  {
+    auto helper_or_error = move_to_target("first", 5, 0);
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_TRUE(!helper->GetTargetWorkspaceId().has_value());
+    ASSERT_EQ(DescribeTabStrip(), "t2;;;;5|t0;;;;|t1;;;;5|t3;;;;5|t4;;;;");
+  }
+
+  {
+    auto helper_or_error = move_to_target("first", 5, 5);
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(helper->GetTargetWorkspaceId().value_or(0), 5);
+    ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t2;;;;5|t1;;;;5|t3;;;;5|t4;;;;");
+  }
+
+  {
+    auto helper_or_error = move_to_target("last", 5, 5);
+    ASSERT_TRUE(helper_or_error.has_value());
+    auto& helper = helper_or_error.value();
+    RunMoves(*helper);
+    ASSERT_EQ(helper->GetTargetWorkspaceId().value_or(0), 5);
+    ASSERT_EQ(DescribeTabStrip(), "t0;;;;|t1;;;;5|t3;;;;5|t2;;;;5|t4;;;;");
+  }
+}
 }  // namespace vivaldi

@@ -64,19 +64,19 @@ ExtensionFunction::ResponseAction SavedpasswordsGetListFunction::Run() {
 
 void SavedpasswordsGetListFunction::OnGetPasswordStoreResultsOrErrorFrom(
     password_manager::PasswordStoreInterface* store,
-    password_manager::LoginsResultOrError results_or_error) {
-  if (auto* error = std::get_if<password_manager::PasswordStoreBackendError>(
-          &results_or_error)) {
+    base::expected<std::vector<password_manager::StoredCredential>,
+                   password_manager::PasswordStoreBackendError>
+        results_or_error) {
+  if (!results_or_error) {
+    auto error = std::move(results_or_error.error());
     LOG(WARNING) << "Password store backend error: "
-                 << static_cast<int>(error->type);
+                 << static_cast<int>(error.type);
     Respond(Error("Password store backend error"));
     Release();
     return;
   }
 
-  auto credentials_vector =
-      std::get<std::vector<password_manager::StoredCredential>>(
-          std::move(results_or_error));
+  auto credentials_vector = std::move(*results_or_error);
 
   std::vector<std::unique_ptr<password_manager::StoredCredential>> credentials;
 
@@ -92,7 +92,7 @@ void SavedpasswordsGetListFunction::OnGetPasswordStoreResultsOrErrorFrom(
   for (const auto& credential : credentials) {
     SavedPasswordItem notes_tree_node;
     notes_tree_node.username = base::UTF16ToUTF8(credential->username_value);
-    notes_tree_node.password = base::UTF16ToUTF8(credential->password_value);
+    notes_tree_node.password = base::UTF16ToUTF8(credential->password_value.value());
     notes_tree_node.origin =
         base::UTF16ToUTF8(url_formatter::FormatUrl(credential->url));
     notes_tree_node.index = base::NumberToString(index++);
@@ -130,11 +130,13 @@ ExtensionFunction::ResponseAction SavedpasswordsRemoveFunction::Run() {
 
 void SavedpasswordsRemoveFunction::OnGetPasswordStoreResultsOrErrorFrom(
     password_manager::PasswordStoreInterface* store,
-    password_manager::LoginsResultOrError results_or_error) {
-  if (auto* error = std::get_if<password_manager::PasswordStoreBackendError>(
-          &results_or_error)) {
+    base::expected<std::vector<password_manager::StoredCredential>,
+                   password_manager::PasswordStoreBackendError>
+        results_or_error) {
+  if (!results_or_error) {
+    auto error = std::move(results_or_error.error());
     LOG(WARNING) << "Password store backend error: "
-                 << static_cast<int>(error->type);
+                 << static_cast<int>(error.type);
     Respond(Error("Password store backend error"));
     Release();
     return;
@@ -142,9 +144,7 @@ void SavedpasswordsRemoveFunction::OnGetPasswordStoreResultsOrErrorFrom(
 
   namespace Results = vivaldi::savedpasswords::Remove::Results;
 
-  auto credentials_vector =
-      std::get<std::vector<password_manager::StoredCredential>>(
-          std::move(results_or_error));
+  auto credentials_vector = std::move(*results_or_error);
   std::vector<std::unique_ptr<password_manager::StoredCredential>> credentials;
 
   for (auto& credential : credentials_vector) {
@@ -189,7 +189,7 @@ ExtensionFunction::ResponseAction SavedpasswordsAddFunction::Run() {
   password_form.username_value =
       base::UTF8ToUTF16(params->password_form.username);
   password_form.password_value =
-      base::UTF8ToUTF16(params->password_form.password.value());
+      password_manager::PasswordString(base::UTF8ToUTF16(params->password_form.password.value()));
   password_form.date_created = base::Time::Now();
 
   Profile* profile = Profile::FromBrowserContext(browser_context());
@@ -235,11 +235,13 @@ ExtensionFunction::ResponseAction SavedpasswordsGetFunction::Run() {
 
 void SavedpasswordsGetFunction::OnGetPasswordStoreResultsOrErrorFrom(
     password_manager::PasswordStoreInterface* store,
-    password_manager::LoginsResultOrError results_or_error) {
-  if (auto* error = std::get_if<password_manager::PasswordStoreBackendError>(
-          &results_or_error)) {
+    base::expected<std::vector<password_manager::StoredCredential>,
+                   password_manager::PasswordStoreBackendError>
+        results_or_error) {
+  if (!results_or_error) {
+    auto error = std::move(results_or_error.error());
     LOG(WARNING) << "Password store backend error: "
-                 << static_cast<int>(error->type);
+                 << static_cast<int>(error.type);
     Respond(Error("Password store backend error"));
     Release();
     return;
@@ -248,13 +250,11 @@ void SavedpasswordsGetFunction::OnGetPasswordStoreResultsOrErrorFrom(
   namespace Results = vivaldi::savedpasswords::Get::Results;
   auto results = Results::Create(false, "");
 
-  auto credentials_vector =
-      std::get<std::vector<password_manager::StoredCredential>>(
-          std::move(results_or_error));
+  auto credentials_vector = std::move(*results_or_error);
 
   for (const auto& result : credentials_vector) {
     if (base::UTF16ToUTF8(result.username_value) == username_) {
-      results = Results::Create(true, base::UTF16ToUTF8(result.password_value));
+      results = Results::Create(true, base::UTF16ToUTF8(result.password_value.value()));
       break;
     }
   }

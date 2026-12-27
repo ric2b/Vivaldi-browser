@@ -17,9 +17,9 @@
  * optional default annotations.
  */
 
-import type {MojomEnum, MojomField, MojomModule, MojomStruct, MojomType, MojomUnion} from './mojom_types.ts';
-import {parseTsType} from './ts_types.ts';
-import type {Enum, Field, Interface, TsEnumValue} from './ts_types.ts';
+import type {MojomEnum, MojomField, MojomModule, MojomStruct, MojomType, MojomUnion} from './mojom_types.js';
+import {parseTsType} from './ts_types.js';
+import type {Enum, Field, Interface, TsEnumValue} from './ts_types.js';
 
 export const ENUM_MAPPINGS: Record<string, Record<string, string|null>> = {
   'WebClientMode': {'kUnknown': null},
@@ -48,6 +48,7 @@ export const TYPE_MAPPINGS: Record<string, string> = {
   'mojo_base.mojom.ByteString': 'string',
   'gfx.mojom.Rect': 'Rect',
   'gfx.mojom.Point': 'Point',
+  'mojo_base.mojom.Time': 'Date',
 };
 
 export const STRINGLIKE_ID_RE = /(tab|window)(_i|I)d$/;
@@ -164,6 +165,8 @@ export class MojomModel {
         source = 'actor';
       } else if (module.filename.includes('glic_enums.mojom')) {
         source = 'glic_enums';
+      } else if (module.filename.includes('gemini_enterprise.mojom')) {
+        source = 'gemini_enterprise';
       }
       for (const e of module.enums) {
         const parsed = parseComments(e.comments);
@@ -299,7 +302,7 @@ export class MojomModel {
 
     // Check if it is alphanumeric (equivalent to isalnum in Python)
     if (/^[a-zA-Z0-9]+$/.test(mappedType)) {
-      if (!['string', 'boolean', 'number', 'any', 'void'].includes(
+      if (!['string', 'boolean', 'number', 'any', 'void', 'Date'].includes(
               mappedType)) {
         this.referencedTypes.add(mappedType);
       }

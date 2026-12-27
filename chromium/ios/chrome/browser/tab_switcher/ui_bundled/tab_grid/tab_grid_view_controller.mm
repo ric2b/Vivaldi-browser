@@ -16,13 +16,14 @@
 #import "base/metrics/user_metrics_action.h"
 #import "base/notimplemented.h"
 #import "base/strings/sys_string_conversions.h"
+#import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 #import "ios/chrome/browser/bubble/ui_bundled/gesture_iph/gesture_in_product_help_view.h"
 #import "ios/chrome/browser/bubble/ui_bundled/gesture_iph/gesture_in_product_help_view_delegate.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/keyboard/ui_bundled/UIKeyCommand+Chrome.h"
 #import "ios/chrome/browser/menu/ui_bundled/action_factory.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/model/web_state_list/tab_utils.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
@@ -154,7 +155,6 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
 
 @interface TabGridViewController () <GestureInProductHelpViewDelegate,
                                      GridViewControllerDelegate,
-                                     LayoutStateObserver,
                                      PinnedTabsViewControllerDelegate,
 
                                      // Vivaldi
@@ -163,6 +163,7 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
                                      TabGridStateObserving,
                                      // End Vivaldi
 
+                                     SceneLayoutStateObserver,
                                      TabGridStateObserving,
                                      TabGroupsPanelViewControllerUIDelegate,
                                      UIGestureRecognizerDelegate,
@@ -285,7 +286,7 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   return self;
 }
 
-- (void)setLayoutState:(LayoutState*)layoutState {
+- (void)setLayoutState:(SceneLayoutState*)layoutState {
   if (_layoutState == layoutState) {
     return;
   }
@@ -303,6 +304,92 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   _bottomToolbar = bottomToolbar;
   _bottomToolbar.layoutState = self.layoutState;
 }
+
+- (void)maybeShowSwipeToIncognitoIPH {
+  // Return if the regular tabs are visible.
+  if (!self.viewVisible || self.currentPage != TabGridPageRegularTabs) {
+    return;
+  }
+  // Check whether the user should see the IPH.
+  if (![self.delegate tabGridIsUserEligibleForSwipeToIncognitoIPH]) {
+    return;
+  }
+  // Return if the IPH has already been presented.
+  if (self.swipeToIncognitoIPH) {
+    return;
+  }
+
+  // Create the view.
+  UIView* regularGridView = self.regularTabsViewController.view;
+  CGSize expectedSize = CGSize();
+  CGFloat expectedHeight =
+      regularGridView.frame.size.height - self.topToolbar.bounds.size.height;
+  expectedHeight -=
+      self.view.window.windowScene.statusBarManager.statusBarFrame.size.height;
+  if ([self shouldUseCompactLayout]) {
+    expectedHeight -= self.bottomToolbar.bounds.size.height;
+  }
+  expectedSize.height = expectedHeight;
+  CGFloat safeAreaInsetForArrowDirection =
+      UseRTLLayout() ? regularGridView.safeAreaInsets.right
+                     : regularGridView.safeAreaInsets.left;
+  expectedSize.width =
+      regularGridView.frame.size.width - safeAreaInsetForArrowDirection;
+
+  int stringID = IDS_IOS_SWIPE_RIGHT_TO_INCOGNITO_IPH;
+  int voiceOverAnnouncementStringID =
+      IDS_IOS_SWIPE_RIGHT_TO_INCOGNITO_IPH_VOICEOVER;
+  UISwipeGestureRecognizerDirection swipeDirection =
+      UISwipeGestureRecognizerDirectionRight;
+  if (UseRTLLayout()) {
+    stringID = IDS_IOS_SWIPE_LEFT_TO_INCOGNITO_IPH;
+    voiceOverAnnouncementStringID =
+        IDS_IOS_SWIPE_LEFT_TO_INCOGNITO_IPH_VOICEOVER;
+    swipeDirection = UISwipeGestureRecognizerDirectionLeft;
+  }
+  GestureInProductHelpView* gestureIPHView = [[GestureInProductHelpView alloc]
+               initWithText:l10n_util::GetNSString(stringID)
+         bubbleBoundingSize:expectedSize
+             swipeDirection:swipeDirection
+      voiceOverAnnouncement:l10n_util::GetNSString(
+                                voiceOverAnnouncementStringID)];
+  [gestureIPHView setTranslatesAutoresizingMaskIntoConstraints:NO];
+
+  // Return if the view does NOT fit in the regular tab grid.
+  CGSize smallestPossibleSizeOfIPH = [gestureIPHView
+      systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+  if (smallestPossibleSizeOfIPH.width > expectedSize.width ||
+      smallestPossibleSizeOfIPH.height > expectedSize.height) {
+    return;
+  }
+  if (![self.delegate tabGridShouldPresentSwipeToIncognitoIPH]) {
+    return;
+  }
+  gestureIPHView.delegate = self;
+  self.swipeToIncognitoIPH = gestureIPHView;
+  self.shouldShowSwipeToIncognitoIPH = NO;
+  [self.view addSubview:self.swipeToIncognitoIPH];
+  self.swipeToIncognitoIPHBottomConstraint = [gestureIPHView.bottomAnchor
+      constraintEqualToAnchor:[self shouldUseCompactLayout]
+                                  ? self.bottomToolbar.topAnchor
+                                  : regularGridView.bottomAnchor];
+  [NSLayoutConstraint activateConstraints:@[
+    [gestureIPHView.leadingAnchor
+        constraintEqualToAnchor:regularGridView.leadingAnchor],
+    [gestureIPHView.trailingAnchor
+        constraintEqualToAnchor:regularGridView.trailingAnchor],
+    [gestureIPHView.topAnchor
+        constraintEqualToAnchor:self.topToolbar.bottomAnchor],
+    self.swipeToIncognitoIPHBottomConstraint
+  ]];
+  if (IsPageActionMenuEnabled()) {
+    [self.geminiHandler
+        hideFloatyIfInvokedAnimated:NO
+                         fromSource:gemini::FloatyUpdateSource::GestureIph];
+  }
+  [self.swipeToIncognitoIPH startAnimation];
+}
+
 #pragma mark - UIViewController
 
 - (void)viewDidLoad {
@@ -751,6 +838,14 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
 
 #pragma mark - Private
 
+// Returns YES if the bottom toolbar edge background should be created.
+- (BOOL)shouldCreateBottomBackground {
+  if (@available(iOS 26, *)) {
+    return YES;
+  }
+  return IsChromeNextIaEnabled();
+}
+
 // Updates elements in response to trait collection changes.
 - (void)handleTraitChanges {
   [self updateConstraintsOnTraitChange];
@@ -760,10 +855,6 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
 // Updates the edge effects on the top and bottom toolbars based on the current
 // layout.
 - (void)updateToolbarEdgeEffects {
-  if (!@available(iOS 26, *)) {
-    return;
-  }
-
   UIView* topToolbar = self.topToolbar;
   UIView* bottomToolbar = self.bottomToolbar;
 
@@ -773,28 +864,36 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   if (shouldUseCompactLayout) {
     UIView* view = self.view;
 
-    [view insertSubview:_topToolbarBackground belowSubview:topToolbar];
-    [NSLayoutConstraint activateConstraints:@[
-      [_topToolbarBackground.leadingAnchor
-          constraintEqualToAnchor:view.leadingAnchor],
-      [_topToolbarBackground.trailingAnchor
-          constraintEqualToAnchor:view.trailingAnchor],
-      [_topToolbarBackground.topAnchor constraintEqualToAnchor:view.topAnchor],
-      [_topToolbarBackground.bottomAnchor
-          constraintEqualToAnchor:topToolbar.bottomAnchor],
-    ]];
+    // `_topToolbarBackground` is only instantiated on iOS 26+.
+    if (_topToolbarBackground && !_topToolbarBackground.superview) {
+      [view insertSubview:_topToolbarBackground belowSubview:topToolbar];
+      [NSLayoutConstraint activateConstraints:@[
+        [_topToolbarBackground.leadingAnchor
+            constraintEqualToAnchor:view.leadingAnchor],
+        [_topToolbarBackground.trailingAnchor
+            constraintEqualToAnchor:view.trailingAnchor],
+        [_topToolbarBackground.topAnchor
+            constraintEqualToAnchor:view.topAnchor],
+        [_topToolbarBackground.bottomAnchor
+            constraintEqualToAnchor:topToolbar.bottomAnchor],
+      ]];
+    }
 
-    [view insertSubview:_bottomToolbarBackground belowSubview:bottomToolbar];
-    [NSLayoutConstraint activateConstraints:@[
-      [_bottomToolbarBackground.leadingAnchor
-          constraintEqualToAnchor:view.leadingAnchor],
-      [_bottomToolbarBackground.trailingAnchor
-          constraintEqualToAnchor:view.trailingAnchor],
-      [_bottomToolbarBackground.topAnchor
-          constraintEqualToAnchor:bottomToolbar.topAnchor],
-      [_bottomToolbarBackground.bottomAnchor
-          constraintEqualToAnchor:view.bottomAnchor],
-    ]];
+    // `_bottomToolbarBackground` is instantiated on iOS 26+ and on pre-iOS 26
+    // when ChromeNextIA is enabled.
+    if (_bottomToolbarBackground && !_bottomToolbarBackground.superview) {
+      [view insertSubview:_bottomToolbarBackground belowSubview:bottomToolbar];
+      [NSLayoutConstraint activateConstraints:@[
+        [_bottomToolbarBackground.leadingAnchor
+            constraintEqualToAnchor:view.leadingAnchor],
+        [_bottomToolbarBackground.trailingAnchor
+            constraintEqualToAnchor:view.trailingAnchor],
+        [_bottomToolbarBackground.topAnchor
+            constraintEqualToAnchor:bottomToolbar.topAnchor],
+        [_bottomToolbarBackground.bottomAnchor
+            constraintEqualToAnchor:view.bottomAnchor],
+      ]];
+    }
 
   } else {
     [_topToolbarBackground removeFromSuperview];
@@ -968,9 +1067,6 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
     [self.pinnedTabsViewController pinnedTabsAvailable:pinnedTabsAvailable];
   }
   [self updateToolbarsAppearance];
-  // Make sure the current page becomes the first responder, so that it can
-  // register and handle key commands.
-  [self.currentPageViewController becomeFirstResponder];
   [self.delegate tabGridViewController:self didChangeCurrentPage:currentPage];
   } // End Vivaldi
 }
@@ -1255,7 +1351,7 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   [self.layoutGuideCenter referenceView:bottomToolbar
                               underName:kTabGridBottomToolbarGuide];
 
-  if (@available(iOS 26, *)) {
+  if ([self shouldCreateBottomBackground]) {
     _bottomToolbarBackground = [[TabGridToolbarBackgroundView alloc]
         initWithPosition:TabGridToolbarBackgroundPosition::kBottom];
     _bottomToolbarBackground.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1484,16 +1580,23 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
       break;
     // End Vivaldi
   }
-  if (@available(iOS 26, *)) {
+  // Update modern background views when attached to the view hierarchy,
+  // otherwise fall back to legacy discrete edge state updates on the toolbars
+  // (e.g. on iPad / non-compact layout where the background views are
+  // detached).
+  if (_topToolbarBackground && _topToolbarBackground.superview) {
     _topToolbarBackground.remainingScrollDistance = remainingScrollDistanceTop;
+  } else {
+    [self.topToolbar
+        setScrollViewScrolledToEdge:remainingScrollDistanceTop <= 0];
+  }
+  if (_bottomToolbarBackground && _bottomToolbarBackground.superview) {
     _bottomToolbarBackground.remainingScrollDistance =
         remainingScrollDistanceBottom;
-    return;
+  } else {
+    [self.bottomToolbar
+        setScrollViewScrolledToEdge:remainingScrollDistanceBottom <= 0];
   }
-
-  [self.topToolbar setScrollViewScrolledToEdge:remainingScrollDistanceTop <= 0];
-  [self.bottomToolbar
-      setScrollViewScrolledToEdge:remainingScrollDistanceBottom <= 0];
 }
 
 - (void)reportTabSelectionTime {
@@ -1573,96 +1676,6 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
 // Quit search mode.
 - (void)quitSearchMode {
   [self.mutator quitSearchMode];
-}
-
-// Optionally presents a full screen IPH that instructs the user to right swipe
-// to view the incognito tab grid. If the delegate determines that the user
-// supposed to see this tip, and the IPH fits on the current screen both
-// contextually and visually, then it initializes `swipeToIncognitoIPH` and
-// presents a GestureInProductHelpView. Otherwise, it keeps
-// `swipeToIncognitoIPH` to `nil` and no gestural tip is shown.
-- (void)maybeShowSwipeToIncognitoIPH {
-  // Return if the regular tabs are visible.
-  if (!self.viewVisible || self.currentPage != TabGridPageRegularTabs) {
-    return;
-  }
-  // Check whether the user should see the IPH.
-  if (![self.delegate tabGridIsUserEligibleForSwipeToIncognitoIPH]) {
-    return;
-  }
-  // Return if the IPH has already been presented.
-  if (self.swipeToIncognitoIPH) {
-    return;
-  }
-
-  // Create the view.
-  UIView* regularGridView = self.regularTabsViewController.view;
-  CGSize expectedSize = CGSize();
-  CGFloat expectedHeight =
-      regularGridView.frame.size.height - self.topToolbar.bounds.size.height;
-  expectedHeight -=
-      self.view.window.windowScene.statusBarManager.statusBarFrame.size.height;
-  if ([self shouldUseCompactLayout]) {
-    expectedHeight -= self.bottomToolbar.bounds.size.height;
-  }
-  expectedSize.height = expectedHeight;
-  CGFloat safeAreaInsetForArrowDirection =
-      UseRTLLayout() ? regularGridView.safeAreaInsets.right
-                     : regularGridView.safeAreaInsets.left;
-  expectedSize.width =
-      regularGridView.frame.size.width - safeAreaInsetForArrowDirection;
-
-  int stringID = IDS_IOS_SWIPE_RIGHT_TO_INCOGNITO_IPH;
-  int voiceOverAnnouncementStringID =
-      IDS_IOS_SWIPE_RIGHT_TO_INCOGNITO_IPH_VOICEOVER;
-  UISwipeGestureRecognizerDirection swipeDirection =
-      UISwipeGestureRecognizerDirectionRight;
-  if (UseRTLLayout()) {
-    stringID = IDS_IOS_SWIPE_LEFT_TO_INCOGNITO_IPH;
-    voiceOverAnnouncementStringID =
-        IDS_IOS_SWIPE_LEFT_TO_INCOGNITO_IPH_VOICEOVER;
-    swipeDirection = UISwipeGestureRecognizerDirectionLeft;
-  }
-  GestureInProductHelpView* gestureIPHView = [[GestureInProductHelpView alloc]
-               initWithText:l10n_util::GetNSString(stringID)
-         bubbleBoundingSize:expectedSize
-             swipeDirection:swipeDirection
-      voiceOverAnnouncement:l10n_util::GetNSString(
-                                voiceOverAnnouncementStringID)];
-  [gestureIPHView setTranslatesAutoresizingMaskIntoConstraints:NO];
-
-  // Return if the view does NOT fit in the regular tab grid.
-  CGSize smallestPossibleSizeOfIPH = [gestureIPHView
-      systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
-  if (smallestPossibleSizeOfIPH.width > expectedSize.width ||
-      smallestPossibleSizeOfIPH.height > expectedSize.height) {
-    return;
-  }
-  if (![self.delegate tabGridShouldPresentSwipeToIncognitoIPH]) {
-    return;
-  }
-  gestureIPHView.delegate = self;
-  self.swipeToIncognitoIPH = gestureIPHView;
-  [self.view addSubview:self.swipeToIncognitoIPH];
-  self.swipeToIncognitoIPHBottomConstraint = [gestureIPHView.bottomAnchor
-      constraintEqualToAnchor:[self shouldUseCompactLayout]
-                                  ? self.bottomToolbar.topAnchor
-                                  : regularGridView.bottomAnchor];
-  [NSLayoutConstraint activateConstraints:@[
-    [gestureIPHView.leadingAnchor
-        constraintEqualToAnchor:regularGridView.leadingAnchor],
-    [gestureIPHView.trailingAnchor
-        constraintEqualToAnchor:regularGridView.trailingAnchor],
-    [gestureIPHView.topAnchor
-        constraintEqualToAnchor:self.topToolbar.bottomAnchor],
-    self.swipeToIncognitoIPHBottomConstraint
-  ]];
-  if (IsPageActionMenuEnabled()) {
-    [self.geminiHandler
-        hideFloatyIfInvokedAnimated:NO
-                         fromSource:gemini::FloatyUpdateSource::GestureIph];
-  }
-  [self.swipeToIncognitoIPH startAnimation];
 }
 
 // Called when a drag will begin.
@@ -1828,6 +1841,14 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   inset.left = self.scrollView.safeAreaInsets.left;
   inset.right = self.scrollView.safeAreaInsets.right;
   inset.top += self.scrollView.safeAreaInsets.top;
+
+  if (IsChromeNextIaEnabled()) {
+    if (self.layoutState.appBarPosition == AppBarPosition::kRight) {
+      inset.right += AppBarHeightLandscape();
+    } else if (self.layoutState.appBarPosition == AppBarPosition::kLeft) {
+      inset.left += AppBarHeightLandscape();
+    }
+  }
 
   return inset;
 }
@@ -2308,33 +2329,49 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   return YES;
 }
 
-- (UIResponder*)nextResponder {
-  UIResponder* nextResponder = [super nextResponder];
-  if (self.viewVisible) {
-    // Add toolbars to the responder chain.
-    // TODO(crbug.com/40273478): Transform toolbars in view controller directly
-    // have it in the chain by default instead of adding it manually.
-    [self.bottomToolbar respondBeforeResponder:nextResponder];
-    [self.topToolbar respondBeforeResponder:self.bottomToolbar];
-    return self.topToolbar;
-  } else {
-    return nextResponder;
+- (NSArray<UIKeyCommand*>*)keyCommands {
+  // As they are siblings, expose key commands of child toolbars (topToolbar and
+  // bottomToolbar) along with TabGrid key commands.
+  if (!self.tabGridState.tabGridVisible) {
+    return nil;
   }
+  NSMutableArray<UIKeyCommand*>* commands = [NSMutableArray array];
+  if (self.topToolbar.keyCommands) {
+    [commands addObjectsFromArray:self.topToolbar.keyCommands];
+  }
+  if (self.bottomToolbar.keyCommands) {
+    [commands addObjectsFromArray:self.bottomToolbar.keyCommands];
+  }
+  [commands addObject:UIKeyCommand.cr_openNewRegularTab];
+  [commands addObjectsFromArray:[super keyCommands]];
+  return commands;
 }
 
-- (NSArray<UIKeyCommand*>*)keyCommands {
-  // On iOS 15+, key commands visible in the app's menu are created in
-  // MenuBuilder. Return the key commands that are not already present in the
-  // menu.
-  return @[
-    UIKeyCommand.cr_openNewRegularTab,
-  ];
+- (id)targetForAction:(SEL)action withSender:(id)sender {
+  if ([self.topToolbar canPerformAction:action withSender:sender]) {
+    return self.topToolbar;
+  }
+  if ([self.bottomToolbar canPerformAction:action withSender:sender]) {
+    return self.bottomToolbar;
+  }
+  if ([self canPerformAction:action withSender:sender]) {
+    return self;
+  }
+  return nil;
 }
 
 - (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
-  if (self.presentedViewController) {
+  if (self.presentedViewController || !self.tabGridState.tabGridVisible) {
     return NO;
   }
+
+  if ([self.topToolbar canPerformAction:action withSender:sender]) {
+    return YES;
+  }
+  if ([self.bottomToolbar canPerformAction:action withSender:sender]) {
+    return YES;
+  }
+
   if (sel_isEqual(action, @selector(keyCommand_closeTab))) {
     return [self canPerformCloseTab];
   }
@@ -2601,13 +2638,14 @@ NSUInteger GetPageIndexFromPage(TabGridPage page) {
   }
 }
 
-#pragma mark - LayoutStateObserver
+#pragma mark - SceneLayoutStateObserver
 
-- (void)layoutState:(LayoutState*)layoutState
+- (void)layoutState:(SceneLayoutState*)layoutState
     didChangeAppBarPosition:(AppBarPosition)appBarPosition {
   if (IsPinnedTabsEnabled()) {
     [self updatePinnedTabsViewControllerConstraints];
   }
+  [self setInsetForGridViews];
 }
 
 - (id<UIContextMenuInteractionAnimating>)activeContextMenuAnimator {

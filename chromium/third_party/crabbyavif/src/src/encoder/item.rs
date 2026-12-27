@@ -67,6 +67,8 @@ impl Item {
     pub(crate) fn is_metadata(&self) -> bool {
         match self.item_type.as_str() {
             "av01" => false,
+            #[cfg(feature = "avm")]
+            "av02" => false,
             "hvc1" => false, // Should not happen.
             #[cfg(feature = "jpegxl")]
             "hxlI" => false,
@@ -280,33 +282,19 @@ impl Item {
         config: &Av2CodecConfiguration,
         stream: &mut OStream,
     ) -> AvifResult<()> {
-        // TODO: b/437292541 - Match AV2-ISOBMFF once finalized.
-        // unsigned int (1) marker = 1;
-        stream.write_bits(1, 1)?;
-        // unsigned int (7) version = 1;
-        stream.write_bits(1, 7)?;
-        // unsigned int(3) seq_profile;
-        stream.write_bits(config.seq_profile.into(), 3)?;
-        // unsigned int(5) seq_level_idx_0;
-        stream.write_bits(config.seq_level_idx0.into(), 5)?;
-        // unsigned int(1) seq_tier_0;
-        stream.write_bits(config.seq_tier_0.into(), 1)?;
-        // unsigned int(2) bitdepth_idx;
-        stream.write_bits(config.bitdepth_idx.into(), 2)?;
-        // unsigned int(1) monochrome;
-        stream.write_bool(config.monochrome)?;
-        // unsigned int(1) chroma_subsampling_x;
-        stream.write_bits(config.chroma_subsampling_x.into(), 1)?;
-        // unsigned int(1) chroma_subsampling_y;
-        stream.write_bits(config.chroma_subsampling_y.into(), 1)?;
-        // unsigned int(3) chroma_sample_position;
-        stream.write_bits(config.chroma_sample_position as u32, 3)?;
-        // unsigned int (2) reserved = 0;
-        stream.write_bits(0, 2)?;
-        // unsigned int (1) initial_presentation_delay_present;
-        stream.write_bits(0, 1)?;
-        // unsigned int (4) reserved = 0;
-        stream.write_bits(0, 4)?;
+        if !(1..=256).contains(&config.config_obus_count) {
+            return AvifError::unknown_error("Bad config_obus_count");
+        }
+
+        // https://aomediacodec.github.io/av2-isobmff/pr/40/index.html#av2c
+        // unsigned int(8) reserved1 = 0;
+        stream.write_u8(0)?;
+        // unsigned int(8) config_obus_count_minus1;
+        stream.write_u8((config.config_obus_count - 1) as u8)?;
+        // for (i = 0; i < config_obus_count_minus1 + 1; ++i) {
+        //   unsigned int(8) config_obu[];
+        // }
+        stream.write_slice(&config.config_obus)?;
         Ok(())
     }
 
@@ -321,8 +309,8 @@ impl Item {
     fn write_a1lx(&mut self, stream: &mut OStream) -> AvifResult<()> {
         let layer_sizes: Vec<_> = self.samples[0..self.extra_layer_count as usize]
             .iter()
-            .map(|x| x.data.len())
-            .collect();
+            .map(|x| x.sample_data().len())
+            .try_collect()?;
         let has_large_size = layer_sizes.iter().any(|x| *x > 0xffff);
         stream.start_box("a1lx")?;
         // unsigned int(7) reserved = 0;
@@ -436,22 +424,22 @@ impl Item {
         metadata: &Image,
     ) -> AvifResult<()> {
         if let Some(clap) = metadata.clap {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_clap(streams.last_mut().unwrap(), &clap)?;
             self.associations
-                .push((u8_from_usize(streams.len())?, true));
+                .try_push((u8_from_usize(streams.len())?, true))?;
         }
         if let Some(angle) = metadata.irot_angle {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_irot(streams.last_mut().unwrap(), angle)?;
             self.associations
-                .push((u8_from_usize(streams.len())?, true));
+                .try_push((u8_from_usize(streams.len())?, true))?;
         }
         if let Some(axis) = metadata.imir_axis {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_imir(streams.last_mut().unwrap(), axis)?;
             self.associations
-                .push((u8_from_usize(streams.len())?, true));
+                .try_push((u8_from_usize(streams.len())?, true))?;
         }
         Ok(())
     }
@@ -468,13 +456,13 @@ impl Item {
             return Ok(());
         }
 
-        streams.push(OStream::default());
+        streams.try_push(OStream::default())?;
         self.write_ispe(streams.last_mut().unwrap(), item_metadata)?;
         self.associations
-            .push((u8_from_usize(streams.len())?, false));
+            .try_push((u8_from_usize(streams.len())?, false))?;
 
         // TODO: check for is_tmap and alt_plane_depth.
-        streams.push(OStream::default());
+        streams.try_push(OStream::default())?;
         self.write_pixi(
             streams.last_mut().unwrap(),
             item_metadata,
@@ -482,24 +470,24 @@ impl Item {
             codec_supports_native_alpha_channel,
         )?;
         self.associations
-            .push((u8_from_usize(streams.len())?, false));
+            .try_push((u8_from_usize(streams.len())?, false))?;
 
         let force_write_alpi = force_write_extended_pixi; // Assumed.
         if codec_supports_native_alpha_channel
             && item_metadata.alpha_present
             && (item_metadata.alpha_premultiplied || force_write_alpi)
         {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_alpi(streams.last_mut().unwrap(), item_metadata)?;
             self.associations
-                .push((u8_from_usize(streams.len())?, false));
+                .try_push((u8_from_usize(streams.len())?, false))?;
         }
 
         if self.codec.is_some() {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_codec_config_box(streams.last_mut().unwrap())?;
             self.associations
-                .push((u8_from_usize(streams.len())?, true));
+                .try_push((u8_from_usize(streams.len())?, true))?;
         }
 
         match self.category {
@@ -509,45 +497,45 @@ impl Item {
                 // Category::Color.
                 // Note a derived 'grid' or 'sato' item can have any category.
                 if !item_metadata.icc.is_empty() {
-                    streams.push(OStream::default());
+                    streams.try_push(OStream::default())?;
                     self.write_icc(streams.last_mut().unwrap(), item_metadata)?;
                     self.associations
-                        .push((u8_from_usize(streams.len())?, false));
+                        .try_push((u8_from_usize(streams.len())?, false))?;
                 }
-                streams.push(OStream::default());
+                streams.try_push(OStream::default())?;
                 self.write_nclx(streams.last_mut().unwrap(), item_metadata)?;
                 self.associations
-                    .push((u8_from_usize(streams.len())?, false));
+                    .try_push((u8_from_usize(streams.len())?, false))?;
                 if let Some(pasp) = item_metadata.pasp {
-                    streams.push(OStream::default());
+                    streams.try_push(OStream::default())?;
                     self.write_pasp(streams.last_mut().unwrap(), &pasp)?;
                     self.associations
-                        .push((u8_from_usize(streams.len())?, false));
+                        .try_push((u8_from_usize(streams.len())?, false))?;
                 }
                 // HDR properties.
                 if let Some(clli) = item_metadata.clli {
-                    streams.push(OStream::default());
+                    streams.try_push(OStream::default())?;
                     self.write_clli(streams.last_mut().unwrap(), &clli)?;
                     self.associations
-                        .push((u8_from_usize(streams.len())?, false));
+                        .try_push((u8_from_usize(streams.len())?, false))?;
                 }
             }
             Category::Alpha => {
-                streams.push(OStream::default());
+                streams.try_push(OStream::default())?;
                 self.write_auxC(streams.last_mut().unwrap())?;
                 self.associations
-                    .push((u8_from_usize(streams.len())?, false));
+                    .try_push((u8_from_usize(streams.len())?, false))?;
             }
             Category::Gainmap => {
-                streams.push(OStream::default());
+                streams.try_push(OStream::default())?;
                 self.write_nclx(streams.last_mut().unwrap(), item_metadata)?;
                 self.associations
-                    .push((u8_from_usize(streams.len())?, false));
+                    .try_push((u8_from_usize(streams.len())?, false))?;
                 if let Some(pasp) = image_metadata.pasp {
-                    streams.push(OStream::default());
+                    streams.try_push(OStream::default())?;
                     self.write_pasp(streams.last_mut().unwrap(), &pasp)?;
                     self.associations
-                        .push((u8_from_usize(streams.len())?, false));
+                        .try_push((u8_from_usize(streams.len())?, false))?;
                 }
                 if item_metadata.pasp.is_some() {
                     return AvifError::unknown_error(
@@ -557,10 +545,10 @@ impl Item {
             }
         }
         if self.extra_layer_count > 0 {
-            streams.push(OStream::default());
+            streams.try_push(OStream::default())?;
             self.write_a1lx(streams.last_mut().unwrap())?;
             self.associations
-                .push((u8_from_usize(streams.len())?, false));
+                .try_push((u8_from_usize(streams.len())?, false))?;
             // We don't write 'lsel' property since many decoders do not support it and will reject
             // the image, see https://github.com/AOMediaCodec/libavif/pull/2429
         }
@@ -807,7 +795,7 @@ impl Item {
                 if *duration == current {
                     current_count += 1;
                 } else {
-                    stts.push((current, current_count));
+                    stts.try_push((current, current_count))?;
                     current_value = Some(*duration);
                     current_count = 1;
                 }
@@ -817,7 +805,7 @@ impl Item {
             }
         }
         if let Some(current) = current_value {
-            stts.push((current, current_count));
+            stts.try_push((current, current_count))?;
         }
 
         stream.start_full_box("stts", (0, 0))?;
@@ -853,7 +841,7 @@ impl Item {
         stream.write_u32(u32_from_usize(self.samples.len())?)?;
         for sample in &self.samples {
             // unsigned int(32) entry_size;
-            stream.write_u32(u32_from_usize(sample.data.len())?)?;
+            stream.write_u32(u32_from_usize(sample.sample_data().len())?)?;
         }
         stream.finish_box()
     }
@@ -863,7 +851,7 @@ impl Item {
         // unsigned int(32) entry_count;
         stream.write_u32(1)?;
         // unsigned int(32) chunk_offset;
-        self.mdat_offset_locations.push(stream.offset());
+        self.mdat_offset_locations.try_push(stream.offset())?;
         stream.write_u32(0)?;
         stream.finish_box()
     }

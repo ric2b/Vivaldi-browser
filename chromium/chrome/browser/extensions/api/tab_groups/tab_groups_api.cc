@@ -25,6 +25,7 @@
 #include "chrome/common/extensions/api/tabs.h"
 #include "chrome/common/extensions/api/windows.h"
 #include "chrome/common/extensions/extension_constants.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tab_groups/tab_group_color.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tab_groups/tab_group_visual_data.h"
@@ -37,6 +38,20 @@
 #include "chrome/browser/ui/android/tab_model/tab_model_list.h"
 #include "chrome/browser/ui/android/tab_model/tab_model_observer.h"
 #endif  // BUILDFLAG(IS_ANDROID)
+
+// Vivaldi BEGIN
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "extensions/api/tabs_private/tabs_motion_helper.h"
+#include "extensions/api/tabs_private/tabs_private_api_helper.h"
+#include "extensions/ext_data/stack_group_mapping.h"
+#endif
+
+#include "app/vivaldi_apptools.h"
+#include "base/logging.h"
+#include "base/strings/string_number_conversions.h"
+#include "browser/related_tab_strip_helper.h"
+#include "extensions/common/error_utils.h"
+// Vivaldi END
 
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
@@ -98,6 +113,25 @@ ExtensionFunction::ResponseAction TabGroupsGetFunction::Run() {
 
   EXTENSION_FUNCTION_VALIDATE(params);
   int group_id = params->group_id;
+
+// NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    constexpr char kGroupNotFoundError[] = "No group with id: *.";
+    auto* mapper = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+        browser_context());
+    mapper->CollectGarbage();
+    auto group_info = mapper->GetGroupInfo(group_id);
+    if (group_info && mapper->IsValidGroupId(group_id)) {
+      return RespondNow(ArgumentList(api::tab_groups::Get::Results::Create(
+          ExtensionTabUtil::CreateTabGroupObject(group_info->GetId(),
+                                                 group_info->ToVisualData()))));
+    }
+    std::string error = ErrorUtils::FormatErrorMessage(
+        kGroupNotFoundError, base::NumberToString(group_id));
+    return RespondNow(Error(std::move(error)));
+  }
+#endif
 
   tab_groups::TabGroupId id = tab_groups::TabGroupId::CreateEmpty();
   tab_groups::TabGroupVisualData visual_data;
@@ -175,8 +209,24 @@ ExtensionFunction::ResponseAction TabGroupsQueryFunction::Run() {
         }
 
         for (const tab_groups::TabGroupId& id : tab_list->ListTabGroups()) {
-          std::optional<tab_groups::TabGroupVisualData> visual_data =
-              tab_list->GetTabGroupVisualData(id);
+          std::optional<tab_groups::TabGroupVisualData> visual_data;
+      // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+          if (::vivaldi::UseVivaldiStackMapping()) {
+            auto* mapper =
+                ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+                    browser_context());
+            auto group_info = mapper->GetGroupInfo(id);
+            if (group_info) {
+              visual_data = group_info->ToVisualData();
+            }
+          } else
+#endif
+          { // vivaldi
+            // Original chromium code.
+            visual_data = tab_list->GetTabGroupVisualData(id);
+          } // vivaldi
+
           if (!visual_data) {
             continue;
           }
@@ -221,6 +271,58 @@ ExtensionFunction::ResponseAction TabGroupsUpdateFunction::Run() {
   EXTENSION_FUNCTION_VALIDATE(params);
 
   int group_id = params->group_id;
+
+  // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    using ::vivaldi::TabGroupInfo;
+    using ::vivaldi::TabGroupProperty;
+
+    auto* mapper = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+        browser_context());
+    std::optional<std::string> stack_id = mapper->GetStackId(group_id);
+
+    if (!stack_id) {
+      return RespondNow(Error(std::move("group not found")));
+    }
+
+    std::optional<TabGroupInfo> info = mapper->GetGroupInfo(group_id);
+
+    TabGroupProperty group_property;
+    if (info) {
+      group_property = info->property;
+    }
+
+    if (params->update_properties.color != api::tab_groups::Color::kNone) {
+      auto color_id =
+          ExtensionTabUtil::ColorToColorId(params->update_properties.color);
+      group_property.SetColor(color_id);
+    }
+
+    if (params->update_properties.title) {
+      group_property.SetTitle(*params->update_properties.title);
+    }
+
+    if (params->update_properties.collapsed) {
+      group_property.SetExpanded(!*params->update_properties.collapsed);
+    }
+
+    mapper->UpdateGroupProperty(*stack_id, group_property);
+    info = mapper->GetGroupInfo(group_id);
+    DCHECK(info);
+    if (!info) {
+      // The stack exists in the mapper, but there is no stack info there.
+      // Something is terribly wrong. However, CHECK/crash would be too strong
+      // here.
+      LOG(ERROR) << "something is wrong with vivaldi stack id: " << *stack_id;
+      return RespondNow(Error(std::move("vivaldi stack fatal error")));
+    }
+    return RespondNow(ArgumentList(api::tab_groups::Get::Results::Create(
+        ExtensionTabUtil::CreateTabGroupObject(info->GetId(),
+                                               info->ToVisualData()))));
+  }
+#endif
+
   WindowController* window = nullptr;
   tab_groups::TabGroupId id = tab_groups::TabGroupId::CreateEmpty();
   tab_groups::TabGroupVisualData visual_data;
@@ -356,6 +458,49 @@ bool TabGroupsMoveFunction::MoveGroup(int group_id,
                                       tab_groups::TabGroupId* group,
                                       bool* cross_window,
                                       std::string* error) {
+  // NOTE(ondrej@vivaldi.com): VB-131507
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (::vivaldi::UseVivaldiStackMapping()) {
+    using ::vivaldi::TabsMotionHelper;
+
+    ::vivaldi::related_tabs::VivaldiSanitizerGuard sanitizer_guard;
+    sanitizer_guard.InsertAll();
+
+    ::vivaldi::TabsMotionHelper::LocalParams motion_params;
+    auto* mapper = ::vivaldi::StackGroupMapperFactory::GetForBrowserContext(
+        browser_context());
+    std::optional<std::string> stack_id = mapper->GetStackId(group_id);
+
+    auto group_info = mapper->GetGroupInfo(group_id);
+    if (!stack_id || !group_info) {
+      *error = "group does not exist";
+      return false;
+    }
+
+    motion_params.window_id = window_id;
+    motion_params.tab_ext_ids.push_back(*stack_id);
+    motion_params.target = ::vivaldi::TabIndex(new_index);
+
+    auto helper_or_error = TabsMotionHelper::Create(motion_params);
+    if (!helper_or_error.has_value()) {
+      *error = helper_or_error.error().error_message;
+      return false;
+    }
+
+    auto& helper = helper_or_error.value();
+    for (auto move : helper->GetMoves()) {
+      if (!::extensions::VivaldiMoveTab(move.id, move.insert_index,
+                                        helper->GetWindowId(), this, error)) {
+        *error = "can't move the tabs";
+        return false;
+      }
+    }
+
+    *group = group_info->GetId();
+    return true;
+  }
+#endif
+
   WindowController* source_window = nullptr;
   tab_groups::TabGroupVisualData visual_data;
   if (!ExtensionTabUtil::GetGroupById(
@@ -405,8 +550,9 @@ bool TabGroupsMoveFunction::MoveGroup(int group_id,
       return false;
     }
 
-    // TODO(crbug.com/40638654): Rather than calling is_type_normal(), should
-    // this call SupportsWindowFeature(Browser::kFeatureTabstrip)?
+    // TODO(crbug.com/40638654): Rather than calling GetType() ==
+    // BrowserWindowInterface::Type::TYPE_NORMAL, should this call
+    // SupportsWindowFeature(Browser::kFeatureTabstrip)?
     if (target_browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
       *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError;
       return false;

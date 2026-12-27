@@ -13,7 +13,6 @@ import android.os.Environment;
 import android.provider.MediaStore;
 
 import androidx.annotation.IntDef;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -21,7 +20,6 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
-import org.robolectric.annotation.Config;
 import org.robolectric.fakes.BaseCursor;
 
 import org.chromium.base.ThreadUtils;
@@ -40,7 +38,6 @@ import java.util.List;
 
 /** Tests for {@link FileEnumWorkerTaskTest}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumeratedCallback {
     // The Fields the test Cursor represents.
     @IntDef({Fields.ID, Fields.MIME_TYPE, Fields.DATE_ADDED})
@@ -197,7 +194,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
      * calls the {@link ContentResolver} back with the right parameters.
      */
     @Test
-    @SmallTest
     public void testCursorCreation() throws Exception {
         ContentResolver contentResolver = Mockito.mock(ContentResolver.class);
         List<String> mimeTypes = Collections.singletonList("");
@@ -253,7 +249,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testNoMimeTypes() throws Exception {
         List<String> mimeTypes = Collections.singletonList("");
         TestFileEnumWorkerTask task =
@@ -285,7 +280,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testNoCameraTile() throws Exception {
         List<String> mimeTypes = Collections.singletonList("");
         TestFileEnumWorkerTask task =
@@ -313,7 +307,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testNoBrowseTile() throws Exception {
         List<String> mimeTypes = Collections.singletonList("");
         TestFileEnumWorkerTask task =
@@ -341,7 +334,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testImagesOnly() throws Exception {
         List<String> mimeTypes = Collections.singletonList("image/*");
         TestFileEnumWorkerTask task =
@@ -383,7 +375,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testVideoOnly() throws Exception {
         // Try with just video files (plus camera and gallery tiles).
         List<String> mimeTypes = Collections.singletonList("video/*");
@@ -426,7 +417,6 @@ public class FileEnumWorkerTaskTest implements FileEnumWorkerTask.FilesEnumerate
     }
 
     @Test
-    @SmallTest
     public void testImagesAndVideos() throws Exception {
         List<String> mimeTypes = Arrays.asList("image/*", "video/*");
         TestFileEnumWorkerTask task =

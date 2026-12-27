@@ -9,7 +9,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -117,7 +116,7 @@ public class TabReparentingDelegateUnitTest {
         ReparentingTabsTask.setReparentingTabsTaskForTesting(mReparentingTabsTask);
         when(mReparentingTabsTask.begin(any(), any(), any(), any())).thenReturn(true);
         ReparentingTabGroupTask.setReparentingTabGroupTaskForTesting(mReparentingTabGroupTask);
-        doNothing().when(mReparentingTabGroupTask).begin(any(), any());
+        when(mReparentingTabGroupTask.begin(any(), any())).thenReturn(true);
 
         MultiWindowUtils.setActivityByWindowIdForTesting(SOURCE_WINDOW_ID, mCurrentActivity);
         when(mTab1.getContext()).thenReturn(mCurrentActivity);
@@ -248,6 +247,20 @@ public class TabReparentingDelegateUnitTest {
         // Verify.
         assertFalse(result);
         verify(mReparentingTabsTask).begin(eq(mCurrentActivity), any(), eq(null), eq(null));
+        verify(mTab1).destroy();
+    }
+
+    @Test
+    public void testReparentTabsToExistingWindow_emptyTabs() {
+        mDelegate.reparentTabsToExistingWindow(
+                mDestActivity,
+                new ArrayList<>(),
+                /* destTabIndex= */ 0,
+                /* destGroupTabId= */ Tab.INVALID_TAB_ID,
+                /* bringToFront= */ true);
+
+        verify(mDestActivity, never()).onNewIntent(any());
+        verify(mReparentingTabsTask, never()).setupIntent(any(), any());
     }
 
     @Test
@@ -322,6 +335,54 @@ public class TabReparentingDelegateUnitTest {
                                 /* destTabIndex= */ 2,
                                 /* destGroupTabId= */ 3,
                                 /* bringToFront= */ true));
+    }
+
+    @Test
+    public void testReparentTabsToExistingWindow_targetActivityFinishingOrDestroyed() {
+        when(mDestActivity.isActivityFinishingOrDestroyed()).thenReturn(true);
+        List<Tab> tabs = List.of(mTab1, mTab2);
+
+        mDelegate.reparentTabsToExistingWindow(
+                mDestActivity,
+                tabs,
+                /* destTabIndex= */ 0,
+                /* destGroupTabId= */ Tab.INVALID_TAB_ID,
+                /* bringToFront= */ true);
+
+        verify(mDestActivity, never()).onNewIntent(any());
+        verify(mReparentingTabsTask, never()).setupIntent(any(), any());
+    }
+
+    @Test
+    public void testReparentTabGroupToExistingWindow_targetActivityFinishingOrDestroyed() {
+        when(mDestActivity.isActivityFinishingOrDestroyed()).thenReturn(true);
+        TabGroupMetadata tabGroupMetadata = getTestTabGroupMetadata(/* isGroupShared= */ false);
+
+        mDelegate.reparentTabGroupToExistingWindow(
+                mDestActivity, tabGroupMetadata, /* destTabIndex= */ 3, /* bringToFront= */ true);
+
+        verify(mDestActivity, never()).onNewIntent(any());
+        verify(mReparentingTabGroupTask, never()).setupIntent(any(), any());
+        verify(mTabPersistentStore, never()).pauseSaveTabList();
+    }
+
+    @Test
+    public void testReparentTabGroupToExistingWindow_targetActivityDestroyedDuringAsyncSave() {
+        TabGroupMetadata tabGroupMetadata = getTestTabGroupMetadata(/* isGroupShared= */ true);
+
+        mDelegate.reparentTabGroupToExistingWindow(
+                mDestActivity, tabGroupMetadata, /* destTabIndex= */ 3, /* bringToFront= */ true);
+
+        verify(mTabGroupSyncService).setLocalObservationMode(/* observeLocalChanges= */ false);
+        verify(mTabPersistentStore).resumeSaveTabList(mOnSaveTabListRunnableCaptor.capture());
+
+        // Target activity is destroyed before resumeSaveTabList callback executes.
+        when(mDestActivity.isActivityFinishingOrDestroyed()).thenReturn(true);
+        mOnSaveTabListRunnableCaptor.getValue().run();
+
+        // onNewIntent is NOT called, but sync service observation is resumed.
+        verify(mDestActivity, never()).onNewIntent(any());
+        verify(mTabGroupSyncService).setLocalObservationMode(/* observeLocalChanges= */ true);
     }
 
     @Test

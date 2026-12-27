@@ -2,18 +2,14 @@
 
 #include "browser/removed_partners_tracker.h"
 
-#include <numeric>
-
-#include "base/strings/string_split.h"
-#include "base/strings/string_util.h"
+#include "base/functional/bind.h"
 #include "base/task/sequenced_task_runner.h"
-#include "base/values.h"
 #include "browser/vivaldi_default_bookmarks.h"
-#include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/bookmarks/vivaldi_bookmark_kit.h"
 #include "components/bookmarks/vivaldi_partners.h"
 #include "components/prefs/pref_service.h"
+#include "prefs/vivaldi_pref_names.h"
 #include "vivaldi/prefs/vivaldi_gen_prefs.h"
 
 namespace vivaldi_partners {
@@ -82,6 +78,20 @@ RemovedPartnersTracker::~RemovedPartnersTracker() {
   model_->RemoveObserver(this);
 }
 
+void RemovedPartnersTracker::BookmarkNodeAdded(
+    const bookmarks::BookmarkNode* parent,
+    size_t index,
+    bool added_by_user) {
+  if (vivaldi_bookmark_kit::ScopedBookmarkUpdateActive::IsActive()) {
+    return;
+  }
+  const bookmarks::BookmarkNode* node = parent->children()[index].get();
+  if (vivaldi_bookmark_kit::GetPartner(node).is_valid() &&
+      !prefs_->GetBoolean(vivaldiprefs::kPolicyEnableDefaultBookmarks)) {
+    ScheduleBlockedPartnersRemoval();
+  }
+}
+
 void RemovedPartnersTracker::BookmarkNodeChanged(
     const bookmarks::BookmarkNode* node) {
   TrackRemovals(node, false);
@@ -98,7 +108,7 @@ void RemovedPartnersTracker::OnWillRemoveBookmarks(
 void RemovedPartnersTracker::OnWillChangeBookmarkMetaInfo(
     const bookmarks::BookmarkNode* node) {
   // No need to filter on upgrade
-  if (!vivaldi_default_bookmarks::g_bookmark_update_active) {
+  if (!vivaldi_bookmark_kit::ScopedBookmarkUpdateActive::IsActive()) {
     change_filter_ = std::make_unique<MetaInfoChangeFilter>(node);
   }
 }
@@ -112,13 +122,7 @@ void RemovedPartnersTracker::BookmarkMetaInfoChanged(
 }
 
 void RemovedPartnersTracker::BookmarkModelLoaded(bool ids_reassigned) {
-  const base::ListValue& deleted_partners =
-      prefs_->GetList(vivaldiprefs::kBookmarksDeletedPartners);
-  bool upgraded_old_id;
-  removed_partners_ = vivaldi_default_bookmarks::ReadRemovedPartners(
-      deleted_partners, upgraded_old_id);
-  if (upgraded_old_id)
-    SaveRemovedPartners();
+  ScheduleRemovedPartnersSync();
 }
 
 void RemovedPartnersTracker::BookmarkModelBeingDeleted() {
@@ -138,10 +142,34 @@ void RemovedPartnersTracker::SaveRemovedPartners() {
 
 void RemovedPartnersTracker::TrackRemovals(const bookmarks::BookmarkNode* node,
                                            bool recursive) {
-  if (vivaldi_default_bookmarks::g_bookmark_update_active) {
+  if (vivaldi_bookmark_kit::ScopedBookmarkUpdateActive::IsActive()) {
     return;
   }
   DoTrackRemovals(node, recursive);
+  ScheduleRemovedPartnersSync();
+}
+
+void RemovedPartnersTracker::ScheduleRemovedPartnersSync() {
+  if (sync_scheduled_) {
+    return;
+  }
+  sync_scheduled_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&RemovedPartnersTracker::SyncRemovedPartners,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void RemovedPartnersTracker::SyncRemovedPartners() {
+  sync_scheduled_ = false;
+  removed_partners_.merge(
+      vivaldi_default_bookmarks::ReadRemovedPartnersFromModel(model_));
+  removed_partners_.merge(
+      vivaldi_default_bookmarks::ReadRemovedPartnersFromPref(prefs_));
+  vivaldi_default_bookmarks::SyncRemovedPartnersToModel(model_,
+                                                        removed_partners_);
+  // TODO(VB-125831): drop SaveRemovedPartners() and
+  // ReadRemovedPartnersFromPref()
+  // after most of the clients had chance to migrate.
   SaveRemovedPartners();
 }
 
@@ -158,6 +186,21 @@ void RemovedPartnersTracker::DoTrackRemovals(
       DoTrackRemovals(it.get(), true);
     }
   }
+}
+
+void RemovedPartnersTracker::ScheduleBlockedPartnersRemoval() {
+  if (blocked_partners_removal_scheduled_) {
+    return;
+  }
+  blocked_partners_removal_scheduled_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&RemovedPartnersTracker::RemoveBlockedPartners,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void RemovedPartnersTracker::RemoveBlockedPartners() {
+  blocked_partners_removal_scheduled_ = false;
+  vivaldi_default_bookmarks::RemoveAllPartnerBookmarks(model_);
 }
 
 #if !BUILDFLAG(IS_IOS)

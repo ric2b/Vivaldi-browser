@@ -58,15 +58,24 @@ chromium-metrics-reviews@google.com.
 <variants name="SkillsLoadingStage">
   <variant name="COOKIE_SYNC"
       summary="Time spent copying cookies from main profile."/>
+  <variant name="GUEST_DATA_FETCH"
+      summary="Time spent fetching initial skills data from Contrib service."/>
   <variant name="GUEST_FRAMEWORK"
       summary="Time to bootstrap the Angular framework."/>
   <variant name="GUEST_WEB_CLIENT"
       summary="Time to load and render initial skills data."/>
   <variant name="HANDSHAKE"
       summary="Time to establish postMessage connection."/>
+  <variant name="HOST_DATA_FETCH"
+      summary="Time spent fetching editor data (editor path only) and
+               provided skills over Mojo."/>
+  <variant name="HOST_LOAD"
+      summary="Time from browser open to the start of host page init."/>
   <variant name="NAVIGATION"
       summary="Time for webview to load and commit URL."/>
 </variants>
+
+<!-- LINT.ThenChange(//chrome/browser/resources/skills/v2/skills_webview_bridge_constants.ts:LoadingStage) -->
 
 <histogram name="Skills.Dialog.PromptRefinementOutcome"
     enum="SkillsPromptRefinementOutcome" expires_after="2027-02-01">
@@ -192,6 +201,18 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="Skills.Save.DerivedSource" enum="SkillsDerivedSource"
+    expires_after="2027-02-01">
+  <owner>esalma@google.com</owner>
+  <owner>austinzzr@google.com</owner>
+  <owner>cbe-productivity-eng@google.com</owner>
+  <summary>
+    Records the source of a derived skill when it is successfully saved. Emitted
+    in SkillsServiceImpl::SetAndSaveSkill when the skill is derived from an
+    Enterprise or First Party skill.
+  </summary>
+</histogram>
+
 <histogram name="Skills.Save.Result" enum="SkillsSaveResult"
     expires_after="2027-02-01">
   <owner>michelleabreo@google.com</owner>
@@ -246,7 +267,15 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<!-- LINT.ThenChange(//chrome/browser/resources/skills/v2/skills_webview_bridge_constants.ts:LoadingStage) -->
+<histogram name="Skills.Webview.WriteLatency" units="ms"
+    expires_after="2027-02-01">
+  <owner>michelleabreo@google.com</owner>
+  <owner>skills-eng@google.com</owner>
+  <summary>
+    Records the time taken for the guest Webview to successfully save/update a
+    skill over the network.
+  </summary>
+</histogram>
 
 </histograms>
 

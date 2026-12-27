@@ -4,10 +4,13 @@
 
 #include "chrome/browser/chrome_content_browser_client.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <list>
 #include <map>
 #include <memory>
 #include <string_view>
+#include <vector>
 
 #include "ash/webui/camera_app_ui/url_constants.h"
 #include "base/command_line.h"
@@ -33,13 +36,15 @@
 #include "build/build_config.h"
 #include "chrome/browser/browsing_data/chrome_browsing_data_remover_delegate.h"
 #include "chrome/browser/captive_portal/captive_portal_service_factory.h"
+#include "chrome/browser/content_settings/cookie_settings_factory.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/features.h"
-#include "chrome/browser/enterprise/reporting/prefs.h"
+#include "chrome/browser/enterprise/net/enterprise_proxy_error_service_factory.h"
+#include "chrome/browser/enterprise/net/enterprise_proxy_service_factory.h"
+#include "components/enterprise/browser/reporting/prefs.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/media/prefs/capture_device_ranking.h"
 #include "chrome/browser/search/search.h"
-#include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/startup/google_chrome_scheme_util.h"
 #include "chrome/browser/ui/ui_features.h"
@@ -59,8 +64,16 @@
 #include "components/content_settings/core/browser/cookie_settings.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
 #include "components/content_settings/core/common/pref_names.h"
+#include "components/enterprise/net/core/enterprise_proxy_error_data.h"
+#include "components/enterprise/net/core/enterprise_proxy_error_service.h"
+#include "components/enterprise/net/core/enterprise_proxy_service.h"
+#include "components/enterprise/net/core/features.h"
+#include "components/enterprise/net/core/mock_enterprise_proxy_service.h"
+#include "components/error_page/common/error_page_switches.h"
+#include "components/error_page/common/localized_error.h"
 #include "components/file_access/scoped_file_access.h"
 #include "components/file_access/test/mock_scoped_file_access_delegate.h"
+#include "components/grit/components_resources.h"
 #include "components/guest_view/buildflags/buildflags.h"
 #include "components/network_session_configurator/common/network_switches.h"
 #include "components/policy/core/common/policy_pref_names.h"
@@ -68,14 +81,15 @@
 #include "components/privacy_sandbox/privacy_sandbox_features.h"
 #include "components/search/ntp_features.h"
 #include "components/search_engines/search_engines_switches.h"
-#include "components/search_engines/template_url_service.h"
 #include "components/site_isolation/features.h"
+#include "components/site_isolation/site_isolation_policy.h"
 #include "components/variations/variations_associated_data.h"
 #include "components/version_info/version_info.h"
 #include "components/webui/chrome_urls/pref_names.h"
 #include "content/public/browser/browsing_data_filter_builder.h"
 #include "content/public/browser/browsing_data_remover.h"
 #include "content/public/browser/child_process_security_policy.h"
+#include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
@@ -84,29 +98,40 @@
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_ui_controller.h"
+#include "content/public/common/alternative_error_page_override_info.mojom.h"
+#include "content/public/common/buildflags.h"
 #include "content/public/common/child_process_id.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/mock_navigation_handle.h"
 #include "content/public/test/mock_render_process_host.h"
 #include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_web_ui.h"
 #include "content/public/test/web_contents_tester.h"
 #include "crypto/crypto_buildflags.h"
-#include "device/fido/public/features.h"
 #include "extensions/buildflags/buildflags.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "media/media_buildflags.h"
 #include "net/base/url_util.h"
+#include "net/log/net_log.h"
+#include "net/log/net_log_event_type.h"
+#include "net/log/net_log_source_type.h"
+#include "net/log/net_log_with_source.h"
+#include "net/log/test_net_log.h"
 #include "net/ssl/ssl_info.h"
 #include "net/test/cert_test_util.h"
 #include "net/test/test_data_directory.h"
 #include "pdf/buildflags.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/mojom/fetch_api.mojom-shared.h"
 #include "services/network/test/test_network_context.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/blink/public/common/loader/url_loader_throttle.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/common/switches.h"
 #include "third_party/blink/public/common/web_preferences/web_preferences.h"
@@ -115,6 +140,13 @@
 #include "url/origin.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "base/base_paths.h"
+#include "base/files/file_util.h"
+#include "base/path_service.h"
+#include "base/test/scoped_path_override.h"
+#include "base/version.h"
+#include "chrome/browser/child_module/child_module_manager.h"
+#include "chrome/browser/child_module/features.h"
 #include "chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
@@ -122,9 +154,12 @@
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/browser/web_applications/web_app_registrar.h"
 #include "chrome/browser/web_applications/web_app_utils.h"
+#include "chrome/common/child_module/child_module_helper.h"
+#include "chrome/common/chrome_constants.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
-#include "chrome/test/base/search_test_utils.h"
 #include "components/password_manager/core/common/password_manager_features.h"
+#include "content/public/browser/child_process_host.h"
 #include "media/base/picture_in_picture_events_info.h"
 #include "third_party/blink/public/mojom/installedapp/related_application.mojom.h"
 #include "ui/base/page_transition_types.h"
@@ -163,6 +198,7 @@
 #include "chrome/browser/ash/system_web_apps/test_support/test_system_web_app_manager.h"
 #include "chrome/browser/policy/system_features_disable_list_policy_handler.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
+#include "chromeos/ash/components/dbus/debug_daemon/debug_daemon_client.h"
 #include "chromeos/components/kiosk/kiosk_test_utils.h"
 #include "chromeos/components/kiosk/kiosk_utils.h"
 #include "components/user_manager/scoped_user_manager.h"
@@ -174,6 +210,7 @@
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/web_applications/web_app.h"
+#include "chrome/common/extensions/extension_constants.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "content/public/browser/storage_partition_config.h"
 #include "content/public/test/test_renderer_host.h"
@@ -187,6 +224,8 @@
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "content/public/test/test_renderer_host.h"
+#include "extensions/browser/extension_config_map.h"
+#include "extensions/browser/extension_config_map_factory.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/process_map.h"
 #include "extensions/browser/script_injection_tracker.h"
@@ -213,14 +252,27 @@ using ::testing::Return;
 
 class ChromeContentBrowserClientTest : public testing::Test {
  public:
-  ChromeContentBrowserClientTest()
 #if BUILDFLAG(IS_CHROMEOS)
+  ChromeContentBrowserClientTest()
       : test_system_web_app_manager_creator_(base::BindRepeating(
             &ChromeContentBrowserClientTest::CreateSystemWebAppManager,
-            base::Unretained(this)))
-#endif  // BUILDFLAG(IS_CHROMEOS)
-  {
+            base::Unretained(this))) {
+    if (!ash::DebugDaemonClient::Get()) {
+      ash::DebugDaemonClient::InitializeFake();
+      initialized_debug_daemon_client_ = true;
+    }
   }
+#else
+  ChromeContentBrowserClientTest() = default;
+#endif  // BUILDFLAG(IS_CHROMEOS)
+
+#if BUILDFLAG(IS_CHROMEOS)
+  ~ChromeContentBrowserClientTest() override {
+    if (initialized_debug_daemon_client_) {
+      ash::DebugDaemonClient::Shutdown();
+    }
+  }
+#endif
 
  protected:
 #if BUILDFLAG(IS_CHROMEOS)
@@ -237,6 +289,7 @@ class ChromeContentBrowserClientTest : public testing::Test {
   }
   // The custom manager creator should be constructed before `TestingProfile`.
   ash::TestSystemWebAppManagerCreator test_system_web_app_manager_creator_;
+  bool initialized_debug_daemon_client_ = false;
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
   TestingProfile* profile() { return &profile_; }
@@ -327,12 +380,10 @@ TEST_F(ChromeContentBrowserClientTest, ShouldAssignSiteForURL) {
       GURL("https://www.google.com")));
 }
 
-// BrowserWithTestWindowTest doesn't work on Android.
-#if !BUILDFLAG(IS_ANDROID)
-
 using ChromeContentBrowserClientTestWithWebContents =
     ChromeRenderViewHostTestHarness;
 
+#if !BUILDFLAG(IS_ANDROID)
 // TODO(crbug.com/40447789): Remove the need for
 // ShouldStayInParentProcessForNTP()
 //    and associated test.
@@ -495,10 +546,12 @@ TEST_F(ChromeContentBrowserClientTest, OverrideNavigationParams_FlagDisabled) {
   EXPECT_TRUE(
       ui::PageTransitionCoreTypeIs(ui::PAGE_TRANSITION_LINK, transition));
 }
+#endif  // !BUILDFLAG(IS_ANDROID)
 
 // Test that automatic beacon credentials (automatic beacons sent with cookie
 // data) are disallowed if the 3PCs are blocked.
-TEST_F(ChromeContentBrowserClientTest, AutomaticBeaconCredentials) {
+TEST_F(ChromeContentBrowserClientTestWithWebContents,
+       AutomaticBeaconCredentials) {
   ChromeContentBrowserClient client;
 
   EXPECT_TRUE(client.AreDeprecatedAutomaticBeaconCredentialsAllowed(
@@ -509,6 +562,198 @@ TEST_F(ChromeContentBrowserClientTest, AutomaticBeaconCredentials) {
   EXPECT_FALSE(client.AreDeprecatedAutomaticBeaconCredentialsAllowed(
       profile(), GURL("a.test"), url::Origin::Create(GURL("c.test"))));
 }
+
+TEST_F(ChromeContentBrowserClientTest, AllowWorkerStorageAccess) {
+  ChromeContentBrowserClient client;
+  const GURL first_party_url("https://a.test/");
+  const GURL third_party_url("https://b.test/");
+  const blink::StorageKey first_party_key =
+      blink::StorageKey::CreateFirstParty(url::Origin::Create(first_party_url));
+  const blink::StorageKey partitioned_key = blink::StorageKey::Create(
+      url::Origin::Create(third_party_url), net::SchemefulSite(first_party_url),
+      blink::mojom::AncestorChainBit::kCrossSite);
+
+  // 1. First-party context should be allowed.
+  EXPECT_TRUE(client.AllowWorkerCacheStorage(first_party_url, profile(), {},
+                                             first_party_key));
+  EXPECT_TRUE(client.AllowWorkerIndexedDB(first_party_url, profile(), {},
+                                          first_party_key));
+
+  // 2. Partitioned third-party context with default settings should be allowed.
+  EXPECT_TRUE(client.AllowWorkerCacheStorage(third_party_url, profile(), {},
+                                             partitioned_key));
+  EXPECT_TRUE(client.AllowWorkerIndexedDB(third_party_url, profile(), {},
+                                          partitioned_key));
+
+  // 3. Partitioned third-party context with 3P cookies blocked should still be
+  // allowed because partitioned storage is allowed by default.
+  profile()->GetPrefs()->SetInteger(
+      prefs::kCookieControlsMode,
+      static_cast<int>(content_settings::CookieControlsMode::kBlockThirdParty));
+  EXPECT_TRUE(client.AllowWorkerCacheStorage(third_party_url, profile(), {},
+                                             partitioned_key));
+  EXPECT_TRUE(client.AllowWorkerIndexedDB(third_party_url, profile(), {},
+                                          partitioned_key));
+
+  // 4. If cookies/storage are explicitly blocked for the third-party origin,
+  // worker storage access should be blocked.
+  CookieSettingsFactory::GetForProfile(profile())->SetCookieSetting(
+      third_party_url, CONTENT_SETTING_BLOCK);
+  EXPECT_FALSE(client.AllowWorkerCacheStorage(third_party_url, profile(), {},
+                                              partitioned_key));
+  EXPECT_FALSE(client.AllowWorkerIndexedDB(third_party_url, profile(), {},
+                                           partitioned_key));
+}
+
+using TestEnterpriseProxyService = enterprise_net::MockEnterpriseProxyService;
+
+TEST_F(ChromeContentBrowserClientTest,
+       GetAlternativeErrorPageOverrideInfo_EnterpriseProxyError) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {enterprise_net::kEnableDynamicRouteFetching,
+       enterprise_net::kEnterpriseProxyErrorHandling},
+      {});
+
+  EnterpriseProxyServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        return std::make_unique<TestEnterpriseProxyService>();
+      }));
+  EnterpriseProxyErrorServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        Profile* p = Profile::FromBrowserContext(context);
+        return std::make_unique<enterprise_net::EnterpriseProxyErrorService>(
+            EnterpriseProxyServiceFactory::GetForProfile(p));
+      }));
+
+  auto* error_service =
+      static_cast<enterprise_net::EnterpriseProxyErrorService*>(
+          EnterpriseProxyErrorServiceFactory::GetForProfile(profile()));
+  ASSERT_TRUE(error_service);
+
+  ChromeContentBrowserClient client;
+  content::MockNavigationHandle navigation_handle(
+      GURL("https://target.example.com/test"), /*render_frame_host=*/nullptr);
+
+  // Without disguised error recorded, returns nullptr.
+  EXPECT_FALSE(client.GetAlternativeErrorPageOverrideInfo(
+      navigation_handle, /*render_frame_host=*/nullptr, profile(),
+      net::ERR_PROXY_AUTH_REQUESTED));
+
+  net::RecordingNetLogObserver observer;
+  net::NetLogWithSource net_log = net::NetLogWithSource::Make(
+      net::NetLog::Get(), net::NetLogSourceType::ENTERPRISE_PROXY_SERVICE);
+
+  // Record disguised error.
+  error_service->RecordDisguisedError(
+      navigation_handle.GetNavigationId(),
+      enterprise_net::EnterpriseProxyErrorData(
+          GURL("https://target.example.com/test"),
+          GURL("https://proxy.example.com:443"), 403),
+      net_log);
+
+  auto saved_entries = observer.GetEntriesWithType(
+      net::NetLogEventType::ENTERPRISE_PROXY_DISGUISED_ERROR_SAVED);
+  ASSERT_EQ(1u, saved_entries.size());
+  EXPECT_EQ(net_log.source().id, saved_entries[0].source.id);
+  EXPECT_EQ(base::NumberToString(navigation_handle.GetNavigationId()),
+            *saved_entries[0].params.FindString("navigation_id"));
+  EXPECT_EQ("https://target.example.com/test",
+            *saved_entries[0].params.FindString("destination_url"));
+  EXPECT_EQ("https://proxy.example.com/",
+            *saved_entries[0].params.FindString("proxy_url"));
+  EXPECT_EQ(403, saved_entries[0].params.FindInt("error_code"));
+
+  auto info = client.GetAlternativeErrorPageOverrideInfo(
+      navigation_handle, /*render_frame_host=*/nullptr, profile(),
+      net::ERR_PROXY_AUTH_REQUESTED);
+
+  ASSERT_TRUE(info);
+  EXPECT_EQ(info->resource_id,
+            static_cast<uint32_t>(IDR_ENTERPRISE_PROXY_ERROR_PAGE_HTML));
+  auto override_param = info->alternative_error_page_params.FindBool(
+      error_page::kOverrideErrorPage);
+  ASSERT_TRUE(override_param.has_value());
+  EXPECT_TRUE(*override_param);
+
+  auto is_enterprise_error =
+      info->alternative_error_page_params.FindBool("is_enterprise_proxy_error");
+  ASSERT_TRUE(is_enterprise_error.has_value());
+  EXPECT_TRUE(*is_enterprise_error);
+
+  const auto* destination_url =
+      info->alternative_error_page_params.FindString("destination_url");
+  ASSERT_TRUE(destination_url);
+  EXPECT_EQ(*destination_url, "https://target.example.com/test");
+
+  const auto* proxy_url =
+      info->alternative_error_page_params.FindString("proxy_url");
+  ASSERT_TRUE(proxy_url);
+  EXPECT_EQ(*proxy_url, "https://proxy.example.com/");
+
+  const auto* error_code =
+      info->alternative_error_page_params.FindString("error_code");
+  ASSERT_TRUE(error_code);
+  EXPECT_EQ(*error_code, "403");
+}
+
+TEST_F(
+    ChromeContentBrowserClientTest,
+    GetAlternativeErrorPageOverrideInfo_EnterpriseProxyError_FeatureDisabled) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {enterprise_net::kEnableDynamicRouteFetching},
+      {enterprise_net::kEnterpriseProxyErrorHandling});
+
+  EnterpriseProxyServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        return std::make_unique<TestEnterpriseProxyService>();
+      }));
+  EnterpriseProxyErrorServiceFactory::GetInstance()->SetTestingFactory(
+      profile(), base::BindRepeating([](content::BrowserContext* context)
+                                         -> std::unique_ptr<KeyedService> {
+        Profile* p = Profile::FromBrowserContext(context);
+        return std::make_unique<enterprise_net::EnterpriseProxyErrorService>(
+            EnterpriseProxyServiceFactory::GetForProfile(p));
+      }));
+
+  auto* error_service =
+      static_cast<enterprise_net::EnterpriseProxyErrorService*>(
+          EnterpriseProxyErrorServiceFactory::GetForProfile(profile()));
+  ASSERT_TRUE(error_service);
+
+  ChromeContentBrowserClient client;
+  content::MockNavigationHandle navigation_handle(
+      GURL("https://target.example.com/test"), /*render_frame_host=*/nullptr);
+
+  net::RecordingNetLogObserver observer;
+  net::NetLogWithSource net_log = net::NetLogWithSource::Make(
+      net::NetLog::Get(), net::NetLogSourceType::ENTERPRISE_PROXY_SERVICE);
+
+  error_service->RecordDisguisedError(
+      navigation_handle.GetNavigationId(),
+      enterprise_net::EnterpriseProxyErrorData(
+          GURL("https://target.example.com/test"),
+          GURL("https://proxy.example.com:443"), 403),
+      net_log);
+
+  auto saved_entries = observer.GetEntriesWithType(
+      net::NetLogEventType::ENTERPRISE_PROXY_DISGUISED_ERROR_SAVED);
+  ASSERT_EQ(1u, saved_entries.size());
+  EXPECT_EQ(net_log.source().id, saved_entries[0].source.id);
+  EXPECT_EQ(base::NumberToString(navigation_handle.GetNavigationId()),
+            *saved_entries[0].params.FindString("navigation_id"));
+
+  EXPECT_FALSE(client.GetAlternativeErrorPageOverrideInfo(
+      navigation_handle, /*render_frame_host=*/nullptr, profile(),
+      net::ERR_PROXY_AUTH_REQUESTED));
+}
+
+// Desktop Auto-Pip feature only.
+#if !BUILDFLAG(IS_ANDROID)
 
 TEST_F(ChromeContentBrowserClientTestWithWebContents,
        GetAutoPipInfo_AutoPipReason) {
@@ -635,71 +880,6 @@ TEST_F(ChromeContentBrowserClientTestWithWebContents,
 
   ASSERT_TRUE(future.Wait());
   EXPECT_FALSE(future.Get().has_value());
-}
-
-// TODO(crbug.com/352578800): Move this from
-// `ChromeContentBrowserClientWindowTest` to run the test on Android.
-TEST_F(ChromeContentBrowserClientTestWithWebContents,
-       IsServiceWorkerSyntheticResponseAllowed) {
-  ChromeContentBrowserClient browser_client;
-
-  // Update the default search engine.
-  TemplateURLServiceFactory::GetInstance()->SetTestingFactoryAndUse(
-      profile(),
-      base::BindRepeating(&TemplateURLServiceFactory::BuildInstanceFor));
-  TemplateURLService* template_url_service =
-      TemplateURLServiceFactory::GetForProfile(profile());
-  search_test_utils::WaitForTemplateURLServiceToLoad(template_url_service);
-  TemplateURLData data;
-  data.SetShortName(u"example.com");
-  data.SetURL("https://example.com/test?q={searchTerms}");
-  data.new_tab_url = chrome::kChromeUINewTabURL;
-  TemplateURL* template_url =
-      template_url_service->Add(std::make_unique<TemplateURL>(data));
-  template_url_service->SetUserSelectedDefaultSearchProvider(template_url);
-
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://foo.com/test")));
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://example.com/")));
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://example.com/test")));
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://example.com/test?q=")));
-  EXPECT_TRUE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://example.com/test?q=test")));
-}
-
-TEST_F(ChromeContentBrowserClientTestWithWebContents,
-       IsServiceWorkerSyntheticResponseAllowedForAlternateUrls) {
-  ChromeContentBrowserClient browser_client;
-
-  // Update the default search engine with an alternate URL on a different
-  // origin.
-  TemplateURLServiceFactory::GetInstance()->SetTestingFactoryAndUse(
-      profile(),
-      base::BindRepeating(&TemplateURLServiceFactory::BuildInstanceFor));
-  TemplateURLService* template_url_service =
-      TemplateURLServiceFactory::GetForProfile(profile());
-  search_test_utils::WaitForTemplateURLServiceToLoad(template_url_service);
-  TemplateURLData data;
-  data.SetShortName(u"example.com");
-  data.SetURL("https://example.com/test?q={searchTerms}");
-  data.alternate_urls.push_back("https://other.test/{searchTerms}");
-  data.new_tab_url = chrome::kChromeUINewTabURL;
-  TemplateURL* template_url =
-      template_url_service->Add(std::make_unique<TemplateURL>(data));
-  template_url_service->SetUserSelectedDefaultSearchProvider(template_url);
-
-  // The synthetic response should only be allowed for navigations to the
-  // default search provider's own origin, even when an alternate URL on a
-  // different origin matches.
-  EXPECT_TRUE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://example.com/test?q=test")));
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("https://other.test/page")));
-  EXPECT_FALSE(browser_client.IsServiceWorkerSyntheticResponseAllowed(
-      profile(), GURL("http://example.com/test?q=test")));
 }
 
 #endif  // !BUILDFLAG(IS_ANDROID)
@@ -1251,15 +1431,38 @@ TEST_F(ChromeContentSettingsRedirectTest, RedirectHelpURL) {
   test_content_browser_client.HandleWebUI(&dest_url, &profile_);
   EXPECT_EQ(GURL(ash::kChromeUIAppDisabledURL), dest_url);
 }
+
+#if BUILDFLAG(CHROME_ROOT_STORE_CERT_MANAGEMENT_UI)
+TEST_F(ChromeContentSettingsRedirectTest,
+       RedirectCertificateManagerURLWhenBrowserSettingsDisabled) {
+  TestChromeContentBrowserClient test_content_browser_client;
+  const GURL cert_manager_redirect_url("chrome://settings/certificates");
+  const GURL cert_manager_url("chrome://certificate-manager");
+
+  GURL dest_url = cert_manager_redirect_url;
+  test_content_browser_client.HandleWebUI(&dest_url, &profile_);
+  EXPECT_EQ(cert_manager_url, dest_url);
+
+  base::ListValue list;
+  list.Append(static_cast<int>(policy::SystemFeature::kBrowserSettings));
+  TestingBrowserProcess::GetGlobal()->GetTestingLocalState()->SetUserPref(
+      policy::policy_prefs::kSystemFeaturesDisableList, std::move(list));
+
+  dest_url = cert_manager_redirect_url;
+  test_content_browser_client.HandleWebUI(&dest_url, &profile_);
+  EXPECT_EQ(GURL(ash::kChromeUIAppDisabledURL), dest_url);
+
+  dest_url = cert_manager_url;
+  test_content_browser_client.HandleWebUI(&dest_url, &profile_);
+  EXPECT_EQ(GURL(ash::kChromeUIAppDisabledURL), dest_url);
+}
+#endif  // BUILDFLAG(CHROME_ROOT_STORE_CERT_MANAGEMENT_UI)
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
 
 TEST_F(ChromeContentSettingsRedirectTest, RedirectAddressesURL) {
-  base::test::ScopedFeatureList scoped_feature_list{
-      autofill::features::kYourSavedInfoSettingsPage};
-
   TestChromeContentBrowserClient test_content_browser_client;
   const GURL addresses_url("chrome://settings/addresses");
   GURL dest_url = addresses_url;
@@ -1973,34 +2176,10 @@ class IWAWebAuthnTest : public ChromeRenderViewHostTestHarness {
       "isolated-app://aerugqztij5biqquuk3mfwpsaibuegaqcitgfchwuosuofdjabzqaaic";
 };
 
-TEST_F(IWAWebAuthnTest, IWASupportedWithPolicyOn) {
-  // Enabling the kWebAuthnIWARemoteDesktopAllowedOriginsPolicy.
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {device::kWebAuthnIWARemoteDesktopAllowedOriginsPolicy,
-       features::kIsolatedWebApps},
-      {});
-
+TEST_F(IWAWebAuthnTest, IWASupported) {
   TestChromeContentBrowserClient client;
 
-  // For IWA accepted level for webauthn calls requires
-  // device::kWebAuthnIWARemoteDesktopAllowedOriginsPolicy to be enabled.
   EXPECT_TRUE(client.IsSecurityLevelAcceptableForWebAuthn(
-      main_rfh(), url::Origin::Create(GURL(kTestIsolatedAppOrigin))));
-}
-
-TEST_F(IWAWebAuthnTest, IWANotSupportedWithoutPolicy) {
-  // Disabling the kWebAuthnIWARemoteDesktopAllowedOriginsPolicy.
-  base::test::ScopedFeatureList scoped_feature_list;
-  scoped_feature_list.InitWithFeatures(
-      {features::kIsolatedWebApps},
-      {device::kWebAuthnIWARemoteDesktopAllowedOriginsPolicy});
-
-  TestChromeContentBrowserClient client;
-
-  // For IWA accepted level for webauthn calls requires
-  // device::kWebAuthnIWARemoteDesktopAllowedOriginsPolicy to be enabled.
-  EXPECT_FALSE(client.IsSecurityLevelAcceptableForWebAuthn(
       main_rfh(), url::Origin::Create(GURL(kTestIsolatedAppOrigin))));
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
@@ -2085,6 +2264,12 @@ TEST_F(WillComputeSiteForNavigationTest,
       {site_isolation::features::kOriginIsolationForJsOptExceptions},
       {features::kOriginKeyedProcessesByDefault});
 
+  if (!site_isolation::SiteIsolationPolicy::
+          IsOriginIsolationForJsOptExceptionsEnabled(&profile_)) {
+    GTEST_SKIP()
+        << "Skipping test since JS Opt origin isolation is not enabled.";
+  }
+
   const GURL url("http://allowed.test");
 
   auto* map = HostContentSettingsMapFactory::GetForProfile(&profile_);
@@ -2093,6 +2278,32 @@ TEST_F(WillComputeSiteForNavigationTest,
   map->SetContentSettingDefaultScope(url, url,
                                      ContentSettingsType::JAVASCRIPT_OPTIMIZER,
                                      ContentSetting::CONTENT_SETTING_ALLOW);
+
+  browser_client_.WillComputeSiteForNavigation(&profile_, url);
+  EXPECT_TRUE(IsOriginIsolatedByUser(url));
+}
+
+TEST_F(WillComputeSiteForNavigationTest,
+       IsolatesSitesThatHaveAJitlessException) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {}, {features::kOriginKeyedProcessesByDefault,
+           features::kStrictOriginIsolation});
+
+  if (!site_isolation::SiteIsolationPolicy::
+          IsOriginIsolationForJitlessExceptionsEnabled(&profile_)) {
+    GTEST_SKIP()
+        << "Skipping test since Jitless origin isolation is not enabled.";
+  }
+
+  const GURL url("http://blocked.test");
+
+  auto* map = HostContentSettingsMapFactory::GetForProfile(&profile_);
+  map->SetDefaultContentSetting(ContentSettingsType::JAVASCRIPT_JIT,
+                                ContentSetting::CONTENT_SETTING_ALLOW);
+  map->SetContentSettingDefaultScope(url, url,
+                                     ContentSettingsType::JAVASCRIPT_JIT,
+                                     ContentSetting::CONTENT_SETTING_BLOCK);
 
   browser_client_.WillComputeSiteForNavigation(&profile_, url);
   EXPECT_TRUE(IsOriginIsolatedByUser(url));
@@ -2132,6 +2343,27 @@ TEST_F(WillComputeSiteForNavigationTest,
   EXPECT_FALSE(IsOriginIsolatedByUser(url));
 }
 
+// A site with an explicit JIT rule that agrees with the default is not
+// isolated: WillComputeSiteForNavigation() compares the effective setting
+// against the default, so such a rule is indistinguishable from no rule.
+// TODO(crbug.com/413695645): once the rules can be enumerated, origins named
+// explicitly may start being isolated.
+TEST_F(WillComputeSiteForNavigationTest,
+       IgnoresSitesWhoseJitRuleMatchesTheDefault) {
+  const GURL url("http://allowed.test");
+
+  auto* map = HostContentSettingsMapFactory::GetForProfile(&profile_);
+  map->SetDefaultContentSetting(ContentSettingsType::JAVASCRIPT_JIT,
+                                ContentSetting::CONTENT_SETTING_ALLOW);
+  map->SetContentSettingDefaultScope(url, url,
+                                     ContentSettingsType::JAVASCRIPT_JIT,
+                                     ContentSetting::CONTENT_SETTING_ALLOW);
+
+  browser_client_.WillComputeSiteForNavigation(&profile_, url);
+
+  EXPECT_FALSE(IsOriginIsolatedByUser(url));
+}
+
 TEST_F(WillComputeSiteForNavigationTest,
        WhenStrictOriginIsolationIsEnabledDoesNotIsolateUrl) {
   // WillComputeSiteForNavigation should not do any work if
@@ -2148,6 +2380,28 @@ TEST_F(WillComputeSiteForNavigationTest,
   map->SetContentSettingDefaultScope(url, url,
                                      ContentSettingsType::JAVASCRIPT_OPTIMIZER,
                                      ContentSetting::CONTENT_SETTING_ALLOW);
+
+  browser_client_.WillComputeSiteForNavigation(&profile_, url);
+  // Check that the URL is not isolated.
+  EXPECT_FALSE(IsOriginIsolatedByUser(url));
+}
+
+TEST_F(WillComputeSiteForNavigationTest,
+       WhenStrictOriginIsolationIsEnabledDoesNotIsolateUrlForJitless) {
+  // WillComputeSiteForNavigation should not do any work if
+  // StrictOriginIsolation is enabled.
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitAndEnableFeature(features::kStrictOriginIsolation);
+
+  const GURL url("http://blocked-but-wont-be-isolated-by-feature.test");
+
+  // Create the exception.
+  auto* map = HostContentSettingsMapFactory::GetForProfile(&profile_);
+  map->SetDefaultContentSetting(ContentSettingsType::JAVASCRIPT_JIT,
+                                ContentSetting::CONTENT_SETTING_ALLOW);
+  map->SetContentSettingDefaultScope(url, url,
+                                     ContentSettingsType::JAVASCRIPT_JIT,
+                                     ContentSetting::CONTENT_SETTING_BLOCK);
 
   browser_client_.WillComputeSiteForNavigation(&profile_, url);
   // Check that the URL is not isolated.
@@ -2465,6 +2719,53 @@ TEST_F(ChromeContentBrowserClientOopifPdfTest,
 }
 #endif  // BUILDFLAG(ENABLE_PDF)
 
+#if BUILDFLAG(ENABLE_PLUGINS)
+using ChromeContentBrowserClientPluginThrottleTest =
+    ChromeRenderViewHostTestHarness;
+
+// A request without a navigation ID is not a navigation and must not
+// receive the plugin response interceptor.
+TEST_F(ChromeContentBrowserClientPluginThrottleTest,
+       CreateURLLoaderThrottlesPluginInterceptorRequiresNavigationId) {
+  ChromeContentBrowserClient client;
+
+  network::ResourceRequest request;
+  request.url = GURL("http://example.com/doc.pdf");
+  request.destination = network::mojom::RequestDestination::kDocument;
+
+  auto get_web_contents_cb =
+      base::BindRepeating([]() -> content::WebContents* { return nullptr; });
+  const content::FrameTreeNodeId frame_tree_node_id;
+
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>> without_id =
+      client.CreateURLLoaderThrottles(
+          request, browser_context(), get_web_contents_cb,
+          /*navigation_ui_data=*/nullptr, frame_tree_node_id,
+          /*navigation_id=*/std::nullopt);
+  std::vector<std::unique_ptr<blink::URLLoaderThrottle>> with_id =
+      client.CreateURLLoaderThrottles(
+          request, browser_context(), get_web_contents_cb,
+          /*navigation_ui_data=*/nullptr, frame_tree_node_id,
+          /*navigation_id=*/std::optional<int64_t>(123));
+
+  static constexpr const char* kPluginResponseInterceptorThrottleName =
+      "PluginResponseInterceptorURLLoaderThrottle";
+  auto has_plugin_interceptor =
+      [](const std::vector<std::unique_ptr<blink::URLLoaderThrottle>>&
+             throttles) {
+        return std::ranges::any_of(
+            throttles,
+            [](const std::unique_ptr<blink::URLLoaderThrottle>& throttle) {
+              const char* name = throttle->NameForLoggingWillProcessResponse();
+              return name && std::string_view(name) ==
+                                 kPluginResponseInterceptorThrottleName;
+            });
+      };
+  EXPECT_FALSE(has_plugin_interceptor(without_id));
+  EXPECT_TRUE(has_plugin_interceptor(with_id));
+}
+#endif  // BUILDFLAG(ENABLE_PLUGINS)
+
 #if BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
 class ChromeContentBrowserClientMimeHandlerFilePickerTest
     : public ChromeRenderViewHostTestHarness {
@@ -2501,7 +2802,8 @@ class ChromeContentBrowserClientMimeHandlerFilePickerTest
     manager->AddStreamContainer(
         embedder_host->GetFrameTreeNodeId(), "internal_id",
         extensions::mime_handler::GenerateSampleStreamContainer(1),
-        std::make_unique<extensions::MimeHandlerStreamDelegate>());
+        std::make_unique<extensions::MimeHandlerStreamDelegate>(),
+        extensions::mime_handler::kFakeNavigationId);
     manager->ClaimStreamInfoForTesting(embedder_host);
 
     content::RenderFrameHost* extension_host =
@@ -2596,6 +2898,52 @@ TEST_F(ChromeContentBrowserClientMimeHandlerFilePickerTest,
 }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS) && !BUILDFLAG(IS_ANDROID)
 
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+using ChromeContentBrowserClientUnboundedElementTest =
+    ChromeRenderViewHostTestHarness;
+
+TEST_F(ChromeContentBrowserClientUnboundedElementTest,
+       IsUnboundedElementAllowed) {
+  ChromeContentBrowserClient client;
+  NavigateAndCommit(GURL("https://example.test/page"));
+  EXPECT_FALSE(client.IsUnboundedElementAllowed(main_rfh()));
+
+  scoped_refptr<const extensions::Extension> component_extension =
+      extensions::ExtensionBuilder("Component Extension")
+          .SetLocation(extensions::mojom::ManifestLocation::kComponent)
+          .Build();
+  extensions::ExtensionRegistry::Get(profile())->AddEnabled(
+      component_extension);
+  const extensions::ExtensionId kExtensionId = component_extension->id();
+
+  content::RenderFrameHostTester::For(main_rfh())
+      ->InitializeRenderFrameIfNeeded();
+  content::RenderFrameHost* extension_rfh =
+      content::RenderFrameHostTester::For(main_rfh())->AppendChild("extension");
+  content::RenderFrameHostTester::For(extension_rfh)
+      ->InitializeRenderFrameIfNeeded();
+  content::OverrideLastCommittedOrigin(
+      extension_rfh,
+      url::Origin::Create(
+          component_extension->ResolveExtensionURL("index.html")));
+
+  EXPECT_FALSE(client.IsUnboundedElementAllowed(extension_rfh));
+
+  class TestUnboundedConfigProvider
+      : public extensions::ExtensionConfigProvider {
+   public:
+    explicit TestUnboundedConfigProvider(extensions::ExtensionId id)
+        : extensions::ExtensionConfigProvider(std::move(id)) {}
+    bool IsUnboundedElementAllowed() const override { return true; }
+  };
+
+  extensions::ExtensionConfigMapFactory::GetOrCreateForBrowserContext(profile())
+      ->RegisterConfigProvider(
+          std::make_unique<TestUnboundedConfigProvider>(kExtensionId));
+  EXPECT_TRUE(client.IsUnboundedElementAllowed(extension_rfh));
+}
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
     BUILDFLAG(IS_WIN)
 class ChromeContentBrowserClientHandleExternalProtocolTest
@@ -2676,3 +3024,192 @@ TEST_F(ChromeContentBrowserClientHandleExternalProtocolTest,
   EXPECT_EQ(1, process()->bad_msg_count());
 }
 #endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+class ChromeContentBrowserClientDynamicPatchTest : public testing::Test {
+ public:
+  void SetUp() override {
+#if BUILDFLAG(IS_LINUX)
+    // TODO(crbug.com/552312254): Remove once dedicated zygote for separate
+    // renderer binary is supported.
+    scoped_command_line_.GetProcessCommandLine()->AppendSwitch(
+        switches::kNoZygote);
+#endif
+    ASSERT_TRUE(base::CreateDirectory(child_module::GetModulesDir()));
+    TestingBrowserProcess::GetGlobal()->GetFeatures()->PreMainMessageLoopRun();
+    auto* manager = TestingBrowserProcess::GetGlobal()
+                        ->GetFeatures()
+                        ->child_module_manager();
+    ASSERT_NE(manager, nullptr);
+    manager->WaitForInitialScanForTesting();
+  }
+
+  void TearDown() override {
+    TestingBrowserProcess::GetGlobal()->TearDownGlobalFeaturesForTesting();
+  }
+
+  // Writes the directory and manifest sentinel file for `version` under
+  // `GetModulesDir()`.
+  void WritePatchFiles(const base::Version& version) {
+    base::FilePath version_dir =
+        child_module::GetModulesDir().AppendASCII(version.GetString());
+    EXPECT_TRUE(base::CreateDirectory(version_dir));
+    EXPECT_TRUE(
+        base::WriteFile(child_module::GetManifestPath(version_dir), ""));
+  }
+
+  // Creates a ready child module directory with a manifest sentinel for
+  // `version`, re-runs the initial scan so `ChildModuleManager` observes
+  // `version` synchronously as the latest available version, and returns the
+  // expected renderer binary path.
+  base::FilePath StagePatch(const base::Version& version) {
+    auto* features = TestingBrowserProcess::GetGlobal()->GetFeatures();
+    features->PostMainMessageLoopRun();
+    WritePatchFiles(version);
+    features->PreMainMessageLoopRun();
+    auto* manager = features->child_module_manager();
+    EXPECT_NE(manager, nullptr);
+    if (manager) {
+      manager->WaitForInitialScanForTesting();
+      EXPECT_EQ(manager->GetLatestVersion(), version);
+    }
+    return child_module::GetRendererBinaryPath(version);
+  }
+
+  // TODO(crbug.com/558598893): Enable GetChildProcessPath tests on macOS once
+  // macOS dynamic patching launcher is implemented.
+#if BUILDFLAG(IS_LINUX)
+  // Returns the expected renderer binary path when no dynamic patch is staged.
+  base::FilePath GetUnpatchedRendererPath() const {
+#if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+    base::FilePath child_path;
+    EXPECT_TRUE(base::PathService::Get(base::DIR_EXE, &child_path));
+    return child_path.Append(chrome::kRendererProcessExecutableName);
+#else
+    return base::FilePath();
+#endif
+  }
+#endif  // BUILDFLAG(IS_LINUX)
+
+ protected:
+  base::ScopedPathOverride path_override_{
+#if BUILDFLAG(IS_WIN)
+      base::DIR_EXE
+#else
+      chrome::DIR_USER_DATA
+#endif
+  };
+  base::test::ScopedCommandLine scoped_command_line_;
+  base::test::ScopedFeatureList scoped_feature_list_{
+      child_module::features::kDynamicPatching};
+  content::BrowserTaskEnvironment task_environment_;
+};
+
+// TODO(crbug.com/558598893): Enable GetChildProcessPath tests on macOS once
+// macOS dynamic patching launcher is implemented.
+#if BUILDFLAG(IS_LINUX)
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       GetChildProcessPathReturnsPatchedBinary) {
+  ChromeContentBrowserClient client;
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_RENDERER),
+      GetUnpatchedRendererPath());
+
+  base::FilePath patched_binary = StagePatch(base::Version("9999.0.0.1"));
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_RENDERER),
+      patched_binary);
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_ALLOW_SELF |
+                                 content::ChildProcessHost::CHILD_RENDERER),
+      patched_binary);
+}
+
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       GetChildProcessPathIgnoresNonRendererProcess) {
+  ChromeContentBrowserClient client;
+  StagePatch(base::Version("9999.0.0.1"));
+
+  EXPECT_EQ(client.GetChildProcessPath(content::ChildProcessHost::CHILD_NORMAL),
+            base::FilePath());
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_ALLOW_SELF),
+      base::FilePath());
+}
+
+#if !BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       GetChildProcessPathRequiresNoZygote) {
+  ChromeContentBrowserClient client;
+  StagePatch(base::Version("9999.0.0.1"));
+  scoped_command_line_.GetProcessCommandLine()->RemoveSwitch(
+      switches::kNoZygote);
+
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_RENDERER),
+      base::FilePath());
+}
+#endif  // !BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY)
+#endif  // BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(IS_WIN)
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       AppendChildModuleVersionSwitch) {
+  ChromeContentBrowserClient client;
+  base::CommandLine cmd(base::CommandLine::NO_PROGRAM);
+  cmd.AppendSwitchASCII(switches::kProcessType, switches::kRendererProcess);
+
+  client.AppendExtraCommandLineSwitches(&cmd, /*child_process_id=*/1);
+  EXPECT_FALSE(cmd.HasSwitch(switches::kChildModuleVersion));
+
+  StagePatch(base::Version("9999.0.0.1"));
+  base::CommandLine patched_cmd(base::CommandLine::NO_PROGRAM);
+  patched_cmd.AppendSwitchASCII(switches::kProcessType,
+                                switches::kRendererProcess);
+  client.AppendExtraCommandLineSwitches(&patched_cmd, /*child_process_id=*/1);
+  EXPECT_EQ(patched_cmd.GetSwitchValueASCII(switches::kChildModuleVersion),
+            "9999.0.0.1");
+}
+
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       DoNotAppendSwitchForNonRendererProcess) {
+  ChromeContentBrowserClient client;
+  StagePatch(base::Version("9999.0.0.1"));
+
+  base::CommandLine cmd(base::CommandLine::NO_PROGRAM);
+  cmd.AppendSwitchASCII(switches::kProcessType, switches::kUtilityProcess);
+  client.AppendExtraCommandLineSwitches(&cmd, /*child_process_id=*/1);
+  EXPECT_FALSE(cmd.HasSwitch(switches::kChildModuleVersion));
+}
+#endif  // BUILDFLAG(IS_WIN)
+
+TEST_F(ChromeContentBrowserClientDynamicPatchTest,
+       DoesNotQueryOrAppendWhenDisabled) {
+  auto* features = TestingBrowserProcess::GetGlobal()->GetFeatures();
+  features->PostMainMessageLoopRun();
+
+  scoped_feature_list_.Reset();
+  scoped_feature_list_.InitAndDisableFeature(
+      child_module::features::kDynamicPatching);
+
+  WritePatchFiles(base::Version("9999.0.0.1"));
+
+  features->PreMainMessageLoopRun();
+  EXPECT_EQ(features->child_module_manager(), nullptr);
+
+  // TODO(crbug.com/558598893): Add macOS assertion once macOS dynamic patching
+  // launcher is implemented.
+#if BUILDFLAG(IS_LINUX)
+  ChromeContentBrowserClient client;
+  EXPECT_EQ(
+      client.GetChildProcessPath(content::ChildProcessHost::CHILD_RENDERER),
+      GetUnpatchedRendererPath());
+#elif BUILDFLAG(IS_WIN)
+  ChromeContentBrowserClient client;
+  base::CommandLine cmd(base::CommandLine::NO_PROGRAM);
+  cmd.AppendSwitchASCII(switches::kProcessType, switches::kRendererProcess);
+  client.AppendExtraCommandLineSwitches(&cmd, /*child_process_id=*/1);
+  EXPECT_FALSE(cmd.HasSwitch(switches::kChildModuleVersion));
+#endif
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)

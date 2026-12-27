@@ -445,7 +445,8 @@ std::u16string VivaldiExtensionDisabledGlobalError::MenuItemLabel() {
   std::string extension_name = external_install_error_->GetExtension()->name();
   return base::UTF8ToUTF16(extension_name);
 }
-void VivaldiExtensionDisabledGlobalError::ExecuteMenuItem(Browser* browser) {}
+void VivaldiExtensionDisabledGlobalError::ExecuteMenuItem(
+    BrowserWindowInterface* browser) {}
 
 bool VivaldiExtensionDisabledGlobalError::HasBubbleView() {
   return false;
@@ -453,7 +454,8 @@ bool VivaldiExtensionDisabledGlobalError::HasBubbleView() {
 bool VivaldiExtensionDisabledGlobalError::HasShownBubbleView() {
   return false;
 }
-void VivaldiExtensionDisabledGlobalError::ShowBubbleView(Browser* browser) {
+void VivaldiExtensionDisabledGlobalError::ShowBubbleView(
+    BrowserWindowInterface* browser) {
   if (external_install_error_) {
     // VivaldiBrowserComponentWrapper::GetInstance()->ShowExtensionErrorDialog(
     //     browser, external_install_error_.get());

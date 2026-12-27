@@ -420,6 +420,8 @@ class QUICHE_EXPORT QuicSentPacketManager {
     return send_algorithm_.get();
   }
 
+  SendAlgorithmInterface* GetSendAlgorithm() { return send_algorithm_.get(); }
+
   void ReduceMemoryUsage() {
     unacked_packets_.ReduceMemoryUsage();
     send_algorithm_->ReduceMemoryUsage();
@@ -772,9 +774,6 @@ class QUICHE_EXPORT QuicSentPacketManager {
   // used to prevent the execution of ECN-specific code unless flag-protected
   // code has explicitly enabled it.
   bool ecn_queried_ = false;
-
-  const bool neuter_packets_on_migration_ =
-      GetQuicReloadableFlag(quic_neuter_packets_on_migration);
 };
 
 }  // namespace quic

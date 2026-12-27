@@ -14,6 +14,7 @@
 #import "base/strings/sys_string_conversions.h"
 #import "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
 #import "components/autofill/core/browser/data_model/payments/credit_card.h"
+#import "components/autofill/core/browser/metrics/autofill_settings_metrics.h"
 #import "components/infobars/core/infobar_manager.h"
 #import "components/password_manager/core/browser/ui/credential_ui_entry.h"
 #import "components/signin/public/base/consent_level.h"
@@ -45,6 +46,7 @@
 #import "ios/chrome/browser/authentication/ui_bundled/signin_notification_infobar_delegate.h"
 #import "ios/chrome/browser/authentication/ui_bundled/signout_action_sheet/undo_signout/coordinator/undo_signout_coordinator.h"
 #import "ios/chrome/browser/cobrowse/coordinator/assistant_aim_coordinator.h"
+#import "ios/chrome/browser/cobrowse/model/cobrowse_browser_agent.h"
 #import "ios/chrome/browser/cobrowse/model/cobrowse_context.h"
 #import "ios/chrome/browser/default_browser/model/utils.h"
 #import "ios/chrome/browser/feature_engagement/model/tracker_factory.h"
@@ -57,7 +59,8 @@
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_container_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_entry_flow_coordinator.h"
-#import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_first_run_coordinator.h"
+#import "ios/chrome/browser/intelligence/bwg/coordinator/gemini_web_modal_coordinator.h"
+#import "ios/chrome/browser/intelligence/bwg/first_run/coordinator/gemini_first_run_coordinator.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_browser_agent.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
@@ -79,12 +82,14 @@
 #import "ios/chrome/browser/scene/ui/scene_view_controller.h"
 #import "ios/chrome/browser/scene/ui/scene_view_controller_delegate.h"
 #import "ios/chrome/browser/settings/ui_bundled/password/password_checkup/password_checkup_coordinator.h"
+#import "ios/chrome/browser/settings/ui_bundled/password/password_settings/password_settings_coordinator.h"
+#import "ios/chrome/browser/settings/ui_bundled/password/password_settings/password_settings_coordinator_delegate.h"
 #import "ios/chrome/browser/settings/ui_bundled/settings_navigation_controller.h"
 #import "ios/chrome/browser/shared/coordinator/layout_guide/layout_guide_util.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/incognito_state.h"
-#import "ios/chrome/browser/shared/coordinator/scene/state/layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/layout_state_passkey.h"
+#import "ios/chrome/browser/shared/coordinator/scene/state/scene_layout_state.h"
 #import "ios/chrome/browser/shared/coordinator/scene/state/tab_grid_state.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/model/browser/browser.h"
@@ -102,6 +107,7 @@
 #import "ios/chrome/browser/shared/public/commands/open_new_tab_command.h"
 #import "ios/chrome/browser/shared/public/commands/policy_change_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/show_signin_command.h"
 #import "ios/chrome/browser/shared/public/commands/snackbar_commands.h"
@@ -199,12 +205,15 @@ inline LayoutStateScenePassKey PassKey() {
 }  // namespace
 
 @interface SceneCoordinator () <AccountMenuCoordinatorDelegate,
+                                GeminiWebModalCoordinatorDelegate,
                                 HistoryCoordinatorDelegate,
                                 IncognitoInterstitialCoordinatorDelegate,
                                 ManagedProfileCreationCoordinatorDelegate,
                                 PasswordCheckupCoordinatorDelegate,
+                                PasswordSettingsCoordinatorDelegate,
                                 PolicyWatcherBrowserAgentObserving,
                                 SafariDataImportMainCoordinatorDelegate,
+                                SceneSignInCommands,
                                 SceneViewControllerDelegate,
                                 SettingsNavigationControllerDelegate,
                                 UndoSignoutCoordinatorDelegate,
@@ -247,8 +256,11 @@ inline LayoutStateScenePassKey PassKey() {
   GeminiContainerCoordinator* _geminiContainerCoordinator;
   GeminiFirstRunCoordinator* _geminiFirstRunCoordinator;
   GeminiEntryFlowCoordinator* _geminiEntryFlowCoordinator;
+  GeminiWebModalCoordinator* _geminiWebModalCoordinator;
   // Coordinator for display of the Password Checkup.
   PasswordCheckupCoordinator* _passwordCheckupCoordinator;
+  // Coordinator for display of Password Settings.
+  PasswordSettingsCoordinator* _passwordSettingsCoordinator;
   // Coordinator for displaying history.
   HistoryCoordinator* _historyCoordinator;
 
@@ -282,7 +294,7 @@ inline LayoutStateScenePassKey PassKey() {
   // window.
   SceneViewController* _viewController;
   // The layout state for this scene.
-  LayoutState* _layoutState;
+  SceneLayoutState* _layoutState;
   // Fetches the Family Link member role asynchronously from KidsManagement API.
   std::unique_ptr<supervised_user::ListFamilyMembersFetcher>
       _familyMembersFetcher;
@@ -335,18 +347,7 @@ inline LayoutStateScenePassKey PassKey() {
     _viewController.delegate = self;
     _viewController.geminiHandler = HandlerForProtocol(
         _regularBrowser->GetCommandDispatcher(), GeminiCommands);
-    UIViewController* tabGridViewController =
-        _tabGridCoordinator.viewController;
-    [_viewController addChildViewController:tabGridViewController];
-    if (IsChromeNextIaEnabled() && !IsFullscreenRefactoringEnabled()) {
-      [_viewController.view addSubview:tabGridViewController.view];
-      [tabGridViewController.view addSubview:_viewController.appContainer];
-      tabGridViewController.view.frame = _viewController.view.bounds;
-    } else {
-      [_viewController.appContainer addSubview:tabGridViewController.view];
-      tabGridViewController.view.frame = _viewController.appContainer.bounds;
-    }
-    [tabGridViewController didMoveToParentViewController:_viewController];
+    [_viewController setTabGrid:_tabGridCoordinator.viewController];
     self.sceneState.window.rootViewController = _viewController;
 
     _sceneMediator = [[SceneMediator alloc]
@@ -395,20 +396,16 @@ inline LayoutStateScenePassKey PassKey() {
   // unregister observers and destroy C++ objects before the application is
   // shut down without depending on non-deterministic call to -dealloc.
   [self stopSettingsAnimated:NO completion:nil];
-  if (!IsAlertCrashFixKillSwitchEnabled()) {
-    // Ensure command dispatching is stopped across all non-nil browsers so that
-    // shutdown captures unregistered targets in silently failing targets.
-    if (_regularBrowser) {
-      [_regularBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
-    }
-    if (_incognitoBrowser) {
-      [_incognitoBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
-    }
-    if (_inactiveBrowser) {
-      [_inactiveBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
-    }
-  } else {
+  // Ensure command dispatching is stopped across all non-nil browsers so that
+  // shutdown captures unregistered targets in silently failing targets.
+  if (_regularBrowser) {
     [_regularBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
+  }
+  if (_incognitoBrowser) {
+    [_incognitoBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
+  }
+  if (_inactiveBrowser) {
+    [_inactiveBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
   }
   _policyWatcherObserver.reset();
   _policyWatcherObserverBridge.reset();
@@ -439,6 +436,8 @@ inline LayoutStateScenePassKey PassKey() {
   _geminiFirstRunCoordinator = nil;
   [_geminiEntryFlowCoordinator stop];
   _geminiEntryFlowCoordinator = nil;
+  [_geminiWebModalCoordinator stop];
+  _geminiWebModalCoordinator = nil;
 
   _incognitoBrowser = nullptr;
 
@@ -461,7 +460,7 @@ inline LayoutStateScenePassKey PassKey() {
 }
 
 - (BOOL)isTabAvailableToPresentViewController {
-  if (self.isSigninInProgress) {
+  if (self.sceneState.signinInProgress) {
     return NO;
   }
   if (_settingsNavigationController) {
@@ -553,12 +552,23 @@ inline LayoutStateScenePassKey PassKey() {
 - (void)dismissModalDialogsWithCompletion:(ProceduralBlock)completion {
   [self dismissModalDialogsWithCompletion:completion
                            dismissOmnibox:YES
-                         dismissSnackbars:YES];
+                         dismissSnackbars:YES
+                            dismissGemini:YES];
 }
 
 - (void)dismissModalDialogsWithCompletion:(ProceduralBlock)completion
                            dismissOmnibox:(BOOL)dismissOmnibox
                          dismissSnackbars:(BOOL)dismissSnackbars {
+  [self dismissModalDialogsWithCompletion:completion
+                           dismissOmnibox:dismissOmnibox
+                         dismissSnackbars:dismissSnackbars
+                            dismissGemini:YES];
+}
+
+- (void)dismissModalDialogsWithCompletion:(ProceduralBlock)completion
+                           dismissOmnibox:(BOOL)dismissOmnibox
+                         dismissSnackbars:(BOOL)dismissSnackbars
+                            dismissGemini:(BOOL)dismissGemini {
   // Disconnected scenes should no-op, since browser objects may not exist.
   // See crbug.com/371847600.
   if (self.sceneState.activationLevel == SceneActivationLevelDisconnected) {
@@ -582,6 +592,14 @@ inline LayoutStateScenePassKey PassKey() {
     [snackbarHandler dismissAllSnackbars];
   }
 
+  if (IsAimCobrowseEnabled()) {
+    CobrowseBrowserAgent* agent =
+        CobrowseBrowserAgent::FromBrowser(_regularBrowser.get());
+    if (agent) {
+      agent->TerminateSession();
+    }
+  }
+
   // Exit fullscreen mode for web page when we re-enter app through external
   // intents.
   web::WebState* webState =
@@ -603,34 +621,34 @@ inline LayoutStateScenePassKey PassKey() {
       _regularBrowser->GetCommandDispatcher(), BookmarksCommands);
   [bookmarksHandler dismissBookmarkModalControllerAnimated:NO];
 
+  __weak __typeof(self) weakSelf = self;
   id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
       self.currentBrowser->GetCommandDispatcher(), BrowserCoordinatorCommands);
-  ProceduralBlock completionWithBVC = ^{
-    DCHECK(!self.isTabGridActive);
-    DCHECK(!self.isSigninInProgress);
-    [browserCoordinatorHandler
-        clearPresentedStateWithCompletion:completion
-                           dismissOmnibox:dismissOmnibox];
+  ProceduralBlock closePresentedViewsCompletion = ^{
+    ProceduralBlock finalCompletion = ^{
+      CHECK(!weakSelf.sceneState.signinInProgress, base::NotFatalUntil::M160);
+      if (completion) {
+        completion();
+      }
+    };
+    if (self.isTabGridActive) {
+      [self stopChildCoordinatorsWithCompletion:finalCompletion];
+    } else {
+      [browserCoordinatorHandler
+          clearPresentedStateWithCompletion:finalCompletion
+                             dismissOmnibox:dismissOmnibox];
+    }
   };
-  ProceduralBlock completionWithoutBVC = ^{
-    // The BVC may exist but tab switcher should be active.
-    DCHECK(self.isTabGridActive);
-    DCHECK(!self.isSigninInProgress);
-    [self stopChildCoordinatorsWithCompletion:completion];
-  };
 
-  // Select a completion based on whether the BVC is shown.
-  ProceduralBlock chosenCompletion =
-      self.isTabGridActive ? completionWithoutBVC : completionWithBVC;
+  [self closePresentedViews:NO completion:closePresentedViewsCompletion];
 
-  [self closePresentedViews:NO completion:chosenCompletion];
-
-  [_geminiContainerCoordinator stop];
-  _geminiContainerCoordinator = nil;
-  [_geminiFirstRunCoordinator stop];
-  _geminiFirstRunCoordinator = nil;
-  [_geminiEntryFlowCoordinator stop];
-  _geminiEntryFlowCoordinator = nil;
+  if (dismissGemini) {
+    [_geminiEntryFlowCoordinator stop];
+    _geminiEntryFlowCoordinator = nil;
+    id<GeminiCommands> geminiHandler = HandlerForProtocol(
+        _regularBrowser->GetCommandDispatcher(), GeminiCommands);
+    [geminiHandler dismissGeminiFlowWithCompletion:nil];
+  }
 
   // Verify that no modal views are left presented.
   ios::provider::LogIfModalViewsArePresented();
@@ -654,7 +672,7 @@ inline LayoutStateScenePassKey PassKey() {
 }
 
 - (void)maybeShowSettingsFromViewController {
-  if (self.isSigninInProgress) {
+  if (self.sceneState.signinInProgress) {
     return;
   }
   [self showSettingsFromViewController:nil];
@@ -683,14 +701,27 @@ inline LayoutStateScenePassKey PassKey() {
 
 - (void)showSettingsFromViewController:(UIViewController*)baseViewController
               hasDefaultBrowserBlueDot:(BOOL)hasDefaultBrowserBlueDot {
+  [self showSettingsFromViewController:baseViewController
+              hasDefaultBrowserBlueDot:hasDefaultBrowserBlueDot
+       shouldShowLevelUpWalkthroughIPH:NO];
+}
+
+- (void)showSettingsFromViewController:(UIViewController*)baseViewController
+       shouldShowLevelUpWalkthroughIPH:(BOOL)shouldShowLevelUpWalkthroughIPH {
+  [self showSettingsFromViewController:baseViewController
+              hasDefaultBrowserBlueDot:NO
+       shouldShowLevelUpWalkthroughIPH:shouldShowLevelUpWalkthroughIPH];
+}
+
+- (void)showSettingsFromViewController:(UIViewController*)baseViewController
+              hasDefaultBrowserBlueDot:(BOOL)hasDefaultBrowserBlueDot
+       shouldShowLevelUpWalkthroughIPH:(BOOL)shouldShowLevelUpWalkthroughIPH {
   if (!baseViewController) {
     baseViewController = self.activeViewController;
   }
 
-  BOOL signinInProgress = self.isSigninInProgress;
-  if (signinInProgress) {
-    [self stopSigninCoordinatorWithCompletionAnimated:NO];
-  }
+  BOOL hadSigninCoordinator = self.sceneState.signinInProgress;
+  [self stopSigninCoordinatorWithCompletionAnimated:NO];
 
   if (_settingsNavigationController) {
     DCHECK(_settingsNavigationController.presentingViewController)
@@ -704,11 +735,13 @@ inline LayoutStateScenePassKey PassKey() {
 
   __weak __typeof(self) weakSelf = self;
   auto presentSettings = ^{
-    [weakSelf presentSettingsWithBaseViewController:baseViewController
-                           hasDefaultBrowserBlueDot:hasDefaultBrowserBlueDot];
+    [weakSelf
+        presentSettingsWithBaseViewController:baseViewController
+                     hasDefaultBrowserBlueDot:hasDefaultBrowserBlueDot
+              shouldShowLevelUpWalkthroughIPH:shouldShowLevelUpWalkthroughIPH];
   };
 
-  if (signinInProgress) {
+  if (hadSigninCoordinator) {
     // Defer presentation to the next runloop tick to allow the sign-in UI
     // dismissal to complete and clean up the view hierarchy. `dispatch_async`
     // is used instead of a Chromium task runner to closely align with UIKit's
@@ -720,7 +753,7 @@ inline LayoutStateScenePassKey PassKey() {
 }
 
 - (void)showPriceTrackingNotificationsSettings {
-  CHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     __weak SceneCoordinator* weakSelf = self;
     [self closePresentedViews:NO
@@ -772,6 +805,11 @@ inline LayoutStateScenePassKey PassKey() {
   CHECK(!self.currentBrowser->GetProfile()->IsOffTheRecord())
       << "Current interface is incognito and should NOT show history. Call "
          "this on regular interface.";
+
+  if (_historyCoordinator) {
+    [self stopHistoryCoordinator];
+  }
+
   _historyCoordinator = CreateHistoryCoordinator(self.activeViewController,
                                                  _regularBrowser.get());
   _historyCoordinator.loadStrategy = UrlLoadStrategy::NORMAL;
@@ -790,6 +828,10 @@ inline LayoutStateScenePassKey PassKey() {
   }
   if (_assistantAIMCoordinator) {
     [self revealAssistantInMinimizedState:minimized];
+    // If the app was backgrounded, the OS might have killed the WebProcess.
+    // Calling loadIfNecessary ensures the WebState restarts the process and
+    // reloads the page if it died, while being a no-op if it is still alive.
+    [_assistantAIMCoordinator loadIfNecessary];
     return;
   }
   _assistantAIMCoordinator = [[AssistantAIMCoordinator alloc]
@@ -853,17 +895,20 @@ inline LayoutStateScenePassKey PassKey() {
   BOOL incognito = self.currentBrowser->type() == Browser::Type::kIncognito;
   TabGridPage page =
       incognito ? TabGridPageIncognitoTabs : TabGridPageRegularTabs;
-  if (mode == TabGridOpeningMode::kRegular && incognito) {
-    [self.UIHandler setCurrentInterfaceForMode:ApplicationMode::NORMAL];
-    page = TabGridPageRegularTabs;
-  } else if (mode == TabGridOpeningMode::kIncognito && !incognito) {
-    [self.UIHandler setCurrentInterfaceForMode:ApplicationMode::INCOGNITO];
-    page = TabGridPageIncognitoTabs;
-  } else if (mode == TabGridOpeningMode::kTabGroups) {
-    [self.UIHandler setCurrentInterfaceForMode:ApplicationMode::NORMAL];
-    page = TabGridPageTabGroups;
+  switch (mode) {
+    case TabGridOpeningMode::kRegular:
+      page = TabGridPageRegularTabs;
+      break;
+    case TabGridOpeningMode::kIncognito:
+      page = TabGridPageIncognitoTabs;
+      break;
+    case TabGridOpeningMode::kTabGroups:
+      page = TabGridPageTabGroups;
+      break;
+    case TabGridOpeningMode::kDefault:
+      break;
   }
-
+  [self hideAssistant];
   [self showTabSwitcherAtPage:page];
 }
 
@@ -1306,6 +1351,35 @@ inline LayoutStateScenePassKey PassKey() {
 
 #pragma mark - SettingsCommands
 
+// Vivaldi
+- (void)showVivaldiAdAndTrackerBlockerSettingsFromViewController:
+    (UIViewController*)baseViewController {
+  if (_settingsNavigationController) {
+    [_settingsNavigationController
+        showVivaldiAdAndTrackerBlockerSettingsFromViewController:
+            baseViewController];
+    return;
+  }
+
+  [self showSettingsFromViewController:baseViewController];
+  if (_settingsNavigationController) {
+    [_settingsNavigationController
+        showVivaldiAdAndTrackerBlockerSettingsFromViewController:nil];
+    return;
+  }
+
+  __weak __typeof(self) weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    __strong __typeof(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      return;
+    }
+    [strongSelf->_settingsNavigationController
+        showVivaldiAdAndTrackerBlockerSettingsFromViewController:nil];
+  });
+}
+// End Vivaldi
+
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 - (void)showAccountsSettingsFromViewController:
             (UIViewController*)baseViewController
@@ -1317,10 +1391,14 @@ inline LayoutStateScenePassKey PassKey() {
                                ![self isTabAvailableToPresentViewController])) {
     return;
   }
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
 
   if (self.currentBrowser->type() == Browser::Type::kIncognito) {
-    NOTREACHED();
+    // This can occur if the URL ended up loading while the user switched to
+    // incognito mode. This can occur in particular in case of faulty internet
+    // connection, that caused the URL to ends up loading long after the request
+    // was sent.
+    return;
   }
   if (_settingsNavigationController) {
     [_settingsNavigationController
@@ -1353,6 +1431,7 @@ inline LayoutStateScenePassKey PassKey() {
       BWGControllerForBrowser:_regularBrowser.get()
                      delegate:self];
 
+  // TODO(crbug.com/566220673): Standardize modal presentation across settings.
   UIViewController* presenter = self.activeViewController;
   while (presenter.presentedViewController) {
     presenter = presenter.presentedViewController;
@@ -1362,10 +1441,62 @@ inline LayoutStateScenePassKey PassKey() {
                         completion:nil];
 }
 
+- (void)showGeminiContextualCueSettings {
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showGeminiContextualCueSettings];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      BWGContextualCueControllerForBrowser:_regularBrowser.get()
+                                  delegate:self];
+
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
+- (void)showSuggestionsFromGemini {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+
+  if (self.sceneState.isUIBlocked) {
+    // This could occur due to race condition with multiple windows and
+    // simultaneous taps. See crbug.com/368310663.
+    return;
+  }
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showSuggestionsFromGemini];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      geminiSuggestionsControllerForBrowser:_regularBrowser.get()
+                                   delegate:self];
+
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
+- (void)showSuggestionsFromGeminiHelpImprove {
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showSuggestionsFromGeminiHelpImprove];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      geminiHelpImproveControllerForBrowser:_regularBrowser.get()
+                                   delegate:self];
+
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 - (void)showGoogleServicesSettingsFromViewController:
     (UIViewController*)baseViewController {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (!baseViewController) {
     baseViewController = self.activeViewController;
   }
@@ -1390,7 +1521,7 @@ inline LayoutStateScenePassKey PassKey() {
 // The user must be signed-in and sign-in must be enabled.
 - (void)showSyncSettingsFromViewController:
     (UIViewController*)baseViewController {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     [_settingsNavigationController
         showSyncSettingsFromViewController:baseViewController];
@@ -1428,7 +1559,7 @@ inline LayoutStateScenePassKey PassKey() {
     return;
   } // End Vivaldi
 
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     [_settingsNavigationController
         showSyncPassphraseSettingsFromViewController:baseViewController];
@@ -1469,17 +1600,87 @@ inline LayoutStateScenePassKey PassKey() {
   }];
 }
 
-- (void)showAutofillAndPasswordsSettings {
+// TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
+- (void)showPasswordSettingsFromViewController:
+    (UIViewController*)baseViewController {
   __weak SceneCoordinator* weakSelf = self;
   [self dismissModalDialogsWithCompletion:^{
-    [weakSelf showAutofillAndPasswordsSettingsAfterModalDismiss];
+    [weakSelf showPasswordSettingsAfterModalDismissFromViewController:
+                  baseViewController];
   }];
+}
+
+- (void)showAutofillAndPasswordsSettingsWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer {
+  __weak SceneCoordinator* weakSelf = self;
+  [self dismissModalDialogsWithCompletion:^{
+    [weakSelf
+        showAutofillAndPasswordsSettingsAfterModalDismissWithReferrer:referrer];
+  }];
+}
+
+- (void)showIdentityDocsWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showIdentityDocsWithReferrer:referrer];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      identityDocsControllerForBrowser:_regularBrowser.get()
+                              referrer:referrer
+                              delegate:self];
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
+- (void)showTravelWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showTravelWithReferrer:referrer];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      travelControllerForBrowser:_regularBrowser.get()
+                        referrer:referrer
+                        delegate:self];
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
+- (void)showShoppingWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showShoppingWithReferrer:referrer];
+    return;
+  }
+
+  _settingsNavigationController = [SettingsNavigationController
+      shoppingControllerForBrowser:_regularBrowser.get()
+                          referrer:referrer
+                          delegate:self];
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
 }
 
 - (void)showAutofillSettings {
   __weak SceneCoordinator* weakSelf = self;
   [self dismissModalDialogsWithCompletion:^{
     [weakSelf showAutofillSettingsAfterModalDismiss];
+  }];
+}
+
+- (void)showAutofillSettingsFromNotice {
+  __weak SceneCoordinator* weakSelf = self;
+  [self dismissModalDialogsWithCompletion:^{
+    [weakSelf showAutofillSettingsFromNoticeAfterModalDismiss];
   }];
 }
 
@@ -1542,7 +1743,7 @@ inline LayoutStateScenePassKey PassKey() {
 // TODO(crbug.com/41352590) : Do not pass baseViewController through dispatcher.
 - (void)showProfileSettingsFromViewController:
     (UIViewController*)baseViewController {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     [_settingsNavigationController
         showProfileSettingsFromViewController:baseViewController];
@@ -1558,7 +1759,7 @@ inline LayoutStateScenePassKey PassKey() {
 }
 
 - (void)showCreditCardSettings {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     [_settingsNavigationController showCreditCardSettings];
     return;
@@ -1705,6 +1906,10 @@ inline LayoutStateScenePassKey PassKey() {
 
 #pragma mark - Properties
 
+- (id<SceneSignInCommands>)sceneSignInEndpoint {
+  return self;
+}
+
 - (void)setTabGridDelegate:(id<TabGridCoordinatorDelegate>)delegate {
   _tabGridDelegate = delegate;
   _tabGridCoordinator.delegate = delegate;
@@ -1715,7 +1920,7 @@ inline LayoutStateScenePassKey PassKey() {
 }
 
 - (void)setIncognitoBrowser:(Browser*)incognitoBrowser {
-  if (!IsAlertCrashFixKillSwitchEnabled() && _incognitoBrowser) {
+  if (_incognitoBrowser) {
     [_incognitoBrowser->GetCommandDispatcher() stopDispatchingToTarget:self];
   }
   _incognitoBrowser = incognitoBrowser;
@@ -1747,9 +1952,6 @@ inline LayoutStateScenePassKey PassKey() {
       .browser;
 }
 
-- (BOOL)isSigninInProgress {
-  return _signinCoordinator != nil;
-}
 
 #pragma mark - PolicyWatcherBrowserAgentObserving
 
@@ -1805,6 +2007,23 @@ inline LayoutStateScenePassKey PassKey() {
   [self stopPasswordCheckupCoordinator];
 }
 
+#pragma mark - PasswordSettingsCoordinatorDelegate
+
+- (void)passwordSettingsCoordinatorDidRemove:
+    (PasswordSettingsCoordinator*)coordinator {
+  CHECK_EQ(_passwordSettingsCoordinator, coordinator);
+  [self stopPasswordSettingsCoordinator];
+}
+
+#pragma mark - GeminiWebModalCoordinatorDelegate
+
+- (void)geminiWebModalCoordinatorDidDismiss:
+    (GeminiWebModalCoordinator*)coordinator {
+  CHECK_EQ(_geminiWebModalCoordinator, coordinator);
+  [_geminiWebModalCoordinator stop];
+  _geminiWebModalCoordinator = nil;
+}
+
 #pragma mark - HistoryCoordinatorDelegate
 
 - (void)closeHistoryWithCompletion:(ProceduralBlock)completion {
@@ -1856,14 +2075,17 @@ inline LayoutStateScenePassKey PassKey() {
 // and blue dot promo state.
 - (void)presentSettingsWithBaseViewController:
             (UIViewController*)baseViewController
-                     hasDefaultBrowserBlueDot:(BOOL)hasDefaultBrowserBlueDot {
+                     hasDefaultBrowserBlueDot:(BOOL)hasDefaultBrowserBlueDot
+              shouldShowLevelUpWalkthroughIPH:
+                  (BOOL)shouldShowLevelUpWalkthroughIPH {
   [self.sceneState.profileState.appState.deferredRunner
       runBlockNamed:kStartupInitPrefObservers];
 
   _settingsNavigationController = [SettingsNavigationController
       mainSettingsControllerForBrowser:_regularBrowser.get()
                               delegate:self
-              hasDefaultBrowserBlueDot:hasDefaultBrowserBlueDot];
+              hasDefaultBrowserBlueDot:hasDefaultBrowserBlueDot
+       shouldShowLevelUpWalkthroughIPH:shouldShowLevelUpWalkthroughIPH];
   [baseViewController presentViewController:_settingsNavigationController
                                    animated:YES
                                  completion:nil];
@@ -2047,7 +2269,7 @@ inline LayoutStateScenePassKey PassKey() {
     // dispatched command.
     baseViewController = self.activeViewController;
   }
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
 
   if (_settingsNavigationController) {
     [_settingsNavigationController
@@ -2065,16 +2287,43 @@ inline LayoutStateScenePassKey PassKey() {
                                  completion:nil];
 }
 
-// Shows the Autofill and Passwords settings in the settings UI.
-- (void)showAutofillAndPasswordsSettingsAfterModalDismiss {
-  DCHECK(!self.isSigninInProgress);
+// Shows the Password Settings in the settings UI.
+- (void)showPasswordSettingsAfterModalDismissFromViewController:
+    (UIViewController*)baseViewController {
+  if (!baseViewController) {
+    // TODO(crbug.com/41352590): Don't pass base view controller through
+    // dispatched command.
+    baseViewController = self.activeViewController;
+  }
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
 
   if (_settingsNavigationController) {
-    [_settingsNavigationController showAutofillAndPasswordsSettings];
+    [_settingsNavigationController
+        showPasswordSettingsFromViewController:baseViewController];
+    return;
+  }
+
+  [self stopPasswordSettingsCoordinator];
+  _passwordSettingsCoordinator = [[PasswordSettingsCoordinator alloc]
+      initWithBaseViewController:baseViewController
+                         browser:_regularBrowser.get()];
+  _passwordSettingsCoordinator.delegate = self;
+  [_passwordSettingsCoordinator start];
+}
+
+// Shows the Autofill and Passwords settings in the settings UI.
+- (void)showAutofillAndPasswordsSettingsAfterModalDismissWithReferrer:
+    (autofill::autofill_metrics::AutofillSettingsReferrer)referrer {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+
+  if (_settingsNavigationController) {
+    [_settingsNavigationController
+        showAutofillAndPasswordsSettingsWithReferrer:referrer];
     return;
   }
   _settingsNavigationController = [SettingsNavigationController
       autofillAndPasswordsControllerForBrowser:_regularBrowser.get()
+                                      referrer:referrer
                                       delegate:self];
   [self.activeViewController presentViewController:_settingsNavigationController
                                           animated:YES
@@ -2083,7 +2332,7 @@ inline LayoutStateScenePassKey PassKey() {
 
 // Shows the Autofill settings in the settings UI.
 - (void)showAutofillSettingsAfterModalDismiss {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
 
   if (_settingsNavigationController) {
     [_settingsNavigationController showAutofillSettings];
@@ -2091,8 +2340,30 @@ inline LayoutStateScenePassKey PassKey() {
   }
   _settingsNavigationController = [SettingsNavigationController
       autofillAndPasswordsControllerForBrowser:_regularBrowser.get()
+                                      referrer:autofill::autofill_metrics::
+                                                   AutofillSettingsReferrer::
+                                                       kFillingFlowDropdown
                                       delegate:self];
   [_settingsNavigationController showAutofillSettings];
+  [self.activeViewController presentViewController:_settingsNavigationController
+                                          animated:YES
+                                        completion:nil];
+}
+
+// Shows the Autofill settings in the settings UI from an Autofill notice (no
+// back button).
+- (void)showAutofillSettingsFromNoticeAfterModalDismiss {
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
+
+  if (_settingsNavigationController) {
+    [_settingsNavigationController showAutofillSettingsFromNotice];
+    return;
+  }
+  _settingsNavigationController = [[SettingsNavigationController alloc]
+      initWithRootViewController:nil
+                         browser:_regularBrowser.get()
+                        delegate:self];
+  [_settingsNavigationController showAutofillSettingsFromNotice];
   [self.activeViewController presentViewController:_settingsNavigationController
                                           animated:YES
                                         completion:nil];
@@ -2174,7 +2445,7 @@ inline LayoutStateScenePassKey PassKey() {
                                    timeout:(base::TimeDelta)timeout
                                 completion:
                                     (UserFeedbackDataCallback)completion {
-  DCHECK(!self.isSigninInProgress);
+  CHECK(!self.sceneState.signinInProgress, base::NotFatalUntil::M160);
   if (_settingsNavigationController) {
     return;
   }
@@ -2296,6 +2567,13 @@ inline LayoutStateScenePassKey PassKey() {
   _passwordCheckupCoordinator = nil;
 }
 
+// Stops the PasswordSettingsCoordinator.
+- (void)stopPasswordSettingsCoordinator {
+  [_passwordSettingsCoordinator stop];
+  _passwordSettingsCoordinator.delegate = nil;
+  _passwordSettingsCoordinator = nil;
+}
+
 // Creates the settings navigation controller for the safety check if it doesn't
 // exist.
 - (void)createSafetyCheckSettingsWithReferrer:
@@ -2326,7 +2604,7 @@ inline LayoutStateScenePassKey PassKey() {
   SigninCoordinatorCompletionCallback signinCompletion =
       signinCoordinator.signinCompletion;
   signinCoordinator.signinCompletion = nil;
-  CHECK(signinCompletion, base::NotFatalUntil::M142);
+  CHECK(signinCompletion);
   // The `signinCoordinator` must be nil here, because `_signinCoordinator`
   // was set to `nil` above.
   signinCompletion(nil, SigninCoordinatorResultInterrupted, nil);
@@ -2441,6 +2719,9 @@ inline LayoutStateScenePassKey PassKey() {
   // If the Safari data import workflow is active, stop it.
   [self stopSafariDataImportCoordinator];
 
+  // Stop the password settings.
+  [self stopPasswordSettingsCoordinator];
+
   // If the guided tour is active, stop it.
   FirstRunProfileAgent* firstRunAgent =
       [FirstRunProfileAgent agentFromProfile:self.sceneState.profileState];
@@ -2544,14 +2825,22 @@ inline LayoutStateScenePassKey PassKey() {
     return;
   }
 
-  if (_geminiContainerCoordinator) {
-    __weak __typeof(self) weakSelf = self;
-    [_geminiContainerCoordinator dismissWithCompletion:^{
-      [weakSelf geminiContainerCoordinatorDidDismiss];
-      if (completion) {
-        completion();
-      }
-    }];
+  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
+    if (_geminiContainerCoordinator) {
+      __weak __typeof(self) weakSelf = self;
+      [_geminiContainerCoordinator dismissWithCompletion:^{
+        [weakSelf geminiContainerCoordinatorDidDismiss];
+        if (completion) {
+          completion();
+        }
+      }];
+      return;
+    }
+    // If feature flag is enabled but container is not present then just run the
+    // completion block.
+    if (completion) {
+      completion();
+    }
     return;
   }
 
@@ -2695,6 +2984,39 @@ inline LayoutStateScenePassKey PassKey() {
   } else {
     geminiBrowserAgent->ShowFloatyIfInvoked(animated, source);
   }
+}
+
+
+- (void)minimizeGeminiIfInvoked {
+  if (IsIOSGeminiBottomSheetMigrationEnabled()) {
+    [_geminiContainerCoordinator minimize];
+    return;
+  }
+
+  // Calling CollapseFloatyIfInvoked would minimize the floaty for the overlay
+  // use case.
+  GeminiBrowserAgent* geminiBrowserAgent =
+      GeminiBrowserAgent::FromBrowser(_regularBrowser.get());
+  if (geminiBrowserAgent) {
+    geminiBrowserAgent->CollapseFloatyIfInvoked();
+  }
+}
+
+- (void)showGeminiWebModalForURL:(const GURL&)URL {
+  CHECK(IsPageActionMenuEnabled());
+  if (_geminiWebModalCoordinator) {
+    return;
+  }
+
+  UIViewController* baseViewController = IsUseSceneViewControllerEnabled()
+                                             ? _viewController
+                                             : self.activeViewController;
+  _geminiWebModalCoordinator = [[GeminiWebModalCoordinator alloc]
+      initWithBaseViewController:baseViewController
+                         browser:_regularBrowser.get()
+                             URL:URL];
+  _geminiWebModalCoordinator.delegate = self;
+  [_geminiWebModalCoordinator start];
 }
 
 #pragma mark - Helper methods for Gemini entry flow

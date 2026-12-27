@@ -16,6 +16,9 @@ import static org.mockito.Mockito.when;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.view.ViewGroup;
@@ -33,15 +36,17 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.annotation.Config;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
+import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
-import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.util.BrowserUiUtils.ModuleTypeOnStartAndNtp;
+import org.chromium.components.search_engines.AiModeButtonUiConfig;
 import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.url.JUnitTestGURLs;
 
 /** Unit tests for {@link ComposeplateCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ComposeplateCoordinatorUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -50,7 +55,6 @@ public class ComposeplateCoordinatorUnitTest {
     @Mock private View mIncognitoButton;
     @Mock private View mComposeplateButton;
     @Mock private View.OnClickListener mOriginalOnClickListener;
-    @Mock private Profile mProfile;
 
     private Context mContext;
     private ComposeplateCoordinator mCoordinator;
@@ -63,16 +67,16 @@ public class ComposeplateCoordinatorUnitTest {
                         ApplicationProvider.getApplicationContext(),
                         R.style.Theme_BrowserUI_DayNight);
         IncognitoUtils.setEnabledForTesting(true);
-        assertTrue(IncognitoUtils.isIncognitoModeEnabled(mProfile));
 
         when(mParentView.findViewById(R.id.composeplate_view)).thenReturn(mComposeplateView);
         when(mParentView.getResources()).thenReturn(mContext.getResources());
         when(mComposeplateView.getContext()).thenReturn(mContext);
+        when(mComposeplateView.getResources()).thenReturn(mContext.getResources());
         when(mComposeplateView.findViewById(R.id.incognito_button)).thenReturn(mIncognitoButton);
         when(mComposeplateView.findViewById(R.id.composeplate_button))
                 .thenReturn(mComposeplateButton);
 
-        mCoordinator = new ComposeplateCoordinator(mParentView, mProfile);
+        mCoordinator = new ComposeplateCoordinator(mParentView);
         mPropertyModel = mCoordinator.getModelForTesting();
     }
 
@@ -162,6 +166,69 @@ public class ComposeplateCoordinatorUnitTest {
         assertEquals(colorStateList, mPropertyModel.get(ComposeplateProperties.COLOR_STATE_LIST));
         assertEquals(textStyleResId, mPropertyModel.get(ComposeplateProperties.TEXT_STYLE_RES_ID));
         verify(mComposeplateView).applyWhiteBackground(eq(false));
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA + ":change_button_color/true")
+    public void testSetLayoutWidth_buttonColorEnabled_phone() {
+        verifyComposeplateWidth(
+                /* lateralMargin= */ mContext.getResources()
+                        .getDimensionPixelSize(R.dimen.composeplate_view_lateral_margin));
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    @EnableFeatures(ChromeFeatureList.NTP_AURORA + ":change_button_color/true")
+    public void testSetLayoutWidth_buttonColorEnabled_tablet() {
+        verifyComposeplateWidth(
+                /* lateralMargin= */ mContext.getResources()
+                        .getDimensionPixelSize(R.dimen.composeplate_view_lateral_margin));
+    }
+
+    @Test
+    public void testUpdateAiModeButtonUiConfig() {
+        assertNull(mPropertyModel.get(ComposeplateProperties.AI_MODE_BUTTON_UI_CONFIG));
+
+        AiModeButtonUiConfig aiModeButtonUiConfig =
+                new AiModeButtonUiConfig(
+                        "AI Mode",
+                        "Ask AI Mode",
+                        "AI Mode button",
+                        "Always show AI Mode",
+                        "Ask AI Mode",
+                        /* faviconUrl= */ JUnitTestGURLs.RED_1,
+                        /* navigationUrl= */ "https://www.red.com/search?q={searchTerms}",
+                        /* navigationUrlEmpty= */ JUnitTestGURLs.URL_2);
+        mCoordinator.updateAiModeButtonUiConfig(aiModeButtonUiConfig);
+
+        assertEquals(
+                aiModeButtonUiConfig,
+                mPropertyModel.get(ComposeplateProperties.AI_MODE_BUTTON_UI_CONFIG));
+        verify(mComposeplateView).setAiModeButtonUiConfig(eq(aiModeButtonUiConfig));
+    }
+
+    @Test
+    public void testUpdateAiModeButtonIcon() {
+        assertNull(mPropertyModel.get(ComposeplateProperties.AI_MODE_BUTTON_ICON));
+
+        Drawable drawable = new ColorDrawable(Color.RED);
+        mCoordinator.updateAiModeButtonIcon(drawable, /* shouldTint= */ false);
+
+        ComposeplateProperties.AiModeButtonIcon icon =
+                mPropertyModel.get(ComposeplateProperties.AI_MODE_BUTTON_ICON);
+        assertEquals(drawable, icon.drawable);
+        assertFalse(icon.shouldTint);
+        verify(mComposeplateView).setAiModeButtonIcon(eq(icon));
+    }
+
+    private void verifyComposeplateWidth(int lateralMargin) {
+        ViewGroup.MarginLayoutParams layoutParams = new ViewGroup.MarginLayoutParams(100, 100);
+        when(mComposeplateView.getLayoutParams()).thenReturn(layoutParams);
+
+        int searchBoxWidth = 400;
+        mCoordinator.setLayoutWidth(searchBoxWidth);
+
+        assertEquals(searchBoxWidth - 2 * lateralMargin, layoutParams.width);
     }
 
     private View.OnClickListener getCapturedOnClickListener(View button) {

@@ -21,14 +21,14 @@ class AISearchTaskInfo : public TaskInfo {
 
   // TaskInfo implementation.
   TaskType GetTaskType() const override { return TaskType::kAISearch; }
-  std::string GetTitle() const override { return "Search with AI Mode"; }
+  std::string GetTitle() const override {
+    return l10n_util::GetStringUTF8(IDS_IOS_LEVEL_UP_FEATURE_AI_SEARCH);
+  }
   std::string GetTaskDescription() const override {
-    return "Ask anything and get the best of the web";
+    return l10n_util::GetStringUTF8(
+        IDS_IOS_LEVEL_UP_FEATURE_AI_SEARCH_DESCRIPTION);
   }
-  std::string GetIconSymbolName() const override {
-    return base::SysNSStringToUTF8(kMagnifyingglassSparkSymbol);
-  }
-  bool IsCustomSymbol() const override { return true; }
+  Symbol GetIconSymbol() const override { return SymbolMagnifyingglassSpark; }
   LevelUpTaskCategory GetCategory() const override {
     return LevelUpTaskCategory::kSearch;
   }
@@ -39,11 +39,12 @@ class AISearchTaskInfo : public TaskInfo {
     return l10n_util::GetStringUTF8(IDS_IOS_LEVEL_UP_TASK_COMPLETED_AI_SEARCH);
   }
   TaskInfo::NavigationAction GetNavigationAction() const override {
-    return base::BindRepeating(^(CommandDispatcher* dispatcher) {
-      id<NewTabPageCommands> handler =
-          HandlerForProtocol(dispatcher, NewTabPageCommands);
-      [handler presentAIModeBubble];
-    });
+    return base::BindRepeating(
+        ^(CommandDispatcher* dispatcher, Browser* browser) {
+          id<NewTabPageCommands> handler =
+              HandlerForProtocol(dispatcher, NewTabPageCommands);
+          [handler presentAIModeBubble];
+        });
   }
 };
 

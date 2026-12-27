@@ -16,7 +16,6 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
 #include "base/observer_list.h"
-#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -49,6 +48,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
+#include "extensions/buildflags/buildflags.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "services/network/public/mojom/socket_factory.mojom.h"
@@ -776,9 +776,7 @@ void MediaRouterDesktop::InitializeMediaRouteProviders() {
 
   InitializeWiredDisplayMediaRouteProvider();
   InitializeCastMediaRouteProvider();
-  if (DialMediaRouteProviderEnabled()) {
-    InitializeDialMediaRouteProvider();
-  }
+  InitializeDialMediaRouteProvider();
   if (RedirectionMediaRouteProviderEnabled()) {
     InitializeRedirectionMediaRouteProvider();
   }
@@ -944,8 +942,7 @@ MediaRouterDesktop::GetProviderIdForPresentation(
     const std::string& presentation_id) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (presentation_id == kAutoJoinPresentationId ||
-      base::StartsWith(presentation_id, kCastPresentationIdPrefix,
-                       base::CompareCase::SENSITIVE)) {
+      presentation_id.starts_with(kCastPresentationIdPrefix)) {
     return mojom::MediaRouteProviderId::CAST;
   }
   for (const auto& provider_to_routes : routes_query_.providers_to_routes()) {

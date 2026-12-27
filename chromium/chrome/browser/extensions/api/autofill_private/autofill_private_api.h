@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_EXTENSIONS_API_AUTOFILL_PRIVATE_AUTOFILL_PRIVATE_API_H_
 
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
+#include "components/autofill/core/browser/network/autofill_ai/wallet_pass_access_manager.h"
+#include "components/one_time_tokens/core/browser/user_data_processing_consent_states.h"
 #include "components/prefs/pref_service.h"
 #include "extensions/browser/extension_function.h"
 #include "extensions/browser/extension_function_histogram_value.h"
@@ -37,6 +39,7 @@ class AutofillPrivateExtensionFunction : public ExtensionFunction {
 
   autofill::AddressDataManager* address_data_manager();
   autofill::ContentAutofillClient* autofill_client();
+  autofill::EntityDataManager* entity_data_manager();
   autofill::PaymentsDataManager* payments_data_manager();
 };
 
@@ -527,6 +530,48 @@ class AutofillPrivateGetEntityInstanceByGuidFunction
   std::unique_ptr<device_reauth::DeviceAuthenticator> authenticator_;
 };
 
+class AutofillPrivateGetDetailsForUpsertPassFunction
+    : public AutofillPrivateExtensionFunction {
+ public:
+  AutofillPrivateGetDetailsForUpsertPassFunction() = default;
+  AutofillPrivateGetDetailsForUpsertPassFunction(
+      const AutofillPrivateGetDetailsForUpsertPassFunction&) = delete;
+  AutofillPrivateGetDetailsForUpsertPassFunction& operator=(
+      const AutofillPrivateGetDetailsForUpsertPassFunction&) = delete;
+  DECLARE_EXTENSION_FUNCTION("autofillPrivate.getDetailsForUpsertPass",
+                             AUTOFILLPRIVATE_GETDETAILSFORUPSERTPASS)
+
+ protected:
+  ~AutofillPrivateGetDetailsForUpsertPassFunction() override = default;
+
+  // ExtensionFunction overrides.
+  ResponseAction Run() override;
+
+ private:
+  void OnGetDetailsForUpsertPassResponse(
+      base::expected<
+          autofill::WalletPassAccessManager::GetDetailsForUpsertPassResponse,
+          wallet::WalletHttpClient::WalletRequestError> response);
+};
+
+class AutofillPrivatePreloadDetailsForUpsertPassFunction
+    : public AutofillPrivateExtensionFunction {
+ public:
+  AutofillPrivatePreloadDetailsForUpsertPassFunction() = default;
+  AutofillPrivatePreloadDetailsForUpsertPassFunction(
+      const AutofillPrivatePreloadDetailsForUpsertPassFunction&) = delete;
+  AutofillPrivatePreloadDetailsForUpsertPassFunction& operator=(
+      const AutofillPrivatePreloadDetailsForUpsertPassFunction&) = delete;
+  DECLARE_EXTENSION_FUNCTION("autofillPrivate.preloadDetailsForUpsertPass",
+                             AUTOFILLPRIVATE_PRELOADDETAILSFORUPSERTPASS)
+
+ protected:
+  ~AutofillPrivatePreloadDetailsForUpsertPassFunction() override = default;
+
+  // ExtensionFunction overrides.
+  ResponseAction Run() override;
+};
+
 class AutofillPrivateGetWritableEntityTypesFunction
     : public AutofillPrivateExtensionFunction {
  public:
@@ -717,6 +762,29 @@ class AutofillPrivateToggleAutofillAiReauthRequirementFunction
   void OnReauthCompleted(bool auth_succeeded);
 
   std::unique_ptr<device_reauth::DeviceAuthenticator> authenticator_;
+};
+
+class AutofillPrivateFetchUserDataProcessingConsentFunction
+    : public AutofillPrivateExtensionFunction {
+ public:
+  AutofillPrivateFetchUserDataProcessingConsentFunction() = default;
+  AutofillPrivateFetchUserDataProcessingConsentFunction(
+      const AutofillPrivateFetchUserDataProcessingConsentFunction&) = delete;
+  AutofillPrivateFetchUserDataProcessingConsentFunction& operator=(
+      const AutofillPrivateFetchUserDataProcessingConsentFunction&) = delete;
+  DECLARE_EXTENSION_FUNCTION("autofillPrivate.fetchUserDataProcessingConsent",
+                             AUTOFILLPRIVATE_FETCHUSERDATAPROCESSINGCONSENT)
+
+ protected:
+  ~AutofillPrivateFetchUserDataProcessingConsentFunction() override = default;
+
+  // ExtensionFunction overrides.
+  ResponseAction Run() override;
+
+ private:
+  void OnConsentFetched(
+      std::optional<one_time_tokens::UserDataProcessingConsentStates>
+          consent_states);
 };
 
 }  // namespace extensions

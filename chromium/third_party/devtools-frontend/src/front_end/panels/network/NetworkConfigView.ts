@@ -7,9 +7,10 @@ import * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
 import * as SDK from '../../core/sdk/sdk.js';
-import * as Protocol from '../../generated/protocol.js';
+import type * as Protocol from '../../generated/protocol.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
 import * as UI from '../../ui/legacy/legacy.js';
+import {html, render} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 import * as MobileThrottling from '../mobile_throttling/mobile_throttling.js';
 import * as EmulationComponents from '../settings/emulation/components/components.js';
@@ -18,50 +19,45 @@ import networkConfigViewStyles from './networkConfigView.css.js';
 
 const UIStrings = {
   /**
-   * @description Text in the Network conditions panel shown in the dropdown where the user chooses the user agent.
+   * @description Option in network conditions view of the Network panel shown in user agent dropdown.
    */
   custom: 'Custom…',
   /**
-   * @description Placeholder text shown in the input box where a user is expected to add a custom user agent.
+   * @description Placeholder text for custom user agent input in network conditions view of the Network panel.
    */
   enterACustomUserAgent: 'Enter a custom user agent',
   /**
-   * @description Error message when the custom user agent field is empty.
+   * @description Error message in network conditions view of the Network panel when custom user agent is empty.
    */
   customUserAgentFieldIsRequired: 'Custom user agent field is required',
   /**
-   * @description Header for the caching settings within the network conditions panel.
+   * @description Section header for caching settings in network conditions view of the Network panel.
    */
   caching: 'Caching',
   /**
-   * @description Option in the network conditions panel to disable the cache.
+   * @description Checkbox label to disable cache in network conditions view of the Network panel.
    */
   disableCache: 'Disable cache',
   /**
-   * @description Header in Network conditions panel for the network throttling and emulation settings.
+   * @description Section header for network throttling settings in network conditions view of the Network panel.
    */
   networkThrottling: 'Network',
   /**
-   * @description Header in the network conditions panel for the user agent settings.
+   * @description Section header for user agent settings in network conditions view of the Network panel.
    */
   userAgent: 'User agent',
   /**
-   * @description User agent setting in the network conditions panel to use the browser's default value.
+   * @description Checkbox label in network conditions view of the Network panel to use browser default user agent.
    */
   selectAutomatically: 'Use browser default',
   /**
-   * @description Title of a section in the Network conditions panel that includes
-   * a set of checkboxes to override the content encodings supported by the browser.
+   * @description Status message in network conditions view of the Network panel after updating user agent client hints.
    */
-  acceptedEncoding: 'Accepted `Content-Encoding`s',
+  clientHintsStatusText: 'User agent updated',
   /**
-   * @description Status text displayed after updating user agent client hints.
+   * @description Accessible announcement when network conditions view is shown.
    */
-  clientHintsStatusText: 'User agent updated.',
-  /**
-   * @description The aria alert message when the Network conditions panel is shown.
-   */
-  networkConditionsPanelShown: 'Network conditions shown.',
+  networkConditionsPanelShown: 'Network conditions shown',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/network/NetworkConfigView.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -69,6 +65,19 @@ const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 let networkConfigViewInstance: NetworkConfigView;
 
 export class NetworkConfigView extends UI.Widget.VBox {
+  readonly #cacheDisabledSetting =
+      Common.Settings.Settings.instance().resolve(SDK.SDKSettings.cacheDisabledSettingDescriptor);
+  readonly #customUserAgentSetting = Common.Settings.Settings.instance().createSetting('custom-user-agent', '');
+  readonly #customUserAgentMetadataSetting =
+      Common.Settings.Settings.instance().createSetting<Protocol.Emulation.UserAgentMetadata|null>(
+          'custom-user-agent-metadata', null);
+
+  #autoCheckbox?: UI.UIUtils.CheckboxLabel;
+  #customUserAgentSelectBox?: HTMLElement;
+  #customSelectAndInput?: {select: HTMLSelectElement, input: HTMLInputElement, error: HTMLElement};
+  #clientHints?: EmulationComponents.UserAgentClientHintsForm.UserAgentClientHintsForm;
+  #userAgentUpdateButtonStatusText?: HTMLElement;
+
   constructor() {
     super({
       jslog: `${VisualLogging.panel('network-conditions').track({resize: true})}`,
@@ -79,12 +88,10 @@ export class NetworkConfigView extends UI.Widget.VBox {
     this.contentElement.classList.add('network-config');
 
     this.createCacheSection();
-    this.contentElement.createChild('div').classList.add('panel-section-separator');
+    this.contentElement.createChild('div', 'panel-section-separator');
     this.createNetworkThrottlingSection();
-    this.contentElement.createChild('div').classList.add('panel-section-separator');
+    this.contentElement.createChild('div', 'panel-section-separator');
     this.createUserAgentSection();
-    this.contentElement.createChild('div').classList.add('panel-section-separator');
-    this.createAcceptedEncodingSection();
   }
 
   static instance(opts: {
@@ -97,41 +104,46 @@ export class NetworkConfigView extends UI.Widget.VBox {
     return networkConfigViewInstance;
   }
 
-  static createUserAgentSelectAndInput(title: string): {
+  private createUserAgentSelectAndInput(title: string): {
     select: HTMLSelectElement,
     input: HTMLInputElement,
     error: HTMLElement,
   } {
-    const userAgentSetting = Common.Settings.Settings.instance().createSetting('custom-user-agent', '');
-    const userAgentMetadataSetting =
-        Common.Settings.Settings.instance().createSetting<Protocol.Emulation.UserAgentMetadata|null>(
-            'custom-user-agent-metadata', null);
     const userAgentSelectElement = document.createElement('select');
     userAgentSelectElement.setAttribute(
-        'jslog', `${VisualLogging.dropDown().track({change: true}).context(userAgentSetting.name)}`);
+        'jslog', `${VisualLogging.dropDown().track({change: true}).context(this.#customUserAgentSetting.name)}`);
     UI.ARIAUtils.setLabel(userAgentSelectElement, title);
 
     const customOverride = {title: i18nString(UIStrings.custom), value: 'custom'};
-    userAgentSelectElement.appendChild(UI.UIUtils.createOption(customOverride.title, customOverride.value, 'custom'));
-
-    for (const userAgentDescriptor of userAgentGroups) {
-      const groupElement = userAgentSelectElement.createChild('optgroup');
-      groupElement.label = userAgentDescriptor.title;
-      for (const userAgentVersion of userAgentDescriptor.values) {
-        const userAgentValue =
-            SDK.NetworkManager.MultitargetNetworkManager.patchUserAgentWithChromeVersion(userAgentVersion.value);
-        groupElement.appendChild(UI.UIUtils.createOption(
-            userAgentVersion.title, userAgentValue, Platform.StringUtilities.toKebabCase(userAgentVersion.title)));
-      }
-    }
+    const {patchUserAgentWithChromeVersion} = SDK.NetworkManager.MultitargetNetworkManager;
+    const {toKebabCase} = Platform.StringUtilities;
+    // clang-format off
+    // eslint-disable-next-line @devtools/no-lit-render-outside-of-view
+    render(html`
+      <option value=${customOverride.value} jslog=${VisualLogging.item('custom').track({click: true})}>
+        ${customOverride.title}
+      </option>
+      ${userAgentGroups.map(group => html`
+        <optgroup label=${group.title}>
+          ${group.values.map(val => html`
+            <option
+                value=${patchUserAgentWithChromeVersion(val.value)}
+                jslog=${VisualLogging.item(toKebabCase(val.title)).track({click: true})}>
+              ${val.title}
+            </option>
+          `)}
+        </optgroup>
+      `)}
+    `, userAgentSelectElement);
+    // clang-format on
 
     userAgentSelectElement.selectedIndex = 0;
 
     const otherUserAgentElement = UI.UIUtils.createInput('', 'text');
     otherUserAgentElement.setAttribute(
-        'jslog', `${VisualLogging.textField().track({change: true}).context(userAgentSetting.name)}`);
-    otherUserAgentElement.value = userAgentSetting.get();
-    UI.Tooltip.Tooltip.install(otherUserAgentElement, userAgentSetting.get());
+        'jslog', `${VisualLogging.textField().track({change: true}).context(this.#customUserAgentSetting.name)}`);
+    otherUserAgentElement.value = this.#customUserAgentSetting.get();
+    UI.Tooltip.Tooltip.install(otherUserAgentElement, this.#customUserAgentSetting.get());
     otherUserAgentElement.placeholder = i18nString(UIStrings.enterACustomUserAgent);
     otherUserAgentElement.required = true;
     UI.ARIAUtils.setLabel(otherUserAgentElement, otherUserAgentElement.placeholder);
@@ -143,57 +155,11 @@ export class NetworkConfigView extends UI.Widget.VBox {
       errorElement.textContent = i18nString(UIStrings.customUserAgentFieldIsRequired);
     }
 
-    settingChanged();
-    userAgentSelectElement.addEventListener('change', userAgentSelected, false);
-    otherUserAgentElement.addEventListener('input', applyOtherUserAgent, false);
-
-    function userAgentSelected(): void {
-      const value = userAgentSelectElement.options[userAgentSelectElement.selectedIndex].value;
-      if (value !== customOverride.value) {
-        userAgentSetting.set(value);
-        otherUserAgentElement.value = value;
-        UI.Tooltip.Tooltip.install(otherUserAgentElement, value);
-        const userAgentMetadata = getUserAgentMetadata(value);
-        userAgentMetadataSetting.set(userAgentMetadata);
-        SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(value, userAgentMetadata);
-      } else {
-        userAgentMetadataSetting.set(null);
-        otherUserAgentElement.select();
-      }
-      errorElement.textContent = '';
-      const userAgentChangeEvent = new CustomEvent('user-agent-change', {detail: {value}});
-      userAgentSelectElement.dispatchEvent(userAgentChangeEvent);
-    }
-
-    function settingChanged(): void {
-      const value = userAgentSetting.get();
-      const options = userAgentSelectElement.options;
-      let selectionRestored = false;
-      for (let i = 0; i < options.length; ++i) {
-        if (options[i].value === value) {
-          userAgentSelectElement.selectedIndex = i;
-          selectionRestored = true;
-          break;
-        }
-      }
-
-      if (!selectionRestored) {
-        userAgentSelectElement.selectedIndex = 0;
-      }
-    }
-
-    function applyOtherUserAgent(): void {
-      if (userAgentSetting.get() !== otherUserAgentElement.value) {
-        if (!otherUserAgentElement.value) {
-          errorElement.textContent = i18nString(UIStrings.customUserAgentFieldIsRequired);
-        } else {
-          errorElement.textContent = '';
-        }
-        userAgentSetting.set(otherUserAgentElement.value);
-        UI.Tooltip.Tooltip.install(otherUserAgentElement, otherUserAgentElement.value);
-        settingChanged();
-      }
-    }
+    this.#settingChanged(userAgentSelectElement);
+    userAgentSelectElement.addEventListener('change', () => this.#onUserAgentSelect(userAgentSelectElement.value),
+                                            false);
+    otherUserAgentElement.addEventListener('input', () => this.#onCustomUserAgentInput(otherUserAgentElement.value),
+                                           false);
 
     return {select: userAgentSelectElement, input: otherUserAgentElement, error: errorElement};
   }
@@ -209,8 +175,8 @@ export class NetworkConfigView extends UI.Widget.VBox {
 
   private createCacheSection(): void {
     const section = this.createSection(i18nString(UIStrings.caching), 'network-config-disable-cache');
-    section.appendChild(SettingsUI.SettingsUI.createSettingCheckbox(
-        i18nString(UIStrings.disableCache), Common.Settings.Settings.instance().moduleSetting('cache-disabled')));
+    section.appendChild(
+        SettingsUI.SettingsUI.createSettingCheckbox(i18nString(UIStrings.disableCache), this.#cacheDisabledSetting));
   }
 
   private createNetworkThrottlingSection(): void {
@@ -223,147 +189,147 @@ export class NetworkConfigView extends UI.Widget.VBox {
   }
 
   private createUserAgentSection(): void {
-    const userAgentMetadataSetting =
-        Common.Settings.Settings.instance().createSetting<Protocol.Emulation.UserAgentMetadata|null>(
-            'custom-user-agent-metadata', null);
-    const customUserAgentSetting = Common.Settings.Settings.instance().createSetting('custom-user-agent', '');
-
     const title = i18nString(UIStrings.userAgent);
     const section = this.createSection(title, 'network-config-ua');
-    const autoCheckbox = UI.UIUtils.CheckboxLabel.create(
-        i18nString(UIStrings.selectAutomatically), true, undefined, customUserAgentSetting.name);
-    section.appendChild(autoCheckbox);
+    this.#autoCheckbox = UI.UIUtils.CheckboxLabel.create(i18nString(UIStrings.selectAutomatically), true, undefined,
+                                                         this.#customUserAgentSetting.name);
+    section.appendChild(this.#autoCheckbox);
 
-    customUserAgentSetting.addChangeListener(() => {
-      if (autoCheckbox.checked) {
+    this.#customUserAgentSetting.addChangeListener(() => {
+      if (this.#autoCheckbox?.checked) {
         return;
       }
-      const customUA = customUserAgentSetting.get();
+      const customUA = this.#customUserAgentSetting.get();
       const userAgentMetadata = getUserAgentMetadata(customUA);
       SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(customUA, userAgentMetadata);
     });
-    const customUserAgentSelectBox = section.createChild('div', 'network-config-ua-custom');
-    autoCheckbox.addEventListener('change', userAgentSelectBoxChanged);
-    const customSelectAndInput = NetworkConfigView.createUserAgentSelectAndInput(title);
-    customUserAgentSelectBox.appendChild(customSelectAndInput.select);
-    customUserAgentSelectBox.appendChild(customSelectAndInput.input);
-    customUserAgentSelectBox.appendChild(customSelectAndInput.error);
+    this.#customUserAgentSelectBox = section.createChild('div', 'network-config-ua-custom');
+    this.#autoCheckbox.addEventListener('change',
+                                        () => this.#onAutoCheckboxChange(this.#autoCheckbox?.checked ?? false));
+    this.#customSelectAndInput = this.createUserAgentSelectAndInput(title);
+    this.#customUserAgentSelectBox.appendChild(this.#customSelectAndInput.select);
+    this.#customUserAgentSelectBox.appendChild(this.#customSelectAndInput.input);
+    this.#customUserAgentSelectBox.appendChild(this.#customSelectAndInput.error);
 
-    const clientHints = new EmulationComponents.UserAgentClientHintsForm.UserAgentClientHintsForm();
-    const userAgentMetaDataSetting = userAgentMetadataSetting.get();
-    const initialUserAgentMetaData = getUserAgentMetadata(customSelectAndInput.select.value);
-    clientHints.value = {
+    this.#clientHints = new EmulationComponents.UserAgentClientHintsForm.UserAgentClientHintsForm();
+    const userAgentMetaDataSetting = this.#customUserAgentMetadataSetting.get();
+    const initialUserAgentMetaData = getUserAgentMetadata(this.#customSelectAndInput.select.value);
+    this.#clientHints.value = {
       showMobileCheckbox: true,
       showSubmitButton: true,
       metaData: userAgentMetaDataSetting || initialUserAgentMetaData || undefined,
     };
-    customUserAgentSelectBox.appendChild(clientHints);
+    this.#customUserAgentSelectBox.appendChild(this.#clientHints);
 
-    customSelectAndInput.select.addEventListener('user-agent-change', (event: Event) => {
-      const userStringValue = (event as CustomEvent).detail.value;
-      const userAgentMetadata = userStringValue ? getUserAgentMetadata(userStringValue) : null;
-      clientHints.value = {
+    this.#clientHints.addEventListener('clienthintschange', () => this.#onClientHintsChange());
+    this.#clientHints.addEventListener('clienthintssubmit',
+                                       event => this.#onClientHintsSubmit((event as CustomEvent).detail.value as
+                                                                          Protocol.Emulation.UserAgentMetadata));
+
+    this.#userAgentUpdateButtonStatusText = section.createChild('span', 'status-text');
+    this.#userAgentUpdateButtonStatusText.textContent = '';
+
+    this.#onAutoCheckboxChange(this.#autoCheckbox.checked);
+  }
+
+  #onAutoCheckboxChange(checked: boolean): void {
+    const useCustomUA = !checked;
+    if (this.#customUserAgentSelectBox && this.#customSelectAndInput && this.#clientHints) {
+      this.#customUserAgentSelectBox.classList.toggle('checked', useCustomUA);
+      this.#customSelectAndInput.select.disabled = !useCustomUA;
+      this.#customSelectAndInput.input.disabled = !useCustomUA;
+      this.#customSelectAndInput.error.hidden = !useCustomUA;
+      this.#clientHints.disabled = !useCustomUA;
+    }
+    const customUA = useCustomUA ? this.#customUserAgentSetting.get() : '';
+    const userAgentMetadata = useCustomUA ? getUserAgentMetadata(customUA) : null;
+    SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(customUA, userAgentMetadata);
+  }
+
+  #onUserAgentSelect(value: string): void {
+    if (!this.#customSelectAndInput || !this.#clientHints || !this.#userAgentUpdateButtonStatusText) {
+      return;
+    }
+    const customOverride = 'custom';
+    if (value !== customOverride) {
+      this.#customUserAgentSetting.set(value);
+      this.#customSelectAndInput.input.value = value;
+      UI.Tooltip.Tooltip.install(this.#customSelectAndInput.input, value);
+      const userAgentMetadata = getUserAgentMetadata(value);
+      this.#customUserAgentMetadataSetting.set(userAgentMetadata);
+      SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(value, userAgentMetadata);
+      this.#clientHints.value = {
         metaData: userAgentMetadata || undefined,
         showMobileCheckbox: true,
         showSubmitButton: true,
       };
-      userAgentUpdateButtonStatusText.textContent = '';
-    });
-
-    clientHints.addEventListener('clienthintschange', () => {
-      customSelectAndInput.select.value = 'custom';
-      userAgentUpdateButtonStatusText.textContent = '';
-    });
-
-    clientHints.addEventListener('clienthintssubmit', event => {
-      const metaData: Protocol.Emulation.UserAgentMetadata = (event as CustomEvent).detail.value;
-      const customUA = customUserAgentSetting.get();
-      userAgentMetadataSetting.set(metaData);
-      SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(customUA, metaData);
-      userAgentUpdateButtonStatusText.textContent = i18nString(UIStrings.clientHintsStatusText);
-    });
-
-    const userAgentUpdateButtonStatusText = section.createChild('span', 'status-text');
-    userAgentUpdateButtonStatusText.textContent = '';
-
-    userAgentSelectBoxChanged();
-
-    function userAgentSelectBoxChanged(): void {
-      const useCustomUA = !autoCheckbox.checked;
-      customUserAgentSelectBox.classList.toggle('checked', useCustomUA);
-      customSelectAndInput.select.disabled = !useCustomUA;
-      customSelectAndInput.input.disabled = !useCustomUA;
-      customSelectAndInput.error.hidden = !useCustomUA;
-      clientHints.disabled = !useCustomUA;
-      const customUA = useCustomUA ? customUserAgentSetting.get() : '';
-      const userAgentMetadata = useCustomUA ? getUserAgentMetadata(customUA) : null;
-      SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(customUA, userAgentMetadata);
+    } else {
+      this.#customUserAgentMetadataSetting.set(null);
+      this.#clientHints.value = {
+        showMobileCheckbox: true,
+        showSubmitButton: true,
+      };
+      this.#customSelectAndInput.input.select();
     }
+    this.#customSelectAndInput.error.textContent = '';
+    this.#userAgentUpdateButtonStatusText.textContent = '';
   }
 
-  private createAcceptedEncodingSection(): void {
-    const useCustomAcceptedEncodingSetting =
-        Common.Settings.Settings.instance().createSetting('use-custom-accepted-encodings', false);
-    const customAcceptedEncodingSetting = Common.Settings.Settings.instance().createSetting(
-        'custom-accepted-encodings',
-        `${Protocol.Network.ContentEncoding.Gzip},${Protocol.Network.ContentEncoding.Br},${
-            Protocol.Network.ContentEncoding.Deflate}`);
-
-    const title = i18nString(UIStrings.acceptedEncoding);
-    const section = this.createSection(title, 'network-config-accepted-encoding');
-    const autoCheckbox = UI.UIUtils.CheckboxLabel.create(
-        i18nString(UIStrings.selectAutomatically), true, undefined, useCustomAcceptedEncodingSetting.name);
-    section.appendChild(autoCheckbox);
-
-    function onSettingChange(): void {
-      if (!useCustomAcceptedEncodingSetting.get()) {
-        SDK.NetworkManager.MultitargetNetworkManager.instance().clearCustomAcceptedEncodingsOverride();
+  #onCustomUserAgentInput(value: string): void {
+    if (!this.#customSelectAndInput) {
+      return;
+    }
+    if (this.#customUserAgentSetting.get() !== value) {
+      if (!value) {
+        this.#customSelectAndInput.error.textContent = i18nString(UIStrings.customUserAgentFieldIsRequired);
       } else {
-        SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomAcceptedEncodingsOverride(
-            customAcceptedEncodingSetting.get() === '' ?
-                [] :
-                customAcceptedEncodingSetting.get().split(',') as Protocol.Network.ContentEncoding[]);
+        this.#customSelectAndInput.error.textContent = '';
       }
-    }
-
-    customAcceptedEncodingSetting.addChangeListener(onSettingChange);
-    useCustomAcceptedEncodingSetting.addChangeListener(onSettingChange);
-
-    const encodingsSection = section.createChild('div', 'network-config-accepted-encoding-custom');
-    encodingsSection.setAttribute('jslog', `${VisualLogging.section().context(customAcceptedEncodingSetting.name)}`);
-    autoCheckbox.checked = !useCustomAcceptedEncodingSetting.get();
-    autoCheckbox.addEventListener('change', acceptedEncodingsChanged);
-    const checkboxes = new Map<Protocol.Network.ContentEncoding, UI.UIUtils.CheckboxLabel>();
-    const contentEncodings: Protocol.EnumerableEnum<typeof Protocol.Network.ContentEncoding> = {
-      Deflate: Protocol.Network.ContentEncoding.Deflate,
-      Gzip: Protocol.Network.ContentEncoding.Gzip,
-      Br: Protocol.Network.ContentEncoding.Br,
-      Zstd: Protocol.Network.ContentEncoding.Zstd,
-    };
-    for (const encoding of Object.values(contentEncodings)) {
-      const checkbox = UI.UIUtils.CheckboxLabel.createWithStringLiteral(encoding, true, encoding);
-      encodingsSection.appendChild(checkbox);
-      checkboxes.set(encoding, checkbox);
-    }
-    for (const [encoding, checkbox] of checkboxes) {
-      checkbox.checked = customAcceptedEncodingSetting.get().includes(encoding);
-      checkbox.addEventListener('change', acceptedEncodingsChanged);
-    }
-
-    acceptedEncodingsChanged();
-
-    function acceptedEncodingsChanged(): void {
-      useCustomAcceptedEncodingSetting.set(!autoCheckbox.checked);
-      const encodings = [];
-      for (const [encoding, checkbox] of checkboxes) {
-        checkbox.disabled = autoCheckbox.checked;
-        if (checkbox.checked) {
-          encodings.push(encoding);
-        }
-      }
-      customAcceptedEncodingSetting.set(encodings.join(','));
+      this.#customUserAgentSetting.set(value);
+      UI.Tooltip.Tooltip.install(this.#customSelectAndInput.input, value);
+      this.#settingChanged(this.#customSelectAndInput.select);
     }
   }
+
+  #settingChanged(selectElement?: HTMLSelectElement): void {
+    const select = selectElement ?? this.#customSelectAndInput?.select;
+    if (!select) {
+      return;
+    }
+    const value = this.#customUserAgentSetting.get();
+    const options = select.options;
+    let selectionRestored = false;
+    for (let i = 0; i < options.length; ++i) {
+      if (options[i].value === value) {
+        select.selectedIndex = i;
+        selectionRestored = true;
+        break;
+      }
+    }
+
+    if (!selectionRestored) {
+      select.selectedIndex = 0;
+    }
+  }
+
+  #onClientHintsChange(): void {
+    if (!this.#customSelectAndInput || !this.#userAgentUpdateButtonStatusText) {
+      return;
+    }
+    this.#customSelectAndInput.select.value = 'custom';
+    this.#userAgentUpdateButtonStatusText.textContent = '';
+  }
+
+  #onClientHintsSubmit(metaData: Protocol.Emulation.UserAgentMetadata): void {
+    if (!this.#userAgentUpdateButtonStatusText) {
+      return;
+    }
+    const customUA = this.#customUserAgentSetting.get();
+    this.#customUserAgentMetadataSetting.set(metaData);
+    SDK.NetworkManager.MultitargetNetworkManager.instance().setCustomUserAgentOverride(customUA, metaData);
+    this.#userAgentUpdateButtonStatusText.textContent = i18nString(UIStrings.clientHintsStatusText);
+  }
+
   override wasShown(): void {
     super.wasShown();
     UI.ARIAUtils.LiveAnnouncer.alert(i18nString(UIStrings.networkConditionsPanelShown));

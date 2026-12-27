@@ -27,7 +27,7 @@ std::vector<std::string> GetVivaldiAllowlist();
 std::vector<std::string> GetVivaldiEdgeList();
 
 std::string UpdateReducedChromeProductString(std::string actual_product);
-std::string_view UpdateChromeProductString(std::string_view actual_product);
+std::string UpdateChromeProductString(std::string_view actual_product);
 
 std::string UpdateChromeFullVersionString(std::string_view actual_product);
 std::string UpdateChromeMajorVersionString(std::string_view actual_product);

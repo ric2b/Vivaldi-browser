@@ -88,13 +88,13 @@ ukm::SourceId UkmRecorder::GetSourceIdForRedirectUrl(
 }
 
 // static
-ukm::SourceId UkmRecorder::GetSourceIdForDipsSite(
+ukm::SourceId UkmRecorder::GetSourceIdForBtmSite(
     base::PassKey<content::BtmServiceImpl>,
     const std::string& site) {
-  // Use REDIRECT_ID because DIPS sites are bounce trackers that redirected the
-  // user (see go/dips). This method is used for background reporting of such
+  // Use REDIRECT_ID because BTM sites are bounce trackers that redirected the
+  // user (see go/btm-dd). This method is used for background reporting of such
   // sites, so there's no RenderFrameHost to get a SourceId from, or even a full
-  // URL to report on -- only the eTLD+1 stored by the DIPS Service.
+  // URL to report on -- only the eTLD+1 stored by the BTM Service.
   DCHECK(net::IsCanonicalizedHostCompliant(site)) << "Invalid site: " << site;
   return UkmRecorder::GetSourceIdFromScopeImpl(GURL("http://" + site),
                                                SourceIdType::REDIRECT_ID);
@@ -169,6 +169,16 @@ ukm::SourceId UkmRecorder::GetSourceIdForExtensionUrl(
 // static
 ukm::SourceId UkmRecorder::GetSourceIdForExtensionUrl(
     base::PassKey<extensions::TabsRemoveFunction>,
+    const GURL& extension_url) {
+  // UkmRecorderImpl will verify the extension URL (and the corresponding
+  // extension) prior to emitting the record.
+  return UkmRecorder::GetSourceIdFromScopeImpl(extension_url,
+                                               SourceIdType::EXTENSION_ID);
+}
+
+// static
+ukm::SourceId UkmRecorder::GetSourceIdForExtensionUrl(
+    base::PassKey<extensions::TabHelper>,
     const GURL& extension_url) {
   // UkmRecorderImpl will verify the extension URL (and the corresponding
   // extension) prior to emitting the record.

@@ -6,7 +6,10 @@ source_set("ad_blocker") {
     "adblock_rule_service_factory.mm",
   ]
 
-  public_deps = [ "//vivaldi/components/ad_blocker/public/ios" ]
+  public_deps = [
+    "//ios/chrome/browser/shared/model/profile:profile_keyed_service_factory",
+    "//vivaldi/components/ad_blocker/public/ios",
+  ]
 
   deps = [
     "//base",
@@ -14,5 +17,44 @@ source_set("ad_blocker") {
     "//components/prefs",
     "//ios/chrome/browser/shared/model/profile",
     "//vivaldi/components/ad_blocker/ios",
+  ]
+}
+
+source_set("document_blocked_interstitial") {
+  sources = [
+    "document_blocked_interstitial.h",
+    "document_blocked_interstitial.mm",
+  ]
+  deps = [
+    "//base",
+    "//components/resources",
+    "//components/security_interstitials/core",
+    "//ios/components/security_interstitials",
+    "//ios/components/ui_util",
+    "//ui/base",
+    "//url",
+    "//vivaldi/app:vivaldi_ios_native_strings",
+    "//vivaldi/app:vivaldi_native_strings",
+    "//vivaldi/components/ad_blocker/core:interstitial_strings",
+  ]
+}
+
+source_set("document_blocked_error_page") {
+  sources = [
+    "document_blocked_error_page.h",
+    "document_blocked_error_page.mm",
+  ]
+  deps = [
+    ":ad_blocker",
+    ":document_blocked_interstitial",
+    "//base",
+    "//components/application_locale_storage",
+    "//components/security_interstitials/core",
+    "//ios/chrome/browser/shared/model/application_context",
+    "//ios/chrome/browser/shared/model/profile",
+    "//ios/components/security_interstitials",
+    "//ios/web/public",
+    "//url",
+    "//vivaldi/components/ad_blocker/public/core",
   ]
 }

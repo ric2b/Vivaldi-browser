@@ -111,7 +111,7 @@ class DawnPerfTestBase {
 
   private:
     void DoRunLoop(double maxRunTime);
-    void OutputResults();
+    void OutputResults(const std::vector<char>& traceData = {});
 
     void PrintResultImpl(const std::string& trace,
                          const std::string& value,
@@ -126,7 +126,7 @@ class DawnPerfTestBase {
     const unsigned int mMaxStepsInFlight;
     unsigned int mStepsToRun = 0;
     unsigned int mNumStepsPerformed = 0;
-    double mCpuTime;
+    double mCpuTime = 0;
     std::unique_ptr<utils::Timer> mTimer;
     std::optional<double> mGPUTime;
 };

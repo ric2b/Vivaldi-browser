@@ -19,6 +19,7 @@
 #include "content/public/browser/scoped_accessibility_mode.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
 #include "third_party/abseil-cpp/absl/container/node_hash_map.h"
+#include "ui/accessibility/platform/ax_android_constants.h"
 #include "ui/accessibility/platform/ax_node_id_delegate.h"
 #include "ui/accessibility/platform/ax_unique_id.h"
 #include "ui/gfx/geometry/rect.h"
@@ -65,10 +66,6 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
  public:
   explicit WebContentsAccessibilityAndroid(WebContents* web_contents);
   explicit WebContentsAccessibilityAndroid(int64_t ax_tree_update_ptr);
-  WebContentsAccessibilityAndroid(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& jassist_data_builder,
-      WebContents* web_contents);
 
   WebContentsAccessibilityAndroid(const WebContentsAccessibilityAndroid&) =
       delete;
@@ -110,6 +107,7 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   // happen multiple times. See WebContentsAccessibilityImpl.java for more info.
   void ConnectInstanceToRootManager(JNIEnv* env);
   bool IsRootManagerConnected(JNIEnv* env);
+  bool IsAXModeChangeAllowed(JNIEnv* env);
 
   // This method should only be used by the Auto-Disable accessibility feature.
   //
@@ -158,10 +156,6 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   bool IsEditableText(JNIEnv* env, int32_t id);
   bool IsFocused(JNIEnv* env, int32_t id);
   bool IsTextSelectable(JNIEnv* env, int32_t id);
-  // Returns ui::kAXAndroidUndefinedSelectionIndex if no selection.
-  int32_t GetEditableTextSelectionStart(JNIEnv* env, int32_t id);
-  // Returns ui::kAXAndroidUndefinedSelectionIndex if no selection.
-  int32_t GetEditableTextSelectionEnd(JNIEnv* env, int32_t id);
   base::android::ScopedJavaLocalRef<jintArray> GetAbsolutePositionForNode(
       JNIEnv* env,
       int32_t unique_id);
@@ -181,17 +175,50 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
                                   int32_t event_type);
 
   // Perform actions.
-  void Click(JNIEnv* env, int32_t id);
-  void Focus(JNIEnv* env, int32_t id);
-  void Blur(JNIEnv* env);
+
+  // Request that Blink perform a click action on node `id`. Returns false and
+  // does not make the request if the node does not exist, is disabled, or is a
+  // child of a disabled control.
+  bool Click(JNIEnv* env, int32_t id);
+
+  // Request the Blink focus node `id`. Returns false and does not make the
+  // request if the node does not exist.
+  bool Focus(JNIEnv* env, int32_t id);
+
+  // Request the Blink un-focus node `id`. Returns false and does not make the
+  // request if the node does not exist.
+  bool Blur(JNIEnv* env);
+
   int32_t GetFocus(JNIEnv* env);
-  void Expand(JNIEnv* env, int32_t id);
-  void Collapse(JNIEnv* env, int32_t id);
-  void ScrollToMakeNodeVisible(JNIEnv* env, int32_t id);
-  void SetTextFieldValue(JNIEnv* env,
+
+  // Request the Blink expand node `id`. Returns false and does not make the
+  // request if the node does not exist.
+  bool Expand(JNIEnv* env, int32_t id);
+
+  // Request the Blink collapse node `id`. Returns false and does not make the
+  // request if the node does not exist.
+  bool Collapse(JNIEnv* env, int32_t id);
+
+  // Request the Blink scroll node `id` into view. Returns false and does not
+  // make the request if the node does not exist.
+  bool ScrollToMakeNodeVisible(JNIEnv* env, int32_t id);
+
+  // Request the Blink set the text of node `id` to `value`. Returns false and
+  // does not make the request if the node does not exist.
+  bool SetTextFieldValue(JNIEnv* env,
                          int32_t id,
                          const base::android::JavaRef<jstring>& value);
-  void SetSelection(JNIEnv* env, int32_t id, int32_t start, int32_t end);
+
+  // Request the Blink select the contents of node `id` between `start` and
+  // `end`. Returns false and does not make the request if the node does not
+  // exist.
+  bool SetSelection(JNIEnv* env, int32_t id, int32_t start, int32_t end);
+
+  // Request that Blink set an extended selection from `start_node_offset` in
+  // `start_node_id` to `end_node_offset` in `end_node_id`. Returns false and
+  // does not make the request if node `id` does not exist, either of the
+  // `(node_id, node_offset, offset_type)` triples is not a valid selection
+  // position, or if the range they form is invalid.
   bool SetExtendedSelection(JNIEnv* env,
                             int32_t id,
                             int32_t start_node_id,
@@ -200,9 +227,19 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
                             int32_t end_node_id,
                             int32_t end_node_offset,
                             int32_t end_offset_type);
-  void ClearExtendedSelection(JNIEnv* env, int32_t id);
+
+  // Request that Blink clear an extended selection on node `id`. Returns false
+  // and does not make the request if the node does not exist.
+  bool ClearExtendedSelection(JNIEnv* env, int32_t id);
+
+  // Request that Blink adjust the slider on node `id`, incrementing or
+  // decrementing according to `increment`. Returns false and does not make the
+  // request if the node does not exist, is disabled, or is not a slider.
   bool AdjustSlider(JNIEnv* env, int32_t id, bool increment);
-  void ShowContextMenu(JNIEnv* env, int32_t id);
+
+  // Request the Blink show the context menu on node `id`. Returns false and
+  // does not make the request if the node does not exist.
+  bool ShowContextMenu(JNIEnv* env, int32_t id);
 
   // Programmatically show tooltip for the AXNode with the given ID; return true
   // if request is passed on to browser accessibility manager, false if node is
@@ -260,7 +297,7 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   // Sets the sequential focus starting point. This sends a message to the
   // renderer. The sequential focus starting point sets the node on which
   // tab/shift tab should continue without actually changing input focus.
-  void SetSequentialFocusStartingPoint(JNIEnv* env, int32_t unique_id);
+  bool SetSequentialFocusStartingPoint(JNIEnv* env, int32_t unique_id);
 
   // Returns true if the object is a slider.
   bool IsSlider(JNIEnv* env, int32_t id);
@@ -371,36 +408,11 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
     if (!slot) {
       // Otherwise, convert the string and add it to the cache, then return.
       slot = base::android::ConvertUTF16ToJavaString(env, str);
-      DCHECK(common_string_cache_.size() < 500);
+      CHECK(common_string_cache_.size() < 500, base::NotFatalUntil::M159);
     }
 
     return slot;
   }
-
-  void RequestAccessibilityTreeSnapshot(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& view_structure_root,
-      const base::android::JavaRef<jobject>& accessibility_coordinates,
-      const base::android::JavaRef<jobject>& view,
-      const base::android::JavaRef<jobject>& on_done_callback);
-
-  void ProcessCompletedAccessibilityTreeSnapshot(
-      JNIEnv* env,
-      const base::android::JavaRef<jobject>& view_structure_root,
-      ui::AXTreeUpdate& result);
-
-  void RecursivelyPopulateViewStructureTree(
-      JNIEnv* env,
-      base::android::ScopedJavaLocalRef<jobject> obj,
-      const BrowserAccessibilityAndroid* node,
-      const base::android::JavaRef<jobject>& java_side_assist_data_object,
-      bool is_root);
-
-  void PopulateViewStructureNode(
-      JNIEnv* env,
-      base::android::ScopedJavaLocalRef<jobject> obj,
-      const BrowserAccessibilityAndroid* node,
-      const base::android::JavaRef<jobject>& java_side_assist_data_object);
 
   // --------------------------------------------------------------------------
   // Methods called from the BrowserAccessibilityManager
@@ -420,7 +432,8 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   void HandlePageLoaded(int32_t unique_id);
   // If |set_subtree_changed| is true, the TYPE_WINDOW_CONTENT_CHANGED event
   // will signal that this change is affecting its underlying subtree.
-  void HandleContentChanged(int32_t unique_id, bool set_subtree_changed);
+  virtual void HandleContentChanged(int32_t unique_id,
+                                    bool set_subtree_changed);
   void HandleFocusChanged(int32_t unique_id, bool is_root_or_frame_root);
   void HandleCheckStateChanged(int32_t unique_id);
   void HandleClicked(int32_t unique_id);
@@ -429,13 +442,13 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   void HandleScrollPositionChanged(int32_t unique_id);
   void HandleSortDirectionChanged(int32_t unique_id);
   void HandleScrolledToAnchor(int32_t unique_id);
-  void HandlePaneOpened(int32_t unique_id);
+  virtual void HandlePaneOpened(int32_t unique_id);
+  virtual void HandlePaneClosed(int32_t unique_id);
   // Dispatches events for atomic live region changes over the JNI Bridge.
   void HandleAtomicLiveRegionChanged(int32_t unique_id);
   // Dispatches LIVE_REGION_NODE_CHANGED AxGeneratedEvents over the JNI Bridge.
   void HandleLiveRegionNodeChanged(int32_t unique_id);
   void HandleDefaultActionVerbChanged(int32_t unique_id);
-  void AnnounceLiveRegionText(const std::u16string& text);
   void HandleActiveDescendantChanged(int32_t unique_id);
   void HandleTextSelectionChanged(int32_t unique_id);
   void HandleEditableTextChanged(int32_t unique_id, int32_t subType);
@@ -448,7 +461,7 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   void HandleSpinButtonStepIntent(int32_t unique_id);
   bool OnHoverEvent(const ui::MotionEventAndroid& event);
   void HandleHover(int32_t unique_id);
-  void HandleNavigate(int32_t root_id);
+  virtual void HandleNavigate(int32_t root_id);
   void HandleInitialLoadComplete(int32_t root_id);
   void UpdateMaxNodesInCache();
   void ClearNodeInfoCacheForGivenId(int32_t unique_id);
@@ -473,6 +486,14 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
       int32_t unique_id);
 
   base::android::ScopedJavaLocalRef<jintArray> GetExtendedSelection(
+      JNIEnv* env,
+      int32_t unique_id);
+
+  // Returns the selection range as text offsets for the given node.
+  // Returns nullptr if neither selection start nor end is on the given node, or
+  // `kAXAndroidUndefinedSelectionIndex` if either selection start or end is
+  // not on it.
+  base::android::ScopedJavaLocalRef<jintArray> GetSelectionAsTextOffsetsForNode(
       JNIEnv* env,
       int32_t unique_id);
 
@@ -590,16 +611,7 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
           absl::flat_hash_map<std::string, AXStyleData::RangePairs>>& attrs,
       int* ranges_count);
 
-  // A weak reference to the AssistData tree builder which will only be
-  // instantiated after a request from the Android framework.
-  JavaObjectWeakGlobalRef java_adb_ref_;
-
   raw_ptr<WebContentsImpl> web_contents_;
-
-  // Used by the accessibility tree snapshotter when snapshot is completed.
-  base::android::ScopedJavaGlobalRef<jobject> on_done_callback_;
-  base::android::ScopedJavaGlobalRef<jobject> accessibility_coordinates_;
-  base::android::ScopedJavaGlobalRef<jobject> view_;
 
   bool frame_info_initialized_;
 
@@ -641,6 +653,8 @@ class CONTENT_EXPORT WebContentsAccessibilityAndroid
   std::unique_ptr<ScopedAccessibilityMode> scoped_accessibility_mode_;
 
   int32_t tooltip_showing_node_id_ = 0;
+
+  int32_t active_dialog_unique_id_ = ui::kAXAndroidInvalidViewId;
 
   bool should_announce_full_text_ = false;
 

@@ -48,8 +48,6 @@
 #include "content/public/browser/web_ui.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_focus_type.pb.h"
-#include "third_party/omnibox_proto/answer_data.pb.h"
-#include "third_party/omnibox_proto/answer_type.pb.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/gfx/image/image.h"
 
@@ -261,7 +259,8 @@ std::unique_ptr<AutocompleteController> OmniboxPageHandler::CreateController(
   // the traditional-scoring controller used in the ML before/after comparisons
   // would break history embeddings for the other, more important controllers.
   if (ml_disabled) {
-    providers &= ~AutocompleteProvider::TYPE_HISTORY_EMBEDDINGS;
+    providers &=
+        ~static_cast<int>(AutocompleteProvider::Type::kHistoryEmbeddings);
   }
 
   auto controller = std::make_unique<AutocompleteController>(

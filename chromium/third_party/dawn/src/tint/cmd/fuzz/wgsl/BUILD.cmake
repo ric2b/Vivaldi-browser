@@ -34,11 +34,11 @@
 #                       Do not modify this file directly
 ################################################################################
 
-if(TINT_BUILD_WGSL_READER)
+if(TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER)
 ################################################################################
 # Target:    tint_cmd_fuzz_wgsl_fuzz_cmd
 # Kind:      fuzz_cmd
-# Condition: TINT_BUILD_WGSL_READER
+# Condition: TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER
 ################################################################################
 tint_add_target(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
   cmd/fuzz/wgsl/main_fuzz.cc
@@ -49,10 +49,7 @@ tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
   tint_cmd_fuzz_ir_fuzz
   tint_cmd_fuzz_wgsl_fuzz
   tint_lang_core_ir_transform_fuzz
-  tint_lang_hlsl_writer_raise_fuzz
-  tint_lang_wgsl_writer_raise_fuzz
   tint_utils
-  tint_utils_bytes
   tint_utils_containers
   tint_utils_ice
   tint_utils_macros
@@ -75,6 +72,7 @@ endif(TINT_BUILD_GLSL_WRITER)
 
 if(TINT_BUILD_HLSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
+    tint_lang_hlsl_writer_raise_fuzz
     tint_lang_hlsl_writer_fuzz
   )
   tint_target_add_external_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
@@ -87,12 +85,6 @@ if(TINT_BUILD_IR_BINARY)
     tint_lang_core_ir_binary_fuzz
   )
 endif(TINT_BUILD_IR_BINARY)
-
-if(TINT_BUILD_MESA)
-  tint_target_add_external_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
-    "mesa"
-  )
-endif(TINT_BUILD_MESA)
 
 if(TINT_BUILD_MSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
@@ -108,18 +100,19 @@ endif(TINT_BUILD_SPV_WRITER)
 
 if(TINT_BUILD_WGSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd
+    tint_lang_wgsl_writer_raise_fuzz
     tint_lang_wgsl_writer_fuzz
   )
 endif(TINT_BUILD_WGSL_WRITER)
 
 tint_target_set_output_name(tint_cmd_fuzz_wgsl_fuzz_cmd fuzz_cmd "tint_wgsl_fuzzer")
 
-endif(TINT_BUILD_WGSL_READER)
-if(TINT_BUILD_WGSL_READER)
+endif(TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER)
+if(TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER)
 ################################################################################
 # Target:    tint_cmd_fuzz_wgsl_fuzz
 # Kind:      fuzz
-# Condition: TINT_BUILD_WGSL_READER
+# Condition: TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER
 ################################################################################
 tint_add_target(tint_cmd_fuzz_wgsl_fuzz fuzz
   cmd/fuzz/wgsl/fuzz.cc
@@ -138,9 +131,7 @@ tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz fuzz
   tint_lang_wgsl_program
   tint_lang_wgsl_reader
   tint_lang_wgsl_sem
-  tint_lang_wgsl_writer_common
   tint_utils
-  tint_utils_bytes
   tint_utils_containers
   tint_utils_diagnostic
   tint_utils_ice
@@ -158,10 +149,17 @@ tint_target_add_external_dependencies(tint_cmd_fuzz_wgsl_fuzz fuzz
   "thread"
 )
 
+if(TINT_BUILD_IR_BINARY)
+  tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz fuzz
+    tint_lang_core_ir_binary
+  )
+endif(TINT_BUILD_IR_BINARY)
+
 if(TINT_BUILD_WGSL_WRITER)
   tint_target_add_dependencies(tint_cmd_fuzz_wgsl_fuzz fuzz
     tint_lang_wgsl_writer
+    tint_lang_wgsl_writer_common
   )
 endif(TINT_BUILD_WGSL_WRITER)
 
-endif(TINT_BUILD_WGSL_READER)
+endif(TINT_BUILD_FUZZERS AND TINT_BUILD_WGSL_READER)

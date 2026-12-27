@@ -9,12 +9,14 @@
 #include "chrome/browser/ui/tabs/tab_menu_model_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/test_tab_strip_model_delegate.h"
+#include "chrome/browser/ui/ui_features.h"
 #include "chrome/test/base/menu_model_test.h"
 #include "chrome/test/base/testing_profile.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_task_environment.h"
 #include "extensions/buildflags/buildflags.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "base/test/scoped_feature_list.h"
@@ -37,6 +39,9 @@ class WebAppTabStripModelDelegate : public TestTabStripModelDelegate {
 // A TabMenuModelDelegate that simulates no other browser windows being open.
 class TabMenuModelTestDelegate : public TabMenuModelDelegate {
  public:
+  explicit TabMenuModelTestDelegate(ui::UnownedUserDataHost& host)
+      : TabMenuModelDelegate(host) {}
+
   std::vector<BrowserWindowInterface*> GetOtherBrowserWindows(
       bool is_app) override {
     return {};
@@ -59,7 +64,8 @@ class TabMenuModelTest : public MenuModelTest, public ::testing::Test {
   const tabs::TabModel::PreventFeatureInitializationForTesting prevent_;
   content::BrowserTaskEnvironment task_environment_;
   TestingProfile profile_;
-  TabMenuModelTestDelegate menu_model_delegate_;
+  ui::UnownedUserDataHost unowned_user_data_host_;
+  TabMenuModelTestDelegate menu_model_delegate_{unowned_user_data_host_};
 };
 
 TEST_F(TabMenuModelTest, TabbedWebApp) {
@@ -248,3 +254,40 @@ TEST_F(TabMenuModelTest, ExtensionItems) {
   EXPECT_FALSE(menu_base->IsItemCheckedAt(ext_index));
 }
 #endif
+
+TEST_F(TabMenuModelTest, EphemeralGroupOmitsRemoveFromGroup) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  // Initialize MenuManager for the TestingProfile.
+  extensions::MenuManagerFactory::GetInstance()->SetTestingFactoryAndUse(
+      profile(), base::BindOnce([](content::BrowserContext* context)
+                                    -> std::unique_ptr<KeyedService> {
+        return std::make_unique<extensions::MenuManager>(context, nullptr);
+      }));
+#endif
+
+  TestTabStripModelDelegate delegate;
+  TabStripModel tab_strip_model(&delegate, profile());
+  tab_strip_model.AppendWebContents(
+      content::WebContents::Create(
+          content::WebContents::CreateParams(profile())),
+      true);
+
+  // When tab 0 is in a standard group, CommandRemoveFromGroup is present.
+  tab_strip_model.AddToNewGroup({0});
+  TabMenuModel standard_group_menu(&delegate_, &menu_model_delegate(),
+                                   &tab_strip_model, 0);
+  EXPECT_TRUE(standard_group_menu
+                  .GetIndexOfCommandId(TabStripModel::CommandRemoveFromGroup)
+                  .has_value());
+
+  // Remove tab 0 from the standard group.
+  tab_strip_model.RemoveFromGroup({0});
+
+  // When tab 0 is in an ephemeral group, CommandRemoveFromGroup is omitted.
+  tab_strip_model.AddToNewGroup({0}, /*is_ephemeral=*/true);
+  TabMenuModel ephemeral_group_menu(&delegate_, &menu_model_delegate(),
+                                    &tab_strip_model, 0);
+  EXPECT_FALSE(ephemeral_group_menu
+                   .GetIndexOfCommandId(TabStripModel::CommandRemoveFromGroup)
+                   .has_value());
+}

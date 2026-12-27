@@ -7,10 +7,10 @@
 import * as Common from '../../core/common/common.js';
 import * as i18n from '../../core/i18n/i18n.js';
 import * as Platform from '../../core/platform/platform.js';
-import * as Geometry from '../../models/geometry/geometry.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
-import {type LitTemplate, render} from '../../ui/lit/lit.js';
+import {type LitTemplate, nothing, render} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
+import * as Geometry from '../geometry/geometry.js';
 import {createIcon, Icon} from '../kit/kit.js';
 
 import * as ARIAUtils from './ARIAUtils.js';
@@ -24,41 +24,41 @@ import {Events as ZoomManagerEvents, ZoomManager} from './ZoomManager.js';
 
 const UIStrings = {
   /**
-   * @description The aria label for the button to open more tabs at the right tabbed pane in Elements tools
+   * @description Tooltip and accessible label for the more tabs dropdown button in a tab strip.
    */
   moreTabs: 'More tabs',
   /**
-   * @description Text in Tabbed Pane
-   * @example {tab} PH1
+   * @description Tooltip text and accessible label for the close button on a tab in a tab strip.
+   * @example {Console} PH1
    */
   closeS: 'Close {PH1}',
   /**
-   * @description Text to close something
+   * @description Context menu item to close the selected tab in a tab strip.
    */
   close: 'Close',
   /**
-   * @description Text on a menu option to close other drawers when right click on a drawer title
+   * @description Context menu item to close other tabs in a tab strip.
    */
   closeOthers: 'Close others',
   /**
-   * @description Text on a menu option to close the drawer to the right when right click on a drawer title
+   * @description Context menu item to close all tabs to the right of the selected tab in a tab strip.
    */
   closeTabsToTheRight: 'Close tabs to the right',
   /**
-   * @description Text on a menu option to close all the drawers except Console when right click on a drawer title
+   * @description Context menu item to close all tabs in a tab strip.
    */
   closeAll: 'Close all',
   /**
-   * @description Indicates that a tab contains a preview feature (i.e., a beta / experimental feature).
+   * @description Tooltip text and accessible label indicating that a tab contains a preview feature.
    */
   previewFeature: 'Preview feature',
 
   /**
-   * @description Text to move a tab forwar.
+   * @description Context menu item to move a tab to the right in a tab strip.
    */
   moveTabRight: 'Move right',
   /**
-   * @description Text to move a tab backward.
+   * @description Context menu item to move a tab to the left in a tab strip.
    */
   moveTabLeft: 'Move left',
 } as const;
@@ -77,9 +77,15 @@ export interface TabInfo {
   jslogContext?: string;
   enabled?: boolean;
   selected?: boolean;
+  icon?: Element|null;
+  suffix?: Element|null;
 }
 
-export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, typeof VBox>(VBox) {
+const TabbedPaneBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof VBox> = Common.ObjectWrapper.eventMixin(
+    VBox,
+);
+
+export class TabbedPane extends TabbedPaneBase {
   readonly #headerElement: HTMLElement;
   protected readonly headerContentsElement: HTMLElement;
   tabSlider: HTMLDivElement;
@@ -99,7 +105,7 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
   private delegate?: TabbedPaneTabDelegate;
   private currentTab?: TabbedPaneTab;
   private sliderEnabled?: boolean;
-  private placeholderElement?: Element;
+  private placeholderElement?: Element|LitTemplate;
   private focusedPlaceholderElement?: Element;
   private placeholderContainerElement?: HTMLElement;
   private lastSelectedOverflowTab?: TabbedPaneTab;
@@ -116,6 +122,8 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     this.registerRequiredCSS(tabbedPaneStyles);
     this.element.classList.add('tabbed-pane');
     this.contentElement.classList.add('tabbed-pane-shadow');
+    this.element.classList.add('flex-auto', 'vbox');
+    this.contentElement.classList.add('flex-auto', 'vbox');
     this.contentElement.tabIndex = -1;
     this.setDefaultFocusedElement(this.contentElement);
     this.#headerElement = this.contentElement.createChild('div', 'tabbed-pane-header');
@@ -176,7 +184,6 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     this.currentDevicePixelRatio = window.devicePixelRatio;
     ZoomManager.instance().addEventListener(ZoomManagerEvents.ZOOM_CHANGED, this.zoomChanged, this);
     this.makeTabSlider();
-
   }
 
   setAccessibleName(name: string): void {
@@ -263,9 +270,8 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     this.delegate = delegate;
   }
 
-  appendTab(
-      id: string, tabTitle: string, view: AnyWidget, tabTooltip?: string, userGesture?: boolean, isCloseable?: boolean,
-      isPreviewFeature?: boolean, index?: number, jslogContext?: string): void {
+  appendTab(id: string, tabTitle: string, view: AnyWidget, tabTooltip?: string, userGesture?: boolean,
+            isCloseable?: boolean, isPreviewFeature?: boolean, index?: number, jslogContext?: string): void {
     const closeable = typeof isCloseable === 'boolean' ? isCloseable : Boolean(this.closeableTabs);
     const tab =
         new TabbedPaneTab(this, id, tabTitle, closeable, Boolean(isPreviewFeature), view, tabTooltip, jslogContext);
@@ -506,6 +512,7 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
   }
 
   protected clearMeasuredWidths(): void {
+    delete this.measuredDropDownButtonWidth;
     for (let i = 0; i < this.#tabs.length; ++i) {
       delete this.#tabs[i].measuredWidth;
     }
@@ -560,47 +567,6 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
                           }));
   }
 
-  set tabs(tabs: TabInfo[]) {
-    const newIds = new Set(tabs.map(tab => tab.id));
-    for (const id of this.tabsById.keys()) {
-      if (!newIds.has(id)) {
-        this.#closeTab(id);
-      }
-    }
-    let index = 0;
-    for (const tab of tabs) {
-      const existingTab = this.tabsById.get(tab.id);
-      if (existingTab) {
-        this.changeTabView(tab.id, tab.view);
-        this.changeTabTitle(tab.id, tab.title, tab.tabTooltip);
-        if (tab.jslogContext !== undefined) {
-          existingTab.jslogContext = tab.jslogContext;
-        }
-        if (tab.isCloseable !== undefined) {
-          existingTab.closeable = tab.isCloseable;
-        }
-        if (tab.previewFeature !== undefined) {
-          existingTab.previewFeature = tab.previewFeature;
-        }
-        const currentIndex = this.#tabs.indexOf(existingTab);
-        if (currentIndex !== index) {
-          this.insertBefore(existingTab, index);
-        }
-      } else {
-        this.appendTab(
-            tab.id, tab.title, tab.view, tab.tabTooltip, /* userGesture=*/ false, tab.isCloseable, tab.previewFeature,
-            index, tab.jslogContext);
-      }
-      if (tab.enabled !== undefined) {
-        this.setTabEnabled(tab.id, tab.enabled);
-      }
-      if (tab.selected) {
-        this.selectTab(tab.id);
-      }
-      ++index;
-    }
-  }
-
   override onResize(): void {
     if (this.currentDevicePixelRatio !== window.devicePixelRatio) {
       // Force recalculation of all tab widths on a DPI change
@@ -652,14 +618,19 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     return constraints;
   }
 
-  setPlaceholderElement(element: Element, focusedElement?: Element): void {
+  setPlaceholderElement(element: Element|LitTemplate, focusedElement?: Element): void {
     this.placeholderElement = element;
     if (focusedElement) {
       this.focusedPlaceholderElement = focusedElement;
     }
     if (this.placeholderContainerElement) {
-      this.placeholderContainerElement.removeChildren();
-      this.placeholderContainerElement.appendChild(element);
+      if (element instanceof Element) {
+        render(nothing, this.placeholderContainerElement);
+        this.placeholderContainerElement.removeChildren();
+        this.placeholderContainerElement.appendChild(element);
+      } else {
+        render(element, this.placeholderContainerElement);
+      }
     }
   }
 
@@ -676,7 +647,11 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
       this.#contentElement.classList.add('has-no-tabs');
       if (this.placeholderElement && !this.placeholderContainerElement) {
         this.placeholderContainerElement = this.#contentElement.createChild('div', 'tabbed-pane-placeholder fill');
-        this.placeholderContainerElement.appendChild(this.placeholderElement);
+        if (this.placeholderElement instanceof Element) {
+          this.placeholderContainerElement.appendChild(this.placeholderElement);
+        } else {
+          render(this.placeholderElement, this.placeholderContainerElement);
+        }
         if (this.focusedPlaceholderElement) {
           this.setDefaultFocusedElement(this.focusedPlaceholderElement);
         }
@@ -707,10 +682,9 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     if (!this.#rightToolbar.hasCompactLayout() &&
         totalWidth - rightToolbarWidth - leftToolbarWidth < this.measuredDropDownButtonWidth + 10) {
       this.#rightToolbar.setCompactLayout(true);
-    } else if (
-        this.#rightToolbar.hasCompactLayout() &&
-        // Estimate the right toolbar size in non-compact mode as 2 times its compact size.
-        totalWidth - 2 * rightToolbarWidth - leftToolbarWidth > this.measuredDropDownButtonWidth + 10) {
+    } else if (this.#rightToolbar.hasCompactLayout() &&
+               // Estimate the right toolbar size in non-compact mode as 2 times its compact size.
+               totalWidth - 2 * rightToolbarWidth - leftToolbarWidth > this.measuredDropDownButtonWidth + 10) {
       this.#rightToolbar.setCompactLayout(false);
     }
   }
@@ -764,11 +738,11 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
         continue;
       }
       if (this.numberOfTabsShown() === 0 && this.tabsHistory[0] === tab) {
-        menu.defaultSection().appendCheckboxItem(
-            tab.title, this.dropDownMenuItemSelected.bind(this, tab), {checked: true, jslogContext: tab.jslogContext});
+        menu.defaultSection().appendCheckboxItem(tab.title, this.dropDownMenuItemSelected.bind(this, tab),
+                                                 {checked: true, jslogContext: tab.jslogContext});
       } else {
-        menu.defaultSection().appendItem(
-            tab.title, this.dropDownMenuItemSelected.bind(this, tab), {jslogContext: tab.jslogContext});
+        menu.defaultSection().appendItem(tab.title, this.dropDownMenuItemSelected.bind(this, tab),
+                                         {jslogContext: tab.jslogContext});
       }
     }
     void menu.show().then(() => ARIAUtils.setExpanded(this.dropDownButton, menu.isHostedMenuOpen()));
@@ -842,7 +816,8 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
   private maybeShowDropDown(hasMoreTabs: boolean): void {
     // The legacy chevron is suppressed when a trailing-button slot is
     // populated; the slotted element takes its place.
-    const shouldShow = this.#trailingSlot.assignedElements().length === 0 && hasMoreTabs;
+    const shouldShow = this.#trailingSlot.assignedElements().length === 0 && hasMoreTabs &&
+        this.totalWidth() >= (this.measuredDropDownButtonWidth || 0);
     if (shouldShow && !this.dropDownButton.parentElement) {
       this.headerContentsElement.appendChild(this.dropDownButton);
     } else if (!shouldShow && this.dropDownButton.parentElement) {
@@ -942,7 +917,10 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     }
     this.dropDownButton.classList.add('measuring');
     this.headerContentsElement.appendChild(this.dropDownButton);
-    this.measuredDropDownButtonWidth = this.dropDownButton.getBoundingClientRect().width;
+    const width = this.dropDownButton.getBoundingClientRect().width;
+    if (width > 0) {
+      this.measuredDropDownButtonWidth = width;
+    }
     this.headerContentsElement.removeChild(this.dropDownButton);
     this.dropDownButton.classList.remove('measuring');
   }
@@ -1024,9 +1002,8 @@ export class TabbedPane extends Common.ObjectWrapper.eventMixin<EventTypes, type
     return totalWidth / measuredWidths.length;
   }
 
-  private tabsToShowIndexes(
-      tabsOrdered: TabbedPaneTab[], tabsHistory: TabbedPaneTab[], totalWidth: number,
-      measuredDropDownButtonWidth: number): number[] {
+  private tabsToShowIndexes(tabsOrdered: TabbedPaneTab[], tabsHistory: TabbedPaneTab[], totalWidth: number,
+                            measuredDropDownButtonWidth: number): number[] {
     const tabsToShowIndexes = [];
 
     let totalTabsWidth = 0;
@@ -1250,9 +1227,8 @@ export class TabbedPaneTab {
   private titleElement?: HTMLElement;
   private dragStartX?: number;
   #jslogContext?: string;
-  constructor(
-      tabbedPane: TabbedPane, id: string, title: string, closeable: boolean, previewFeature: boolean, view: AnyWidget,
-      tooltip?: string, jslogContext?: string) {
+  constructor(tabbedPane: TabbedPane, id: string, title: string, closeable: boolean, previewFeature: boolean,
+              view: AnyWidget, tooltip?: string, jslogContext?: string) {
     this.closeable = closeable;
     this.previewFeature = previewFeature;
     this.tabbedPane = tabbedPane;
@@ -1455,9 +1431,8 @@ export class TabbedPaneTab {
 
       tabElement.addEventListener('contextmenu', this.tabContextMenu.bind(this), false);
       if (this.tabbedPane.allowTabReorder) {
-        installDragHandle(
-            tabElement, this.startTabDragging.bind(this), this.tabDragging.bind(this), this.endTabDragging.bind(this),
-            null, null, 200);
+        installDragHandle(tabElement, this.startTabDragging.bind(this), this.tabDragging.bind(this),
+                          this.endTabDragging.bind(this), null, null, 200);
       }
     }
 
@@ -1570,25 +1545,24 @@ export class TabbedPaneTab {
     const contextMenu = new ContextMenu(event);
     if (this.closeable) {
       contextMenu.defaultSection().appendItem(i18nString(UIStrings.close), close.bind(this), {jslogContext: 'close'});
-      contextMenu.defaultSection().appendItem(
-          i18nString(UIStrings.closeOthers), closeOthers.bind(this), {jslogContext: 'close-others'});
-      contextMenu.defaultSection().appendItem(
-          i18nString(UIStrings.closeTabsToTheRight), closeToTheRight.bind(this),
-          {jslogContext: 'close-tabs-to-the-right'});
-      contextMenu.defaultSection().appendItem(
-          i18nString(UIStrings.closeAll), closeAll.bind(this), {jslogContext: 'close-all'});
+      contextMenu.defaultSection().appendItem(i18nString(UIStrings.closeOthers), closeOthers.bind(this),
+                                              {jslogContext: 'close-others'});
+      contextMenu.defaultSection().appendItem(i18nString(UIStrings.closeTabsToTheRight), closeToTheRight.bind(this),
+                                              {jslogContext: 'close-tabs-to-the-right'});
+      contextMenu.defaultSection().appendItem(i18nString(UIStrings.closeAll), closeAll.bind(this),
+                                              {jslogContext: 'close-all'});
     }
     if (this.delegate) {
       this.delegate.onContextMenu(this.id, contextMenu);
     }
     const tabIndex = this.tabbedPane.getTabIndex(this.id);
     if (tabIndex > 0) {
-      contextMenu.defaultSection().appendItem(
-          i18nString(UIStrings.moveTabLeft), moveTabBackward.bind(this, tabIndex), {jslogContext: 'move-tab-backward'});
+      contextMenu.defaultSection().appendItem(i18nString(UIStrings.moveTabLeft), moveTabBackward.bind(this, tabIndex),
+                                              {jslogContext: 'move-tab-backward'});
     }
     if (tabIndex < this.tabbedPane.tabsElement.childNodes.length - 1) {
-      contextMenu.defaultSection().appendItem(
-          i18nString(UIStrings.moveTabRight), moveTabForward.bind(this, tabIndex), {jslogContext: 'move-tab-forward'});
+      contextMenu.defaultSection().appendItem(i18nString(UIStrings.moveTabRight), moveTabForward.bind(this, tabIndex),
+                                              {jslogContext: 'move-tab-forward'});
     }
     void contextMenu.show();
   }
@@ -1667,33 +1641,99 @@ export interface TabbedPaneTabDelegate {
 }
 
 export class TabbedPaneElement extends WidgetElement<TabbedPane> {
+  #closeableTabs = false;
+  #allowTabReorder = false;
+  #automaticReorder = false;
+
+  set closeableTabs(closeable: boolean) {
+    this.#closeableTabs = closeable;
+    this.getWidget()?.setCloseableTabs(closeable);
+  }
+
+  set allowTabReorder(allow: boolean) {
+    this.#allowTabReorder = allow;
+    this.getWidget()?.setAllowTabReorder(this.#allowTabReorder, this.#automaticReorder);
+  }
+
+  set automaticReorder(automatic: boolean) {
+    this.#automaticReorder = automatic;
+    this.getWidget()?.setAllowTabReorder(this.#allowTabReorder, this.#automaticReorder);
+  }
+
+  get tabs(): TabInfo[] {
+    const widget = Widget.getOrCreateWidget(this) as TabbedPane;
+    if (widget) {
+      this.#updateTabs(widget);
+      return widget.tabs;
+    }
+    return [];
+  }
+
+  #delegate?: TabbedPaneTabDelegate;
+  set tabDelegate(delegate: TabbedPaneTabDelegate) {
+    this.#delegate = delegate;
+    this.getWidget()?.setTabDelegate(delegate);
+  }
+
+  #placeholderElement?: Element|LitTemplate;
+  #headerJslog?: string;
+  #managedTabIds = new Set<string>();
+  set placeholder(element: Element|LitTemplate) {
+    this.#placeholderElement = element;
+    this.getWidget()?.setPlaceholderElement(element);
+  }
+
+  set headerJslog(jslog: string) {
+    this.#headerJslog = jslog;
+    this.getWidget()?.headerElement().setAttribute('jslog', jslog);
+  }
+
   readonly #tabObserver = new MutationObserver(() => this.#updateTabs());
 
   constructor() {
     super();
 
-    registerWidgetConfig(this, widgetConfig(element => {
-                           const widget = new TabbedPane(element as TabbedPaneElement);
-                           const slot = widget.contentElement.querySelector('slot:not([name])');
-                           if (slot) {
-                             slot.addEventListener('slotchange', () => this.#syncTabs());
-                           }
-                           widget.addEventListener(Events.TabSelected, () => {
-                             const slot =
-                                 widget.contentElement.querySelector('slot:not([name])') as HTMLSlotElement | null;
-                             const nodes = slot ? slot.assignedElements() : [];
-                             for (const child of nodes) {
-                               if (child.id === widget.selectedTabId) {
-                                 child.setAttribute('selected', '');
-                               } else {
-                                 child.removeAttribute('selected');
-                               }
-                             }
-                             this.dispatchEvent(new CustomEvent('select', {detail: {tabId: widget.selectedTabId}}));
-                           });
-                           this.#syncTabs(widget);
-                           return widget;
-                         }));
+    registerWidgetConfig(
+        this, widgetConfig(element => {
+          const widget = new TabbedPane(element as TabbedPaneElement);
+          widget.setCloseableTabs(this.#closeableTabs);
+          widget.setAllowTabReorder(this.#allowTabReorder, this.#automaticReorder);
+          if (this.#delegate) {
+            widget.setTabDelegate(this.#delegate);
+          }
+          if (this.#headerJslog) {
+            widget.headerElement().setAttribute('jslog', this.#headerJslog);
+          }
+          const slot = widget.contentElement.querySelector('slot:not([name])');
+          if (slot) {
+            slot.addEventListener('slotchange', () => this.#syncTabs());
+          }
+          widget.addEventListener(Events.TabSelected, event => {
+            const nodes = this.#getTabNodes(widget);
+            for (const child of nodes) {
+              if (child.id === widget.selectedTabId) {
+                child.setAttribute('selected', '');
+              } else {
+                child.removeAttribute('selected');
+              }
+            }
+            this.dispatchEvent(new CustomEvent(
+                'select', {detail: {tabId: widget.selectedTabId, isUserGesture: event.data?.isUserGesture}}));
+          });
+          widget.addEventListener(Events.TabClosed, event => {
+            this.dispatchEvent(
+                new CustomEvent('close', {detail: {tabId: event.data.tabId, isUserGesture: event.data.isUserGesture}}));
+          });
+          widget.addEventListener(Events.TabOrderChanged, event => {
+            this.dispatchEvent(
+                new CustomEvent('taborderchanged', {detail: {tabId: event.data.tabId, tabIds: widget.tabIds()}}));
+          });
+          if (this.#placeholderElement) {
+            widget.setPlaceholderElement(this.#placeholderElement);
+          }
+          this.#syncTabs(widget);
+          return widget;
+        }));
   }
 
   override disconnectedCallback(): void {
@@ -1711,12 +1751,19 @@ export class TabbedPaneElement extends WidgetElement<TabbedPane> {
 
   #updateObserver(widget: TabbedPane): void {
     this.#tabObserver.disconnect();
-    const slot = widget.contentElement.querySelector('slot:not([name])') as HTMLSlotElement | null;
-    const nodes = slot ? slot.assignedElements() : [];
+    const nodes = this.#getTabNodes(widget);
     for (const child of nodes) {
-      this.#tabObserver.observe(
-          child, {attributes: true, attributeFilter: ['title', 'jslogcontext', 'selected', 'disabled']});
+      this.#tabObserver.observe(child, {
+        attributes: true,
+        attributeFilter: ['title', 'jslogcontext', 'selected', 'disabled', 'closeable', 'uncloseable'],
+      });
     }
+  }
+
+  #getTabNodes(widget: TabbedPane): Element[] {
+    return Array.from(widget.element.children)
+        .filter(c => c.id !== '' && !c.hasAttribute('slot') && !c.classList.contains('tabbed-pane-header') &&
+                    !c.classList.contains('tabbed-pane-content'));
   }
 
   #updateTabs(widget = this.getWidget()): void {
@@ -1724,21 +1771,21 @@ export class TabbedPaneElement extends WidgetElement<TabbedPane> {
       return;
     }
     const tabs: TabInfo[] = [];
-    const slot = widget.contentElement.querySelector('slot:not([name])') as HTMLSlotElement | null;
-    const nodes = slot ? slot.assignedElements() : [];
+    const nodes = this.#getTabNodes(widget);
     for (const child of nodes) {
       const id = child.id;
       const title = child.getAttribute('title') || '';
       const jslogContext = child.getAttribute('jslogcontext') || undefined;
       const selected = child.hasAttribute('selected');
       const enabled = !child.hasAttribute('disabled');
+      const isCloseable =
+          child.hasAttribute('closeable') ? true : (child.hasAttribute('uncloseable') ? false : undefined);
+      const icon = child.querySelector('[slot="icon"]') ?? undefined;
+      const suffix = child.querySelector('[slot="suffix"]') ?? undefined;
       const view = Widget.getOrCreateWidget(child as HTMLElement);
       view.setHideOnDetach();
       if (widget.selectedTabId !== id) {
-        view.hideWidget();
         child.classList.add('hidden');
-      } else {
-        view.showWidget();
       }
       tabs.push({
         id,
@@ -1747,10 +1794,56 @@ export class TabbedPaneElement extends WidgetElement<TabbedPane> {
         jslogContext,
         selected,
         enabled,
+        isCloseable,
+        icon,
+        suffix,
       });
     }
 
-    widget.tabs = tabs;
+    const newIds = new Set(tabs.map(tab => tab.id));
+    for (const id of this.#managedTabIds) {
+      if (!newIds.has(id)) {
+        widget.closeTab(id);
+      }
+    }
+    this.#managedTabIds = newIds;
+    let index = 0;
+    for (const tab of tabs) {
+      const existingTab = widget.tabsById.get(tab.id);
+      if (existingTab) {
+        widget.changeTabView(tab.id, tab.view);
+        widget.changeTabTitle(tab.id, tab.title, tab.tabTooltip);
+        if (tab.jslogContext !== undefined) {
+          existingTab.jslogContext = tab.jslogContext;
+        }
+        if (tab.isCloseable !== undefined) {
+          existingTab.closeable = tab.isCloseable;
+        }
+        if (tab.previewFeature !== undefined) {
+          existingTab.previewFeature = tab.previewFeature;
+        }
+        const currentIndex = widget.tabIndex(tab.id);
+        if (currentIndex !== index) {
+          widget.insertBefore(existingTab, index);
+        }
+      } else {
+        widget.appendTab(tab.id, tab.title, tab.view, tab.tabTooltip, /* userGesture=*/ false, tab.isCloseable,
+                         tab.previewFeature, index, tab.jslogContext);
+      }
+      if (tab.icon !== undefined) {
+        widget.setTabIcon(tab.id, tab.icon as unknown as Icon);
+      }
+      if (tab.suffix !== undefined) {
+        widget.setSuffixElement(tab.id, tab.suffix as unknown as HTMLElement);
+      }
+      if (tab.enabled !== undefined) {
+        widget.setTabEnabled(tab.id, tab.enabled);
+      }
+      if (tab.selected) {
+        widget.selectTab(tab.id);
+      }
+      ++index;
+    }
   }
 }
 

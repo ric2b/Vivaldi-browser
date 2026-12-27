@@ -12,10 +12,12 @@ from __future__ import annotations
 import base64
 import contextlib
 import functools
+import http.client
 import http.cookiejar
 import json
 import logging
 import os
+import queue
 import random
 import re
 import shutil
@@ -25,18 +27,15 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 
 from dataclasses import dataclass
 from io import StringIO
 from multiprocessing.pool import ThreadPool
-from typing import Any, Container, Dict, Mapping
-from typing import NamedTuple, List, Optional
-from typing import Tuple, TypedDict, cast
-from typing import Generator
-
-import httplib2
-import httplib2.socks
+from typing import Any, Callable, Container, Dict, Generator, List, NamedTuple
+from typing import Optional, Tuple, TypedDict, Union, cast
 
 import auth
 import gclient_utils
@@ -46,63 +45,6 @@ import newauth
 import scm
 import subprocess2
 
-
-# HACK: httplib2 has significant bugs with its proxy support in
-# python3. All httplib2 code should be rewritten to just use python
-# stdlib which does not have these bugs.
-#
-# Prior to that, however, we will directly patch the buggy
-# implementation of httplib2.socks.socksocket.__rewriteproxy which does
-# not properly expect bytes as its argument instead of str.
-#
-# Note that __rewriteproxy is inherently buggy, as it relies on the
-# python stdlib client to send the entire request header in a single
-# call to socket.sendall, which is not explicitly guaranteed.
-#
-# Changes:
-#   * all string literals changed to bytes literals.
-#   * added more http methods to recognize.
-#   * all __symbols changed to _socksocket__symbols (Python __ munging).
-#   * Type annotations added to function signature.
-def __fixed_rewrite_proxy(self: httplib2.socks.socksocket, header: bytes):
-    """rewrite HTTP request headers to support non-tunneling proxies
-    (i.e. those which do not support the CONNECT method).
-    This only works for HTTP (not HTTPS) since HTTPS requires tunneling.
-    """
-    host, endpt = None, None
-    hdrs = header.split(b"\r\n")
-    for hdr in hdrs:
-        if hdr.lower().startswith(b"host:"):
-            host = hdr
-        elif hdr.lower().split(b" ")[0] in (
-            b"get",
-            b"head",
-            b"post",
-            b"put",
-            b"patch",
-        ):
-            endpt = hdr
-    if host and endpt:
-        hdrs.remove(host)
-        hdrs.remove(endpt)
-        host = host.split(b" ")[1]
-        endpt = endpt.split(b" ")
-        if (
-            self._socksocket__proxy[4] != None
-            and self._socksocket__proxy[5] != None
-        ):
-            hdrs.insert(0, self._socksocket__getauthheader())
-        hdrs.insert(0, b"Host: %s" % host)
-        hdrs.insert(
-            0, b"%s http://%s%s %s" % (endpt[0], host, endpt[1], endpt[2])
-        )
-    return b"\r\n".join(hdrs)
-
-
-httplib2.socks.socksocket._socksocket__rewriteproxy = __fixed_rewrite_proxy
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 LOGGER = logging.getLogger()
 # With a starting sleep time of 12.0 seconds, x <= [1.8-2.2]x backoff, and six
@@ -224,11 +166,37 @@ def CheckShouldUseSSO(host: str, email: str) -> SSOCheckResult:
         )
     authenticator = SSOAuthenticator()
     records: list[EmailRecord] = []
+
+    @contextlib.contextmanager
+    def http_debug():
+        """HTTP debug for https://issues.chromium.org/541179825"""
+        old = http.client.HTTPConnection.debuglevel
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.warning(
+                "!!!!!!!!!!!!!!!!!! BE CAREFUL WHEN SHARING !!!!!!!!!!!!!!!!!!"
+            )
+            LOGGER.warning(
+                "Enabling verbose HTTP logs; headers including secrets will be printed"
+            )
+            http.client.HTTPConnection.debuglevel = 1
+        try:
+            yield None
+        finally:
+            http.client.HTTPConnection.debuglevel = old
+
     try:
-        records = (
-            GetAccountEmails(host, "self", authenticator=authenticator) or []
-        )
+        with http_debug():
+            records = (
+                GetAccountEmails(host, "self", authenticator=authenticator)
+                or []
+            )
     except GerritError as e:
+        # Temporary message for issue
+        if e.message == "Unexpected json output: <!--googleoff: all-->":
+            LOGGER.warning(
+                "See https://issues.chromium.org/541179825 for investigation and workarounds for this issue"
+            )
+            raise
         if e.http_status == 400:
             # This is likely because the user doesn't have an account on the Gerrit host.
             return SSOCheckResult(False, "account missing on Gerrit host")
@@ -236,6 +204,22 @@ def CheckShouldUseSSO(host: str, email: str) -> SSOCheckResult:
     if any(email == r["email"] for r in records):
         return SSOCheckResult(True, "email is linked to @google.com email")
     return SSOCheckResult(False, "email is not linked to @google.com email")
+
+
+class HttpResponse(NamedTuple):
+    status: int
+    reason: str
+    headers: Any
+
+    def get(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        if hasattr(self.headers, "get"):
+            return self.headers.get(key, default)
+        if isinstance(self.headers, dict):
+            key_lower = key.lower()
+            for k, v in self.headers.items():
+                if k.lower() == key_lower:
+                    return v
+        return default
 
 
 class _Authenticator(object):
@@ -413,9 +397,14 @@ class SSOAuthenticator(_Authenticator):
 
     @dataclass
     class SSOInfo:
-        proxy: httplib2.ProxyInfo
+        proxy_host: str
+        proxy_port: int
         cookies: http.cookiejar.CookieJar
         headers: Dict[str, str]
+
+        @property
+        def proxy_url(self) -> str:
+            return f"http://{self.proxy_host}:{self.proxy_port}"
 
     # SSOInfo is a cached blob of information used by the `authenticate` method.
     _sso_info: Optional[SSOInfo] = None
@@ -486,11 +475,8 @@ class SSOAuthenticator(_Authenticator):
         )
 
         return cls.SSOInfo(
-            proxy=httplib2.ProxyInfo(
-                httplib2.socks.PROXY_TYPE_HTTP_NO_TUNNEL,
-                proxy_host.encode(),
-                int(proxy_port),
-            ),
+            proxy_host=proxy_host,
+            proxy_port=int(proxy_port),
             cookies=cj,
             headers=headers,
         )
@@ -627,8 +613,10 @@ class SSOAuthenticator(_Authenticator):
 
     def authenticate(self, conn: HttpConn):
         sso_info = self._get_sso_info()
-        conn.proxy_info = sso_info.proxy
+        conn.proxy = sso_info.proxy_url
         conn.req_headers.update(sso_info.headers)
+        conn.req_headers.setdefault("User-Agent", "git/0.0 (depot_tools)")
+        conn.cookie_jar = sso_info.cookies
 
         # Now we must rewrite:
         #   https://xxx.googlesource.com ->
@@ -655,7 +643,7 @@ class SSOAuthenticator(_Authenticator):
 
         # Finally, add cookies
         sso_info.cookies.add_cookie_header(conn)
-        assert "Cookie" in conn.req_headers, (
+        assert conn.has_header("Cookie"), (
             "sso_info.cookies.add_cookie_header failed to add Cookie."
         )
 
@@ -899,26 +887,45 @@ class GceAuthenticator(_Authenticator):
     @staticmethod
     def _get(url, **kwargs):
         next_delay_sec = 1.0
+        headers = kwargs.get("headers", {})
         for i in range(TRY_LIMIT):
             p = urllib.parse.urlparse(url)
             if p.scheme not in ("http", "https"):
                 raise RuntimeError(
                     "Don't know how to work with protocol '%s'" % p.scheme
                 )
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({})
+            )
             try:
-                resp, contents = httplib2.Http().request(url, "GET", **kwargs)
+                with opener.open(req, timeout=30) as resp:
+                    response = HttpResponse(
+                        status=resp.status,
+                        reason=resp.reason,
+                        headers=resp.headers,
+                    )
+                    contents = resp.read()
+            except urllib.error.HTTPError as e:
+                response = HttpResponse(
+                    status=e.code,
+                    reason=e.reason,
+                    headers=e.headers,
+                )
+                contents = e.read()
             except (
+                urllib.error.URLError,
                 socket.error,
-                httplib2.HttpLib2Error,
-                httplib2.socks.ProxyError,
+                TimeoutError,
+                OSError,
             ) as e:
                 LOGGER.debug("GET [%s] raised %s", url, e)
                 return None, None
             LOGGER.debug(
-                "GET [%s] #%d/%d (%d)", url, i + 1, TRY_LIMIT, resp.status
+                "GET [%s] #%d/%d (%d)", url, i + 1, TRY_LIMIT, response.status
             )
-            if resp.status < 500:
-                return (resp, contents)
+            if response.status < 500:
+                return (response, contents)
 
             # Retry server error status codes.
             LOGGER.warning("Encountered server error")
@@ -1039,50 +1046,15 @@ class GitCredsAuthenticator(_Authenticator):
 
         This method caches positive results in the user's Git config.
         """
-        cwd = os.getcwd()
-        LOGGER.debug("Checking Gerrit account existence for %r", host)
-        hosts = scm.GIT.GetConfigList(cwd, "depot-tools.hosthasaccount")
-        if host in hosts:
-            # If a user deletes their Gerrit account, then this cache
-            # might be stale.  This should be a rare case and a user can
-            # just delete this from their Git config.
-            LOGGER.debug(
-                "Using cached account existence for Gerrit host %r", host
-            )
-            return True
         try:
-            info = GetAccountDetails(host, authenticator=cls())
+            EnsureAccountExists(host, authenticator=cls())
+            return True
         except auth.GitLoginRequiredError:
-            LOGGER.debug(
-                "Cannot check Gerrit account existence; missing git-credential-luci login"
-            )
             return False
         except GerritError as e:
-            if e.http_status == 400:
-                # This is likely because the user doesn't have an
-                # account on the Gerrit host.
-                LOGGER.debug(
-                    "Gerrit account check returned 400; likely account missing"
-                )
+            if e.http_status in (400, 404):
                 return False
             raise
-        if "email" not in info:
-            LOGGER.debug("Gerrit account does not exist on %r", host)
-            return False
-        LOGGER.debug("Gerrit account exists on %r", host)
-        try:
-            scm.GIT.SetConfig(
-                cwd, "depot-tools.hostHasAccount", host, append=True
-            )
-        except subprocess2.CalledProcessError as e:
-            # This may be called outside of a Git repository (e.g., when
-            # fetching from scratch), in which case we don't have a Git
-            # repository to cache the results of our check, so skip the
-            # caching.
-            LOGGER.debug(
-                "Got error trying to cache 'depot-tools.hostHasAccount': %s", e
-            )
-        return True
 
     @functools.cache
     def is_applicable(self, *, gerrit_host: Optional[str] = None):
@@ -1231,25 +1203,30 @@ class ReqParams(TypedDict):
     body: Optional[str]
 
 
-class HttpConn(httplib2.Http):
-    """HttpConn is an httplib2.Http with additional request-specific fields."""
+class HttpConn:
+    """HttpConn holds request parameters and performs HTTP requests."""
 
     def __init__(
         self,
-        *args,
+        *,
         req_host: str,
         req_uri: str,
         req_method: str,
         req_headers: Dict[str, str],
         req_body: Optional[str],
-        **kwargs,
+        timeout: int = 300,
+        proxy: Optional[str] = None,
+        cookie_jar: Optional[http.cookiejar.CookieJar] = None,
     ) -> None:
         self.req_host = req_host
         self.req_uri = req_uri
         self.req_method = req_method
         self.req_headers = req_headers
+        self.unredirected_headers: Dict[str, str] = {}
         self.req_body = req_body
-        super().__init__(*args, **kwargs)
+        self.timeout = timeout
+        self.proxy = proxy
+        self.cookie_jar = cookie_jar
 
     @property
     def req_params(self) -> ReqParams:
@@ -1260,14 +1237,78 @@ class HttpConn(httplib2.Http):
             "body": self.req_body,
         }
 
-    # NOTE: We want to use HttpConn with CookieJar.add_cookie_header, so have
-    # compatible interface for that here.
-    #
-    # NOTE: Someone should really normalize this 'HttpConn' and httplib2
-    # implementation to just be plain python3 stdlib instead. All of this was
-    # written during the bad old days of python2.6/2.7, pre-vpython.
+    def request(
+        self,
+        uri: Optional[str] = None,
+        method: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+        body: Optional[Union[str, bytes]] = None,
+    ) -> Tuple[HttpResponse, bytes]:
+        uri = uri or self.req_uri
+        method = method or self.req_method
+        req_headers = headers if headers is not None else self.req_headers
+        body_data = body if body is not None else self.req_body
+        if isinstance(body_data, str):
+            data: Optional[bytes] = body_data.encode("utf-8")
+        else:
+            data = body_data
+
+        req = urllib.request.Request(
+            url=uri,
+            data=data,
+            headers=req_headers,
+            method=method,
+        )
+        for k, v in self.unredirected_headers.items():
+            req.add_unredirected_header(k, v)
+
+        handlers: list[urllib.request.BaseHandler] = []
+        if self.cookie_jar is not None:
+            handlers.append(urllib.request.HTTPCookieProcessor(self.cookie_jar))
+        if self.proxy:
+            handlers.append(
+                urllib.request.ProxyHandler(
+                    {"http": self.proxy, "https": self.proxy}
+                )
+            )
+        # Propagate global debuglevel.
+        # This is a hack hook for debugging https://issues.chromium.org/541179825
+        if http.client.HTTPConnection.debuglevel:
+            level = http.client.HTTPConnection.debuglevel
+            handlers.extend(
+                [
+                    urllib.request.HTTPHandler(debuglevel=level),
+                    urllib.request.HTTPSHandler(debuglevel=level),
+                ]
+            )
+        opener = urllib.request.build_opener(*handlers)
+        try:
+            with opener.open(req, timeout=self.timeout) as resp:
+                return (
+                    HttpResponse(
+                        status=resp.status,
+                        reason=resp.reason,
+                        headers=resp.headers,
+                    ),
+                    resp.read(),
+                )
+        except urllib.error.HTTPError as e:
+            return (
+                HttpResponse(
+                    status=e.code,
+                    reason=e.reason,
+                    headers=e.headers,
+                ),
+                e.read(),
+            )
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, (socket.timeout, TimeoutError)):
+                raise socket.timeout(str(e.reason)) from e
+            raise
+
+    # Interface for CookieJar.add_cookie_header
     def has_header(self, header: str) -> bool:
-        return header in self.req_headers
+        return header in self.req_headers or header in self.unredirected_headers
 
     def get_full_url(self) -> str:
         return self.req_uri
@@ -1275,11 +1316,12 @@ class HttpConn(httplib2.Http):
     def get_header(
         self, header: str, default: Optional[str] = None
     ) -> Optional[str]:
-        return self.req_headers.get(header, default)
+        return self.req_headers.get(
+            header, self.unredirected_headers.get(header, default)
+        )
 
     def add_unredirected_header(self, header: str, value: str):
-        # NOTE: httplib2 does not support unredirected headers.
-        self.req_headers[header] = value
+        self.unredirected_headers[header] = value
 
     @property
     def unverifiable(self) -> bool:
@@ -1304,7 +1346,7 @@ def CreateHttpConn(
     reqtype="GET",
     headers: Optional[Dict[str, str]] = None,
     body: Optional[Dict] = None,
-    timeout=300,
+    timeout: Optional[Union[int, float]] = 300,
     *,
     authenticator: Optional[_Authenticator] = None,
     reauth_context: Optional[auth.ReAuthContext] = None,
@@ -1375,7 +1417,7 @@ def CreateHttpConn(
 
     if LOGGER.isEnabledFor(logging.DEBUG):
         LOGGER.debug("%s %s", conn.req_method, conn.req_uri)
-        LOGGER.debug("conn.proxy_info=%r", conn.proxy_info)
+        LOGGER.debug("conn.proxy=%r", conn.proxy)
         for key, val in conn.req_headers.items():
             if key in ("Authorization", "Cookie"):
                 val = "HIDDEN"
@@ -1449,17 +1491,11 @@ def ReadHttpResponse(
             break
 
         # A status >=500 is assumed to be a possible transient error; retry.
-        http_version = "HTTP/%s" % ("1.1" if response.version == 11 else "1.0")
         LOGGER.warning(
-            "A transient error occurred while querying %s:\n"
-            "%s %s %s\n"
-            "%s %d %s\n"
-            "%s",
+            "A transient error occurred while querying %s:\n%s %s\n%d %s\n%s",
             conn.req_host,
             conn.req_params["method"],
             conn.req_params["uri"],
-            http_version,
-            http_version,
             response.status,
             response.reason,
             contents,
@@ -1507,6 +1543,13 @@ def ReadHttpJsonResponse(
     # The first line of the response should always be: )]}'
     s = fh.readline()
     if s and s.rstrip() != ")]}'":
+        if LOGGER.isEnabledFor(logging.DEBUG):
+            LOGGER.debug(
+                "ReadHttpJsonResponse: Error parsing, first line: %r", s
+            )
+            LOGGER.debug(
+                "ReadHttpJsonResponse: Error parsing, rest: %r", fh.read()
+            )
         raise GerritError(200, "Unexpected json output: %s" % s[:100])
     s = fh.read()
     if not s:
@@ -1659,21 +1702,6 @@ def GetGerritFetchUrl(host):
     return "%s://%s/" % (GERRIT_PROTOCOL, host)
 
 
-def GetCodeReviewTbrScore(host, project):
-    """Given a Gerrit host name and project, return the Code-Review score for TBR."""
-    conn = CreateHttpConn(
-        host, "/projects/%s" % urllib.parse.quote(project, "")
-    )
-    project = ReadHttpJsonResponse(conn)
-    if (
-        "labels" not in project
-        or "Code-Review" not in project["labels"]
-        or "values" not in project["labels"]["Code-Review"]
-    ):
-        return 1
-    return max([int(x) for x in project["labels"]["Code-Review"]["values"]])
-
-
 def GetChangePageUrl(host, change_number):
     """Given a Gerrit host name and change number, returns change page URL."""
     return "%s://%s/#/c/%d/" % (GERRIT_PROTOCOL, host, change_number)
@@ -1747,7 +1775,7 @@ def CreateDraft(host, change, revision="current", body=None):
         body.setdefault("is_ai", True)
     path = f"changes/{change}/revisions/{revision}/drafts"
     conn = CreateHttpConn(host, path, reqtype="PUT", body=body)
-    return ReadHttpJsonResponse(conn)
+    return ReadHttpJsonResponse(conn, accept_statuses=(200, 201))
 
 
 def GetRelatedChanges(host, change, revision="current"):
@@ -1889,6 +1917,30 @@ def CherryPickCommit(host, project, commit, destination):
     body = {"destination": destination}
     conn = CreateHttpConn(host, path, reqtype="POST", body=body)
     return ReadHttpJsonResponse(conn)
+
+
+def GetPatch(
+    host: str,
+    change: str,
+    revision: str = "current",
+    path: Optional[str] = None,
+    parent: Optional[int] = None,
+    context: Optional[int] = None,
+) -> bytes:
+    """Get a formatted patch for a change revision."""
+    endpoint = f"changes/{change}/revisions/{revision}/patch"
+    params = []
+    if path is not None:
+        params.append(("path", path))
+    if parent is not None:
+        params.append(("parent", parent))
+    if context is not None:
+        params.append(("context", context))
+    if params:
+        endpoint += "?" + urllib.parse.urlencode(params)
+
+    conn = CreateHttpConn(host, endpoint, reqtype="GET")
+    return base64.b64decode(ReadHttpResponse(conn).read())
 
 
 def GetFileContents(host, change, path, revision="current"):
@@ -2324,6 +2376,217 @@ def GetAccountDetails(
         host, "/accounts/%s" % account_id, authenticator=authenticator
     )
     return ReadHttpJsonResponse(conn, accept_statuses=[200, 404])
+
+
+_HOST_HAS_ACCOUNT_CONFIG_KEY = "depot-tools.hosthasaccount"
+
+
+def _NormalizeHostAndEmail(
+    host: str, email: Optional[str]
+) -> Tuple[str, Optional[str]]:
+    """Normalizes host and email to lowercase stripped strings for caching."""
+    if "://" not in host:
+        host = "https://" + host
+    parsed = urllib.parse.urlparse(host)
+    norm_host = (parsed.netloc or parsed.path).rstrip("/").lower()
+    norm_email = email.strip().lower() if email else None
+    return norm_host, norm_email
+
+
+def InvalidateAccountCache(
+    host: str, email: Optional[str] = None, *, cwd: Optional[str] = None
+) -> None:
+    """Evicts cached account existence entry for host/email from Git config."""
+    cwd = cwd or os.getcwd()
+    try:
+        hosts = scm.GIT.GetConfigList(cwd, _HOST_HAS_ACCOUNT_CONFIG_KEY)
+        if not hosts:
+            return
+        if not email:
+            try:
+                email = scm.GIT.GetConfig(cwd, "user.email")
+            except Exception:
+                pass
+
+        norm_host, norm_email = _NormalizeHostAndEmail(host, email)
+        target = f"{norm_host}:{norm_email}" if norm_email else norm_host
+        new_hosts = [
+            h
+            for h in hosts
+            if h.strip().lower() != target and h.strip().lower() != norm_host
+        ]
+        if len(new_hosts) == len(hosts):
+            return
+
+        scm.GIT.SetConfig(
+            cwd, _HOST_HAS_ACCOUNT_CONFIG_KEY, None, modify_all=True
+        )
+        for h in new_hosts:
+            scm.GIT.SetConfig(cwd, _HOST_HAS_ACCOUNT_CONFIG_KEY, h, append=True)
+    except Exception as e:
+        LOGGER.debug("Could not invalidate account cache: %s", e)
+
+
+@dataclass(frozen=True)
+class _AccountCacheInfo:
+    cwd: str
+    norm_host: str
+    norm_email: Optional[str]
+    cache_entry: str
+    is_cached: bool
+
+
+def _GetAccountCacheInfo(
+    host: str,
+    email: Optional[str] = None,
+    *,
+    cwd: Optional[str] = None,
+) -> _AccountCacheInfo:
+    """Resolves normalized host/email, cache entry key, and checks cache existence."""
+    cwd = cwd or os.getcwd()
+    if not email:
+        try:
+            email = scm.GIT.GetConfig(cwd, "user.email")
+        except Exception:
+            pass
+
+    norm_host, norm_email = _NormalizeHostAndEmail(host, email)
+    cache_entry = f"{norm_host}:{norm_email}" if norm_email else norm_host
+    is_cached = False
+    try:
+        hosts = scm.GIT.GetConfigList(cwd, _HOST_HAS_ACCOUNT_CONFIG_KEY)
+        norm_hosts = [h.strip().lower() for h in hosts]
+        is_cached = cache_entry in norm_hosts or norm_host in norm_hosts
+    except Exception:
+        pass
+
+    return _AccountCacheInfo(
+        cwd=cwd,
+        norm_host=norm_host,
+        norm_email=norm_email,
+        cache_entry=cache_entry,
+        is_cached=is_cached,
+    )
+
+
+def EnsureAccountExists(
+    host: str,
+    *,
+    cwd: Optional[str] = None,
+    force: bool = False,
+    authenticator: Optional[_Authenticator] = None,
+) -> None:
+    """Verifies that the user has an active account on the given Gerrit host.
+
+    Caches positive results in the local Git config under 'depot-tools.hosthasaccount'
+    (keyed by 'host:email') to avoid redundant ~500ms network RPCs on subsequent
+    operations while safely supporting multiple accounts.
+
+    Raises:
+        GerritError: If the account does not exist (400/404) or on HTTP failure.
+        auth.GitLoginRequiredError: If user is not authenticated.
+    """
+    cache_info = _GetAccountCacheInfo(host, cwd=cwd)
+    if not force and cache_info.is_cached:
+        LOGGER.debug(
+            "Using cached account existence for Gerrit host %r",
+            cache_info.cache_entry,
+        )
+        return
+
+    try:
+        info = GetAccountDetails(
+            cache_info.norm_host, authenticator=authenticator
+        )
+    except GerritError as e:
+        if e.http_status == 400:
+            InvalidateAccountCache(
+                cache_info.norm_host, cache_info.norm_email, cwd=cache_info.cwd
+            )
+            raise GerritError(
+                400,
+                f"Account does not exist on Gerrit host '{cache_info.norm_host}'. "
+                f"Please log into https://{cache_info.norm_host} in your browser first to activate your account.",
+            ) from e
+        raise
+
+    if not info or ("email" not in info and "_account_id" not in info):
+        InvalidateAccountCache(
+            cache_info.norm_host, cache_info.norm_email, cwd=cache_info.cwd
+        )
+        raise GerritError(
+            404,
+            f"Account not found on Gerrit host '{cache_info.norm_host}'. "
+            f"Please log into https://{cache_info.norm_host} in your browser first to activate your account.",
+        )
+
+    LOGGER.debug("Gerrit account exists on %r", cache_info.cache_entry)
+    try:
+        hosts = scm.GIT.GetConfigList(
+            cache_info.cwd, _HOST_HAS_ACCOUNT_CONFIG_KEY
+        )
+        norm_hosts = [h.strip().lower() for h in hosts]
+        if cache_info.cache_entry not in norm_hosts:
+            scm.GIT.SetConfig(
+                cache_info.cwd,
+                _HOST_HAS_ACCOUNT_CONFIG_KEY,
+                cache_info.cache_entry,
+                append=True,
+            )
+    except (subprocess2.CalledProcessError, OSError, Exception) as e:
+        LOGGER.debug(
+            "Could not cache '%s': %s", _HOST_HAS_ACCOUNT_CONFIG_KEY, e
+        )
+
+
+def AsyncEnsureAccountExists(
+    host: str,
+    *,
+    cwd: Optional[str] = None,
+    force: bool = False,
+    authenticator: Optional[_Authenticator] = None,
+) -> Callable[[], None]:
+    """Starts account existence verification in a background worker thread.
+
+    Returns a callable that blocks until verification finishes and raises any
+    exception encountered during verification.
+    """
+    cache_info = _GetAccountCacheInfo(host, cwd=cwd)
+    if not force and cache_info.is_cached:
+        return lambda: None
+
+    result_queue: queue.Queue = queue.Queue(maxsize=1)
+
+    def _worker():
+        try:
+            EnsureAccountExists(
+                cache_info.norm_host,
+                cwd=cache_info.cwd,
+                force=True,
+                authenticator=authenticator,
+            )
+            result_queue.put(None)
+        except BaseException as e:
+            result_queue.put(e)
+
+    thread = threading.Thread(target=_worker, daemon=True)
+    thread.start()
+
+    lock = threading.Lock()
+    joined = False
+    exc: Optional[BaseException] = None
+
+    def _join():
+        nonlocal joined, exc
+        with lock:
+            if not joined:
+                thread.join()
+                exc = result_queue.get()
+                joined = True
+        if exc:
+            raise exc
+
+    return _join
 
 
 class EmailRecord(TypedDict):

@@ -52,14 +52,14 @@ class PrivateAiServiceBrowserTest : public PlatformBrowserTest {
               IdentityManagerFactory::GetForProfile(profile),
               profile->GetDefaultStoragePartition()
                   ->GetURLLoaderFactoryForBrowserProcess(),
-              profile->GetDefaultStoragePartition()->GetNetworkContext(),
+              PrivateAiServiceFactory::CreateNetworkContextGetter(profile),
               kPrivateAiUrl.Get(),
               PrivateAiService::GetApiKey(chrome::GetChannel()),
               kPrivateAiProxyServerUrl.Get(),
               base::FeatureList::IsEnabled(kPrivateAiUseTokenAttestation),
               std::make_unique<PrivateAiNetworkDriverContent>(),
               std::make_unique<PrivateAiOakSessionDriverContent>(),
-              std::move(test_bsa_factory));
+              std::move(test_bsa_factory), chrome::GetChannel());
         }));
   }
 

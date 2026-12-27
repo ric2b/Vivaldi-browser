@@ -16,15 +16,12 @@ import metrics_utils
 # We have to disable monitoring before importing gclient.
 metrics_utils.COLLECT_METRICS = False
 
-import gclient_eval
-import gclient_utils
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
+import gclient_eval  # noqa: E402
+import gclient_utils  # noqa: E402
 
 
 def file_join(lines):
-    return "".join([l + "\n" for l in lines])
+    return "".join([l + "\n" for l in lines])  # noqa: E741
 
 
 class GClientEvalTest(unittest.TestCase):
@@ -1722,6 +1719,76 @@ class ParseTest(unittest.TestCase):
             },
             local_scope,
         )
+
+    def test_gclient_gn_args_file_valid(self) -> None:
+        valid_paths = [
+            "src/build/args.gn",
+            "./build/config/gclient_args.gni",
+            ".\\build\\config\\gclient_args.gni",
+            "./args.gn",
+            ".\\args.gn",
+            "src/./build/args.gn",
+            "args.gn",
+        ]
+        for path in valid_paths:
+            content = (
+                f"gclient_gn_args_file = {path!r}\n"
+                'gclient_gn_args = ["foo_var", "bar_var"]\n'
+            )
+            local_scope = gclient_eval.Exec(content)
+            self.assertEqual(path, local_scope["gclient_gn_args_file"])
+            self.assertEqual(
+                ["foo_var", "bar_var"], local_scope["gclient_gn_args"]
+            )
+
+    def test_gclient_gn_args_file_invalid(self) -> None:
+        invalid_paths = [
+            "../args.gn",
+            "src/../../args.gn",
+            "..\\args.gn",
+            "/etc/args.gn",
+            "C:\\args.gn",
+            "C:/args.gn",
+            "C:args.gn",
+            "C:../args.gn",
+            "D:outside.gn",
+            "args.gn:stream",
+            ".",
+            "./",
+            "src/",
+            "src/.",
+            "foo\nbar.gn",
+            ".git/config",
+            ".git/hooks/pre-commit",
+            ".gclient",
+            ".gclient_entries",
+            "src/.git/config",
+            "",
+            "args\0.gn",
+            "...",
+            ".. ",
+        ]
+        for path in invalid_paths:
+            content = f"gclient_gn_args_file = {path!r}\n"
+            with self.assertRaises(gclient_utils.Error):
+                gclient_eval.Exec(content)
+
+    def test_gclient_gn_args_invalid(self) -> None:
+        invalid_args = [
+            '["foo\\nbar"]',
+            '["foo\\n"]',
+            '["\\nfoo"]',
+            '["foo\\r"]',
+            '["foo bar"]',
+            '["[section]\\nkey=val"]',
+            '["123foo"]',
+            '["foo-bar"]',
+            '["foo$bar"]',
+        ]
+        for arg in invalid_args:
+            content = f"gclient_gn_args = {arg}\n"
+            with self.assertRaises(gclient_utils.Error):
+                gclient_eval.Exec(content)
 
 
 if __name__ == "__main__":

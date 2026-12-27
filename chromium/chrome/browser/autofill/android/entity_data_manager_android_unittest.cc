@@ -16,13 +16,14 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "chrome/browser/autofill/android/entity_data_manager_android_test_api.h"
+#include "chrome/browser/autofill/android/entity_instance_android.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/autofill/core/browser/data_manager/autofill_ai/entity_data_manager.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_type.h"
 #include "components/autofill/core/browser/integrators/autofill_ai/metrics/autofill_ai_metrics.h"
 #include "components/autofill/core/browser/network/autofill_ai/mock_wallet_pass_access_manager.h"
-#include "components/autofill/core/browser/test_utils/entity_data_test_utils.h"
+#include "components/autofill/core/browser/test_utils/entity_data_test_util.h"
 #include "components/autofill/core/browser/webdata/autofill_ai/entity_table.h"
 #include "components/autofill/core/browser/webdata/autofill_webdata_service_test_helper.h"
 #include "components/autofill/core/common/autofill_features.h"
@@ -55,6 +56,12 @@ class EntityDataManagerAndroidTest : public testing::Test {
     personal_context::prefs::RegisterProfilePrefs(prefs_.registry());
     prefs_.registry()->RegisterIntegerPref(
         optimization_guide::prefs::kFindAndFillWithGeminiSettings, 0);
+    prefs_.registry()->RegisterIntegerPref(
+        optimization_guide::prefs::
+            kAutofillPredictionImprovementsEnterprisePolicyAllowed,
+        std::to_underlying(optimization_guide::model_execution::prefs::
+                               ModelExecutionEnterprisePolicyValue::kAllow),
+        user_prefs::PrefRegistrySyncable::LOSSY_PREF);
     entity_data_manager_ = std::make_unique<EntityDataManager>(
         &prefs_, identity_test_env_.identity_manager(), &sync_service_,
         webdata_helper_.autofill_webdata_service(),
@@ -109,6 +116,26 @@ TEST_F(EntityDataManagerAndroidTest,
 
   test_api(*entity_data_manager_android_)
       .AddOrUpdateEntityInstance(entity, entity.record_type());
+  webdata_helper_.WaitUntilIdle();
+
+  EXPECT_THAT(entity_data_manager().GetEntityInstances(),
+              testing::ElementsAre(entity));
+}
+
+// Test that when saving a public pass with a context token, it is forwarded
+// to EntityDataManager.
+TEST_F(EntityDataManagerAndroidTest,
+       AddOrUpdate_PublicPass_PassesContextToken) {
+  EntityInstance entity = test::GetVehicleEntityInstance(
+      {.record_type = EntityInstance::RecordType::kServerWallet});
+
+  ASSERT_TRUE(GetWalletPassType(entity.type(), entity.record_type()) ==
+              EntityInstance::WalletPassType::kPublic);
+
+  test_api(*entity_data_manager_android_)
+      .AddOrUpdateEntityInstance(
+          entity, entity.record_type(), /*description_string_id=*/0,
+          /*accept_button_string_id=*/0, "context_token");
   webdata_helper_.WaitUntilIdle();
 
   EXPECT_THAT(entity_data_manager().GetEntityInstances(),
@@ -355,6 +382,58 @@ TEST_F(EntityDataManagerAndroidTest,
   // Attempting to set enabled status should be ignored when managed by policy.
   entity_data_manager_android_->SetPersonalContextEnabled(env(), true);
   EXPECT_FALSE(entity_data_manager_android_->IsPersonalContextEnabled(env()));
+}
+
+TEST_F(EntityDataManagerAndroidTest,
+       GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy) {
+  base::test::ScopedFeatureList feature_list{
+      features::kAutofillEnableAutofillSettingsEnterprisePolicy};
+
+  EXPECT_FALSE(entity_data_manager_android_
+                   ->GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+                       env(), static_cast<int>(EntityTypeName::kPassport)));
+
+  base::ListValue blocked_list;
+  base::DictValue entry;
+  entry.Set("url_pattern", "*");
+  base::ListValue types;
+  types.Append("identity_docs");
+  entry.Set("blocked_types", std::move(types));
+  blocked_list.Append(std::move(entry));
+  prefs_.SetList(prefs::kAutofillTypesBlocked, std::move(blocked_list));
+
+  EXPECT_TRUE(entity_data_manager_android_
+                  ->GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+                      env(), static_cast<int>(EntityTypeName::kPassport)));
+  EXPECT_FALSE(entity_data_manager_android_
+                   ->GetIsAutofillAiEntityTypeDisabledByEnterprisePolicy(
+                       env(), static_cast<int>(EntityTypeName::kVehicle)));
+}
+
+TEST_F(EntityDataManagerAndroidTest, IsEligibleForWalletNotice) {
+  // Vehicle + ServerWallet -> true (public pass, not read-only).
+  EXPECT_TRUE(entity_data_manager_android_->IsEligibleForWalletNotice(
+      env(), static_cast<int>(EntityTypeName::kVehicle),
+      static_cast<int>(EntityInstance::RecordType::kServerWallet)));
+
+  // Passport + ServerWallet -> false (private pass).
+  EXPECT_FALSE(entity_data_manager_android_->IsEligibleForWalletNotice(
+      env(), static_cast<int>(EntityTypeName::kPassport),
+      static_cast<int>(EntityInstance::RecordType::kServerWallet)));
+
+  // Vehicle + Local -> false (not server wallet).
+  EXPECT_FALSE(entity_data_manager_android_->IsEligibleForWalletNotice(
+      env(), static_cast<int>(EntityTypeName::kVehicle),
+      static_cast<int>(EntityInstance::RecordType::kLocal)));
+
+  // FlightReservation + ServerWallet -> false (read-only).
+  EXPECT_FALSE(entity_data_manager_android_->IsEligibleForWalletNotice(
+      env(), static_cast<int>(EntityTypeName::kFlightReservation),
+      static_cast<int>(EntityInstance::RecordType::kServerWallet)));
+
+  // Invalid entity type -> false.
+  EXPECT_FALSE(entity_data_manager_android_->IsEligibleForWalletNotice(
+      env(), -1, static_cast<int>(EntityInstance::RecordType::kServerWallet)));
 }
 
 }  // namespace

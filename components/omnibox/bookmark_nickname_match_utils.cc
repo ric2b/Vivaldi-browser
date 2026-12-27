@@ -26,7 +26,7 @@ namespace bookmarks {
 
 AutocompleteMatch NicknameMatchToAutocompleteMatch(
     const TitledUrlMatch& titled_url_match,
-    AutocompleteMatchType::Type type,
+    AutocompleteMatch::Type type,
     int relevance,
     int bookmark_count,
     AutocompleteProvider* provider,

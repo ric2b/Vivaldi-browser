@@ -31,10 +31,8 @@ namespace blink {
 OfflineAudioDestinationHandler::OfflineAudioDestinationHandler(
     AudioNode& node,
     unsigned number_of_channels,
-    uint32_t frames_to_process,
     float sample_rate)
     : AudioDestinationHandler(node),
-      frames_to_process_(frames_to_process),
       number_of_channels_(number_of_channels),
       sample_rate_(sample_rate),
       main_thread_task_runner_(Context()->GetExecutionContext()->GetTaskRunner(
@@ -44,15 +42,22 @@ OfflineAudioDestinationHandler::OfflineAudioDestinationHandler(
   channel_count_ = number_of_channels;
   SetInternalChannelCountMode(V8ChannelCountMode::Enum::kExplicit);
   SetInternalChannelInterpretation(AudioBus::kSpeakers);
+
+  render_bus_ = AudioBus::TryCreate(
+      number_of_channels_, GetDeferredTaskHandler().RenderQuantumFrames());
+  if (!render_bus_) {
+    Context()->SetAllocationFailed();
+    render_bus_ = AudioBus::TryCreate(number_of_channels_, 0);
+    CHECK(render_bus_);
+  }
 }
 
 scoped_refptr<OfflineAudioDestinationHandler>
 OfflineAudioDestinationHandler::Create(AudioNode& node,
                                        unsigned number_of_channels,
-                                       uint32_t frames_to_process,
                                        float sample_rate) {
   return base::AdoptRef(new OfflineAudioDestinationHandler(
-      node, number_of_channels, frames_to_process, sample_rate));
+      node, number_of_channels, sample_rate));
 }
 
 OfflineAudioDestinationHandler::~OfflineAudioDestinationHandler() {
@@ -85,10 +90,6 @@ void OfflineAudioDestinationHandler::Uninitialize() {
   }
 
   AudioHandler::Uninitialize();
-}
-
-OfflineAudioContext* OfflineAudioDestinationHandler::Context() const {
-  return static_cast<OfflineAudioContext*>(AudioDestinationHandler::Context());
 }
 
 uint32_t OfflineAudioDestinationHandler::MaxChannelCount() const {
@@ -136,26 +137,34 @@ void OfflineAudioDestinationHandler::Resume() {
   NOTREACHED();
 }
 
-void OfflineAudioDestinationHandler::InitializeOfflineRenderThread(
-    AudioBuffer* render_target) {
+void OfflineAudioDestinationHandler::EnsureOfflineRenderThreadInitialized() {
   DCHECK(IsMainThread());
 
-  shared_render_target_ = render_target->CreateSharedAudioBuffer();
-  render_bus_ =
-      AudioBus::TryCreate(render_target->numberOfChannels(),
-                          GetDeferredTaskHandler().RenderQuantumFrames());
-  if (!render_bus_) {
-    Context()->SetAllocationFailed();
-    render_bus_ = AudioBus::TryCreate(render_target->numberOfChannels(), 0);
-    CHECK(render_bus_);
-  }
-
+  // `PrepareTaskRunnerForRendering()` is idempotent and also handles the
+  // non-AudioWorklet -> AudioWorklet task runner transition.
   PrepareTaskRunnerForRendering();
+}
+
+void OfflineAudioDestinationHandler::SetSharedRenderTarget(
+    AudioBuffer* render_target) {
+  DCHECK(IsMainThread());
+  CHECK(render_target);
+  DCHECK(!is_rendering_started_);
+  // `DoOfflineRendering()` walks the target's channels while indexing into
+  // `render_bus_`, so the two must always agree.
+  CHECK_EQ(render_target->numberOfChannels(), number_of_channels_);
+  CHECK_EQ(render_target->sampleRate(), sample_rate_);
+
+  shared_render_target_ = render_target->CreateSharedAudioBuffer();
 }
 
 void OfflineAudioDestinationHandler::StartOfflineRendering() {
   DCHECK(!IsMainThread());
   DCHECK(render_bus_);
+  DCHECK(shared_render_target_);
+
+  frames_to_process_ = shared_render_target_->length();
+  frames_processed_ = 0;
 
   bool is_audio_context_initialized = Context()->IsDestinationInitialized();
   DCHECK(is_audio_context_initialized);
@@ -175,17 +184,17 @@ void OfflineAudioDestinationHandler::DoOfflineRendering() {
               "OfflineAudioDestinationHandler::DoOfflineRendering", "this",
               reinterpret_cast<void*>(this));
 
-  if (Context()->HasAllocationFailed()) {
-    FinishOfflineRendering();
-    return;
-  }
-
   unsigned number_of_channels = shared_render_target_->numberOfChannels();
 
   // If there is more to process and there is no suspension at the moment,
   // do continue to render quanta. Then calling OfflineAudioContext.resume()
   // will pick up the render loop again from where it was suspended.
   while (frames_to_process_ > 0) {
+    if (Context()->HasAllocationFailed()) {
+      FinishOfflineRendering();
+      return;
+    }
+
     // Suspend the rendering if a scheduled suspend found at the current
     // sample frame. Otherwise render one quantum.
     if (RenderIfNotSuspended(render_bus_.get(),
@@ -231,6 +240,13 @@ void OfflineAudioDestinationHandler::SuspendOfflineRendering() {
 void OfflineAudioDestinationHandler::FinishOfflineRendering() {
   DCHECK(!IsMainThread());
 
+  if (shared_render_target_ &&
+      frames_processed_ < shared_render_target_->length()) {
+    // Rendering finished early, perhaps due to an allocation failure. Ensure
+    // that unrendered frames in the destination buffer are zeroed.
+    shared_render_target_->Zero(/*start_frame=*/frames_processed_);
+  }
+
   // The actual rendering has been completed. Notify the context.
   PostCrossThreadTask(
       *main_thread_task_runner_, FROM_HERE,
@@ -242,7 +258,8 @@ void OfflineAudioDestinationHandler::NotifySuspend(size_t frame) {
   DCHECK(IsMainThread());
 
   if (!IsExecutionContextDestroyed() && Context()) {
-    Context()->ResolveSuspendOnMainThread(frame);
+    auto* offline_context = static_cast<OfflineAudioContext*>(Context());
+    offline_context->ResolveSuspendOnMainThread(frame);
   }
 }
 
@@ -250,6 +267,9 @@ void OfflineAudioDestinationHandler::NotifyComplete() {
   DCHECK(IsMainThread());
 
   render_thread_.reset();
+  render_thread_task_runner_.reset();
+  shared_render_target_.reset();
+  is_rendering_started_ = false;
 
   // If the execution context has been destroyed, there's nowhere to send the
   // notification, so just return.
@@ -259,7 +279,8 @@ void OfflineAudioDestinationHandler::NotifyComplete() {
 
   // The OfflineAudioContext might be gone.
   if (Context() && Context()->GetExecutionContext()) {
-    Context()->FireCompletionEvent();
+    auto* offline_context = static_cast<OfflineAudioContext*>(Context());
+    offline_context->FireCompletionEvent();
   }
 }
 

@@ -12,6 +12,7 @@
 #include "base/test/mock_callback.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "components/password_manager/core/browser/password_form.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -22,9 +23,9 @@ namespace password_manager {
 namespace {
 
 using testing::ElementsAre;
-using testing::Pointee;
-using testing::Optional;
 using testing::Eq;
+using testing::Optional;
+using testing::Pointee;
 
 const char16_t kUsername[] = u"user1";
 const char16_t kPassword[] = u"password123";
@@ -32,7 +33,7 @@ const char16_t kPassword[] = u"password123";
 PasswordForm GetLocalForm() {
   PasswordForm form;
   form.username_value = kUsername;
-  form.password_value = kPassword;
+  form.password_value = PasswordString(std::u16string(kPassword));
   form.url = GURL("https://example.com");
   return form;
 }
@@ -61,16 +62,44 @@ TEST_F(RemoteActorSelectionDialogControllerTest, Properties) {
   EXPECT_CALL(callback, Run(Eq(std::nullopt)));
 
   RemoteActorSelectionDialogController controller(
-      web_contents(), std::move(credentials), credential_domain_, callback.Get());
+      web_contents(), std::move(credentials), credential_domain_,
+      callback.Get());
 
   EXPECT_EQ(controller.GetDisplayType(),
             PasswordCombinedSelectorController::DisplayType::kRemoteActor);
   EXPECT_TRUE(controller.ShouldShowTopIllustration());
-  EXPECT_FALSE(controller.GetTitle().empty());
-  EXPECT_FALSE(controller.GetSubtitle().empty());
-  EXPECT_FALSE(controller.GetOkButtonLabel().empty());
+  EXPECT_EQ(controller.GetTitle(),
+            u"Allow Gemini to sign in to example.com for you?");
+  EXPECT_EQ(controller.GetSubtitle(),
+            u"Gemini can use Google Password Manager to sign in for you. Learn "
+            u"how Gemini handles your data");
+  gfx::Range link_range = controller.GetSubtitleLinkRange();
+  ASSERT_FALSE(link_range.is_empty());
+  EXPECT_EQ(controller.GetSubtitle().substr(link_range.start(),
+                                            link_range.length()),
+            u"Learn how Gemini handles your data");
+  EXPECT_EQ(controller.GetOkButtonLabel(), u"Allow this time");
 
   EXPECT_THAT(controller.GetLocalForms(), ElementsAre(Pointee(GetLocalForm())));
+}
+
+TEST_F(RemoteActorSelectionDialogControllerTest,
+       SubtitleLinkClickedOpensHelpUrl) {
+  std::vector<std::unique_ptr<PasswordForm>> credentials;
+  credentials.push_back(std::make_unique<PasswordForm>(GetLocalForm()));
+
+  base::MockCallback<RemoteActorSelectionDialogController::OnResultCallback>
+      callback;
+
+  RemoteActorSelectionDialogController controller(
+      web_contents(), std::move(credentials), credential_domain_,
+      callback.Get());
+
+  gfx::Range range = controller.GetSubtitleLinkRange();
+  EXPECT_FALSE(range.is_empty());
+  EXPECT_LT(range.start(), range.end());
+
+  controller.OnSubtitleLinkClicked();
 }
 
 TEST_F(RemoteActorSelectionDialogControllerTest,
@@ -86,7 +115,8 @@ TEST_F(RemoteActorSelectionDialogControllerTest,
   EXPECT_CALL(callback, Run(Optional(form)));
 
   RemoteActorSelectionDialogController controller(
-      web_contents(), std::move(credentials), credential_domain_, callback.Get());
+      web_contents(), std::move(credentials), credential_domain_,
+      callback.Get());
 
   controller.OnChooseCredentials(
       form, password_manager::CredentialType::CREDENTIAL_TYPE_PASSWORD);
@@ -104,7 +134,8 @@ TEST_F(RemoteActorSelectionDialogControllerTest,
   EXPECT_CALL(callback, Run(Eq(std::nullopt)));
 
   RemoteActorSelectionDialogController controller(
-      web_contents(), std::move(credentials), credential_domain_, callback.Get());
+      web_contents(), std::move(credentials), credential_domain_,
+      callback.Get());
 
   controller.OnCloseDialog();
 }

@@ -16,12 +16,14 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_search/contextual_search_session_handle.h"
+#include "components/contextual_search/contextual_search_types.h"
 #include "components/contextual_tasks/public/context_decoration_params.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/contextual_task_context.h"
 #include "components/contextual_tasks/public/features.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/sessions/core/session_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/page.h"
 #include "content/public/common/url_constants.h"
@@ -36,15 +38,56 @@ std::set<tabs::TabHandle> GetTabsFromContext(
     contextual_search::ContextualSearchSessionHandle* session_handle) {
   std::set<tabs::TabHandle> tabs;
 
+  if (session_handle &&
+      session_handle->smart_tab_sharing_toggled_since_last_turn()) {
+    return tabs;
+  }
+
   // Map SessionID to its GURL and title.
   std::map<SessionID, std::pair<GURL, std::u16string>>
       context_session_ids_url_map;
+  // Returns true if the session still tracks `id` as context. GetTokenForTab()
+  // covers uploaded (attached but not yet submitted), submitted and persisted
+  // tabs, and returns an empty token for tabs whose context was superceded
+  // (e.g. cleared by a manual smart tab sharing toggle).
+  const bool check_session_tokens =
+      session_handle &&
+      base::FeatureList::IsEnabled(omnibox::kContextManagementInComposebox);
+  auto is_tracked_by_session = [session_handle,
+                                check_session_tokens](SessionID id) {
+    return !check_session_tokens ||
+           !session_handle->GetTokenForTab(id).is_empty();
+  };
+
   // Add the tabs from context if they exist in the current browser window.
   for (const auto& attachment : context.GetUrlAttachments()) {
     SessionID id = attachment.GetTabSessionId();
-    if (id.is_valid()) {
-      context_session_ids_url_map[id] =
-          std::make_pair(attachment.GetURL(), attachment.GetTitle());
+    if (!id.is_valid() || !is_tracked_by_session(id)) {
+      continue;
+    }
+    context_session_ids_url_map[id] =
+        std::make_pair(attachment.GetURL(), attachment.GetTitle());
+  }
+
+  // Also add the tabs the session itself still holds as submitted or persisted
+  // context. This is the same set the side panel uses to render context chips.
+  // The task context above is populated from URL resources echoed back by the
+  // server; if that echo lacks tab ids (or has not arrived yet), the underline
+  // should still reflect what the session is sharing rather than disappear.
+  if (session_handle) {
+    for (const contextual_search::FileInfo& file_info :
+         session_handle->GetSubmittedContextFileInfos()) {
+      if (!file_info.tab_session_id.has_value() ||
+          !file_info.tab_session_id->is_valid() ||
+          !file_info.tab_url.has_value() || file_info.is_superceded ||
+          !is_tracked_by_session(*file_info.tab_session_id)) {
+        continue;
+      }
+      // Prefer the attachment from the task context when present; it carries
+      // the server-reconciled URL and title.
+      context_session_ids_url_map.try_emplace(
+          *file_info.tab_session_id, *file_info.tab_url,
+          base::UTF8ToUTF16(file_info.tab_title.value_or("")));
     }
   }
 
@@ -213,7 +256,7 @@ void ActiveTaskContextProviderImpl::PrimaryPageChanged(content::Page& page) {
 
     auto* helper =
         ContextualSearchWebContentsHelper::FromWebContents(web_contents());
-    if (helper && helper->task_id()) {
+    if (helper && helper->task_id() && helper->session_handle()) {
       SessionID tab_id = sessions::SessionTabHelper::IdForTab(web_contents());
       contextual_tasks_service_->DisassociateTabFromTask(*helper->task_id(),
                                                          tab_id);

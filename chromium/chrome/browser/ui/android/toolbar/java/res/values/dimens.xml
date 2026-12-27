@@ -14,6 +14,7 @@ found in the LICENSE file.
     <dimen name="ntp_search_box_height">64dp</dimen>
     <dimen name="ntp_search_box_height_tall">72dp</dimen>
 
+    <dimen name="search_box_padding_for_shadow_lateral">3dp</dimen>
     <dimen name="search_box_padding_for_shadow_vertical">4dp</dimen>
 
     <!-- Tab group context menu on tablet tab strip -->
@@ -35,8 +36,18 @@ found in the LICENSE file.
     <dimen name="toolbar_phone_optional_button_collapsed_state_width">52dp</dimen>
     <dimen name="toolbar_phone_optional_button_expanded_state_extra_width">12dp</dimen>
     <dimen name="toolbar_phone_optional_button_background_vertical_margin">4dp</dimen>
+
+    <!-- Width of the signin button's clickable area, matching the legacy
+         identity disc. Large form factors override it to toolbar_button_width
+         in values-sw600dp. See crbug.com/543773382. -->
+    <dimen name="signin_button_width">52dp</dimen>
+
     <!-- Top-left corner radius when rounded for vertical tabs -->
     <dimen name="toolbar_corner_radius">16dp</dimen>
+    <!-- Glic action chip background corner radius and insets (40dp height pill to match location bar) -->
+    <dimen name="glic_action_chip_corner_radius">20dp</dimen>
+    <dimen name="glic_action_chip_vertical_inset">8dp</dimen>
+    <dimen name="glic_action_chip_horizontal_inset">4dp</dimen>
 
     <dimen name="mini_origin_bar_height">28dp</dimen>
 
@@ -56,12 +67,10 @@ found in the LICENSE file.
     <dimen name="toolbar_icon_height">24dp</dimen>
 
     <!-- Navigation history popup dimensions -->
-    <dimen name="navigation_popup_width">312dp</dimen>
     <dimen name="navigation_popup_end_padding">16dp</dimen>
     <!-- There is extra padding coming from navigation_popup_favicon_padding for the next two. -->
     <dimen name="navigation_popup_start_padding">10dp</dimen>
     <dimen name="navigation_popup_icon_text_spacing">6dp</dimen>
-    <dimen name="navigation_popup_top_padding">8dp</dimen>
     <dimen name="navigation_popup_favicon_padding">6dp</dimen>
     <dimen name="navigation_popup_tablet_min_width">200dp</dimen>
     <dimen name="navigation_popup_tablet_max_width">500dp</dimen>
@@ -95,8 +104,8 @@ found in the LICENSE file.
 
     <!-- Toolbar Extension Action Button Icon Canvas dimensions -->
     <!-- The canvas will contain both icon itself and badge if it exists. -->
-    <dimen name="extension_action_icon_canvas_width" tools:ignore="UnusedResources">34dp</dimen>
-    <dimen name="extension_action_icon_canvas_height" tools:ignore="UnusedResources">34dp</dimen>
+    <dimen name="extension_action_icon_canvas_width" tools:ignore="UnusedResources">30dp</dimen>
+    <dimen name="extension_action_icon_canvas_height" tools:ignore="UnusedResources">30dp</dimen>
 
     <!-- Extension Action Popup dimensions -->
     <dimen name="extension_action_popup_min_width" tools:ignore="UnusedResources">25dp</dimen>
@@ -107,4 +116,22 @@ found in the LICENSE file.
     <dimen name="extension_action_hover_card_width" tools:ignore="UnusedResources">270dp</dimen>
     <dimen name="extension_action_hover_card_horizontal_padding" tools:ignore="UnusedResources">16dp</dimen>
     <dimen name="extension_action_hover_card_vertical_padding" tools:ignore="UnusedResources">12dp</dimen>
+
+    <!-- Desktop Account Menu dimensions -->
+    <dimen name="account_menu_max_width">380dp</dimen>
+    <dimen name="account_menu_min_width">320dp</dimen>
+    <dimen name="account_menu_padding_vertical">12dp</dimen>
+    <dimen name="account_menu_horizontal_padding">24dp</dimen>
+    <dimen name="account_menu_item_icon_padding">16dp</dimen>
+    <dimen name="account_menu_item_icon_size">20dp</dimen>
+    <dimen name="account_menu_row_min_height">48dp</dimen>
+    <dimen name="account_menu_containment_corner_radius">12dp</dimen>
+    <dimen name="account_menu_avatar_size">56dp</dimen>
+    <dimen name="account_menu_card_margin_horizontal">16dp</dimen>
+    <dimen name="account_menu_card_margin_top">4dp</dimen>
+    <dimen name="account_menu_card_margin_bottom">8dp</dimen>
+    <dimen name="account_menu_card_padding">24dp</dimen>
+    <!-- TODO(crbug.com/555648510): Remove these dimens after error cards are implemented. -->
+    <dimen name="account_menu_icon_badge_size">8dp</dimen>
+    <dimen name="account_menu_icon_badge_border_size">2dp</dimen>
 </resources>

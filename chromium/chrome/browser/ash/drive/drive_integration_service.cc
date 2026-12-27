@@ -7,13 +7,15 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "ash/constants/ash_features.h"
+#include "ash/public/cpp/notification_utils.h"
+#include "ash/resources/vector_icons/vector_icons.h"
 #include "base/check_deref.h"
-#include "base/containers/adapters.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
@@ -31,22 +33,17 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ash/drive/file_system_util.h"
-#include "chrome/browser/ash/extensions/file_manager/system_notification_manager.h"
 #include "chrome/browser/ash/file_manager/path_util.h"
 #include "chrome/browser/ash/profiles/profile_helper.h"
 #include "chrome/browser/chromeos/drivefs/drivefs_native_message_host.h"
 #include "chrome/browser/net/system_network_context_manager.h"
-#include "chrome/browser/notifications/notification_display_service.h"
-#include "chrome/browser/notifications/notification_handler.h"
 #include "chrome/browser/profiles/incognito_helpers.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/signin/identity_manager_factory.h"
 #include "chromeos/ash/components/drivefs/drivefs_bootstrap.h"
 #include "chromeos/ash/components/drivefs/drivefs_pinning_manager.h"
 #include "chromeos/ash/components/drivefs/drivefs_search_query.h"
 #include "chromeos/ash/components/drivefs/mojom/drivefs.mojom.h"
 #include "chromeos/ash/components/drivefs/mojom/notifications.mojom.h"
-#include "chromeos/constants/chromeos_features.h"
 #include "components/drive/drive_api_util.h"
 #include "components/drive/drive_pref_names.h"
 #include "components/drive/file_errors.h"
@@ -72,6 +69,7 @@
 #include "storage/browser/file_system/external_mount_points.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/chromeos/strings/grit/ui_chromeos_strings.h"
+#include "ui/message_center/message_center.h"
 
 namespace drive {
 namespace {
@@ -222,7 +220,7 @@ base::FilePath GetFullPath(internal::ResourceMetadataStorage* metadata_storage,
     return {};
   }
   base::FilePath path("/");
-  for (const std::string& component : base::Reversed(path_components)) {
+  for (const std::string& component : std::views::reverse(path_components)) {
     path = path.Append(component);
   }
   return path;
@@ -474,6 +472,7 @@ class DriveIntegrationService::DriveFsHolder
   // `local_state` must be non-null and must outlive `this`.
   DriveFsHolder(PrefService* local_state,
                 Profile* profile,
+                signin::IdentityManager* identity_manager,
                 drivefs::DriveFsHost::MountObserver* mount_observer,
                 DriveFsMojoListenerFactory test_drivefs_mojo_listener_factory)
       : local_state_(CHECK_DEREF(local_state)),
@@ -482,6 +481,7 @@ class DriveIntegrationService::DriveFsHolder
         test_drivefs_mojo_listener_factory_(
             std::move(test_drivefs_mojo_listener_factory)),
         drivefs_host_(profile_->GetPath(),
+                      identity_manager,
                       this,
                       this,
                       content::GetNetworkConnectionTracker(),
@@ -499,10 +499,6 @@ class DriveIntegrationService::DriveFsHolder
   scoped_refptr<network::SharedURLLoaderFactory> GetURLLoaderFactory()
       override {
     return profile_->GetURLLoaderFactory();
-  }
-
-  signin::IdentityManager* GetIdentityManager() override {
-    return IdentityManagerFactory::GetForProfile(profile_);
   }
 
   const AccountId& GetAccountId() override {
@@ -649,10 +645,12 @@ class DriveIntegrationService::DriveFsHolder
 DriveIntegrationService::DriveIntegrationService(
     PrefService* local_state,
     Profile* const profile,
+    signin::IdentityManager* identity_manager,
     const std::string& test_mount_point_name,
     const base::FilePath& test_cache_root,
     DriveFsMojoListenerFactory test_drivefs_mojo_listener_factory)
     : profile_(profile),
+      identity_manager_(CHECK_DEREF(identity_manager)),
       mount_point_name_(test_mount_point_name),
       cache_root_directory_(!test_cache_root.empty()
                                 ? test_cache_root
@@ -660,6 +658,7 @@ DriveIntegrationService::DriveIntegrationService(
       drivefs_holder_(std::make_unique<DriveFsHolder>(
           local_state,
           profile,
+          identity_manager,
           this,
           std::move(test_drivefs_mojo_listener_factory))) {
   DCHECK_CURRENTLY_ON(BrowserThread::UI);
@@ -921,14 +920,26 @@ void DriveIntegrationService::MaybeMountDrive(const base::FilePath& data_dir,
           << "Displaying system notification and disabling bulk-pinning";
 
       // Show system notification.
-      file_manager::SystemNotificationManager snm(profile_);
-      const std::unique_ptr<const message_center::Notification> notification =
-          snm.CreateNotification("drive_data_dir_missing",
-                                 IDS_FILE_BROWSER_DRIVE_DATA_DIR_MISSING_TITLE,
-                                 IDS_FILE_BROWSER_DRIVE_DATA_DIR_MISSING);
-      DCHECK(notification);
-      snm.GetNotificationDisplayService()->Display(
-          NotificationHandler::Type::TRANSIENT, *notification, nullptr);
+      const user_manager::User& user =
+          CHECK_DEREF(ash::ProfileHelper::Get()->GetUserByProfile(profile_));
+      message_center::NotifierId notifier_id;
+      notifier_id.profile_id = user.GetAccountId().GetUserEmail();
+      message_center::RichNotificationData rich_data;
+      rich_data.remove_on_click = true;
+      message_center::MessageCenter::Get()->AddNotification(
+          ash::CreateSystemNotificationPtr(
+              message_center::NOTIFICATION_TYPE_SIMPLE,
+              ash::CreateUserScopedNotificationId("drive_data_dir_missing",
+                                                  user.username_hash()),
+              l10n_util::GetStringUTF16(
+                  IDS_FILE_BROWSER_DRIVE_DATA_DIR_MISSING_TITLE),
+              l10n_util::GetStringUTF16(
+                  IDS_FILE_BROWSER_DRIVE_DATA_DIR_MISSING),
+              l10n_util::GetStringUTF16(
+                  IDS_ASH_MESSAGE_CENTER_SYSTEM_APP_NAME_FILES),
+              notifier_id, rich_data,
+              /*delegate=*/nullptr, ash::kFolderIcon,
+              message_center::SystemNotificationWarningLevel::NORMAL));
 
       // Disable bulk-pinning.
       base::UmaHistogramBoolean(
@@ -1573,8 +1584,7 @@ void DriveIntegrationService::PollHostedFilePinStates() {
 void DriveIntegrationService::ForceReSyncFile(const base::FilePath& local_path,
                                               base::OnceClosure callback) {
   base::FilePath drive_path;
-  if (!chromeos::features::IsUploadOfficeToCloudEnabled() || !IsMounted() ||
-      !GetDriveFsInterface() ||
+  if (!IsMounted() || !GetDriveFsInterface() ||
       !GetRelativeDrivePath(local_path, &drive_path)) {
     std::move(callback).Run();
     return;
@@ -1618,14 +1628,12 @@ void DriveIntegrationService::ImmediatelyUpload(
 void DriveIntegrationService::GetReadOnlyAuthenticationToken(
     GetReadOnlyAuthenticationTokenCallback callback) {
   if (!auth_service_) {
-    signin::IdentityManager* identity_manager =
-        IdentityManagerFactory::GetForProfile(profile_);
     // This class doesn't care about browser sync consent.
     const CoreAccountId& account_id =
-        identity_manager->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
+        identity_manager_->GetPrimaryAccountId(signin::ConsentLevel::kSignin);
 
     auth_service_ = std::make_unique<google_apis::AuthService>(
-        identity_manager, account_id, profile_->GetURLLoaderFactory(),
+        &identity_manager_.get(), account_id, profile_->GetURLLoaderFactory(),
         signin::OAuthConsumerId::kAshDriveIntegration);
   }
 

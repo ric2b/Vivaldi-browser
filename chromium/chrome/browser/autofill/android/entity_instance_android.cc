@@ -8,9 +8,10 @@
 
 #include "base/android/jni_array.h"
 #include "base/android/jni_string.h"
+#include "base/notreached.h"
 #include "components/autofill/android/main_autofill_jni_headers/EntityInstance_jni.h"
 #include "components/autofill/core/browser/data_model/autofill_ai/entity_instance.h"
-#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_utils.h"
+#include "components/autofill/core/browser/permissions/autofill_ai/autofill_ai_permission_util.h"
 
 namespace autofill {
 
@@ -135,6 +136,29 @@ EntityInstance EntityInstanceAndroid::ToEntityInstance(
     }
   }
 
+  // TODO(crbug.com/542083924): The Java EntityInstance doesn't support
+  // RecordTypeData. Until RecordTypeData exists that is relevant in Android or
+  // can be/ created by Android, copying the RecordTypeData from the existing
+  // entity (if available) or default constructing it suffices.
+  auto record_type_data = [&] -> EntityInstance::RecordTypeData {
+    if (existing_entity) {
+      return existing_entity->record_type_data();
+    }
+    // If there is no existing entity, we default construct the record type
+    // data.
+    switch (record_type) {
+      case EntityInstance::RecordType::kLocal:
+        return EntityInstance::LocalRecordTypePayload{};
+      case EntityInstance::RecordType::kServerWallet:
+        // If there was no existing entity, the newly created entity cannot yet
+        // have a management URL, which is provided by the Wallet server.
+        return EntityInstance::WalletRecordTypePayload{.management_url = ""};
+      case EntityInstance::RecordType::kPersonalContext:
+        // pContext entities cannot be created from settings.
+        NOTREACHED();
+    }
+    NOTREACHED();
+  }();
   return EntityInstance(
       entity_type.ToEntityType(), std::move(attributes_set),
       EntityInstance::EntityId(
@@ -142,7 +166,7 @@ EntityInstance EntityInstanceAndroid::ToEntityInstance(
               ? base::Uuid::GenerateRandomV4().AsLowercaseString()
               : metadata.guid),
       nickname, metadata.date_modified, metadata.use_count, metadata.use_date,
-      record_type, EntityInstance::AreAttributesReadOnly(false),
+      std::move(record_type_data), EntityInstance::AreAttributesReadOnly(false),
       /*frecency_override=*/"");
 }
 

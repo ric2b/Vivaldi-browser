@@ -106,6 +106,18 @@ class VivaldiBookmarkModelFriend {
 
 namespace vivaldi_bookmark_kit {
 
+bool ScopedBookmarkUpdateActive::active_ = false;
+
+ScopedBookmarkUpdateActive::ScopedBookmarkUpdateActive() {
+  CHECK(!active_);
+  active_ = true;
+}
+
+ScopedBookmarkUpdateActive::~ScopedBookmarkUpdateActive() {
+  CHECK(active_);
+  active_ = false;
+}
+
 using bookmarks::VivaldiBookmarkModelFriend;
 
 namespace {
@@ -161,6 +173,8 @@ struct VivaldiMetaNames {
   const std::string nickname = "Nickname";
   const std::string description = "Description";
   const std::string partner = "Partner";
+  const std::string removed_partner_list = "RemovedPartnerList";
+  const std::string removed_partner = "RemovedPartner";
   const std::string thumbnail = "Thumbnail";
   const std::string theme_color = "ThemeColor";
   const std::string display_url = "DisplayURL";
@@ -266,6 +280,15 @@ void CustomMetaInfo::SetPartner(const base::Uuid& partner) {
   SetMetaString(&map_, GetMetaNames().partner, partner.AsLowercaseString());
 }
 
+void CustomMetaInfo::SetRemovedPartnerListFolder() {
+  SetMetaBool(&map_, GetMetaNames().removed_partner_list, true);
+}
+
+void CustomMetaInfo::SetRemovedPartner(const base::Uuid& partner) {
+  SetMetaString(&map_, GetMetaNames().removed_partner,
+                partner.AsLowercaseString());
+}
+
 void CustomMetaInfo::SetThumbnail(const std::string& thumbnail) {
   SetMetaString(&map_, GetMetaNames().thumbnail, thumbnail);
 }
@@ -345,6 +368,19 @@ const base::Uuid GetPartner(const BookmarkNode* node) {
   return partner_id;
 }
 
+const base::Uuid GetRemovedPartnerUuid(const BookmarkNode* node) {
+  base::Uuid partner_id;
+  const std::string& partner_string =
+      GetMetaString(node, GetMetaNames().removed_partner);
+  if (!partner_string.empty()) {
+    partner_id = base::Uuid::ParseCaseInsensitive(partner_string);
+    if (!partner_id.is_valid()) {
+      LOG(ERROR) << "Invalid Uuid as a partner id - " << partner_string;
+    }
+  }
+  return partner_id;
+}
+
 const std::string& GetThumbnail(const BookmarkNode* node) {
   return GetMetaString(node, GetMetaNames().thumbnail);
 }
@@ -362,6 +398,15 @@ bool IsSeparator(const BookmarkNode* node) {
 
 bool IsTrash(const BookmarkNode* node) {
   return node->type() == bookmarks::BookmarkNode::TRASH;
+}
+
+bool IsRemovedPartnerListFolder(const BookmarkNode* node) {
+  return GetMetaBool(node, GetMetaNames().removed_partner_list);
+}
+
+bool IsRemovedPartnerListNode(const BookmarkNode* node) {
+  return IsRemovedPartnerListFolder(node) ||
+         !GetMetaString(node, GetMetaNames().removed_partner).empty();
 }
 
 bool DoesNickExists(const BookmarkModel* model,

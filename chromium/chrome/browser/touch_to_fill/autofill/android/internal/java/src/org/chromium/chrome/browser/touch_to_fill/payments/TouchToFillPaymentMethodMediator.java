@@ -7,6 +7,14 @@ package org.chromium.chrome.browser.touch_to_fill.payments;
 import static org.chromium.chrome.browser.autofill.AutofillUiUtils.getCardIcon;
 import static org.chromium.chrome.browser.autofill.AutofillUiUtils.getValuableIcon;
 import static org.chromium.chrome.browser.autofill.AutofillUiUtils.openLink;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.ButtonProperties.ON_CLICK_ACTION;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.ButtonProperties.TEXT_ID;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.IMAGE_DRAWABLE_ID;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.SUBTITLE_BOTTOM_MARGIN;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.SUBTITLE_ID;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.TITLE_BOTTOM_MARGIN;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.TITLE_ID;
+import static org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties.TITLE_STRING;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplIssuerContextProperties.APPLY_ISSUER_DEACTIVATED_STYLE;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplIssuerContextProperties.ISSUER_ICON_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplIssuerContextProperties.ISSUER_LINKED;
@@ -26,8 +34,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ICON_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ISSUER_IMAGE_DRAWABLE_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties.ISSUER_TITLE_STRING;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ButtonProperties.ON_CLICK_ACTION;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ButtonProperties.TEXT_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CURRENT_SCREEN;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CreditCardSuggestionProperties.APPLY_DEACTIVATED_STYLE;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.CreditCardSuggestionProperties.CARD_ART_URL;
@@ -47,10 +53,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.OPEN_MANAGEMENT_UI_TITLE_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.SCAN_CREDIT_CARD_CALLBACK;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties.SHOULD_SHOW_SCAN_CREDIT_CARD;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.IMAGE_DRAWABLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.SUBTITLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.TITLE_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties.TITLE_STRING;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.IBAN_NICKNAME;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.IBAN_VALUE;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.IbanProperties.NON_TRANSFORMING_IBAN_KEYS;
@@ -82,7 +84,6 @@ import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaym
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ProgressIconProperties.PROGRESS_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SELECTED_TAB_INDEX;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_CLOSED_DESCRIPTION_ID;
-import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_CONTENT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_FULL_HEIGHT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_HALF_HEIGHT_DESCRIPTION_ID;
 import static org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.SHEET_ITEMS;
@@ -121,15 +122,17 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.autofill.AutofillImageFetcher;
 import org.chromium.chrome.browser.autofill.AutofillUiUtils;
 import org.chromium.chrome.browser.autofill.PersonalDataManager;
-import org.chromium.chrome.browser.autofill.PersonalDataManager.Iban;
 import org.chromium.chrome.browser.autofill.PersonalDataManagerFactory;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.night_mode.GlobalNightModeStateProviderHolder;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.touch_to_fill.R;
 import org.chromium.chrome.browser.touch_to_fill.common.BottomSheetFocusHelper;
 import org.chromium.chrome.browser.touch_to_fill.common.FillableItemCollectionInfo;
+import org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.ButtonProperties;
+import org.chromium.chrome.browser.touch_to_fill.common.TouchToFillCommonProperties.HeaderProperties;
 import org.chromium.chrome.browser.touch_to_fill.common.TouchToFillResourceProvider;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodComponent.Delegate;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.AllLoyaltyCardsItemProperties;
@@ -137,10 +140,8 @@ import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMeth
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplSelectionProgressHeaderProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplSelectionProgressTermsProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.BnplTosHeaderProperties;
-import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ButtonProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ErrorDescriptionProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.FooterProperties;
-import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.HeaderProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.ItemType;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.LoyaltyCardProperties;
 import org.chromium.chrome.browser.touch_to_fill.payments.TouchToFillPaymentMethodProperties.PaymentMethodTabId;
@@ -156,6 +157,7 @@ import org.chromium.components.autofill.PaymentsPayload;
 import org.chromium.components.autofill.SuggestionType;
 import org.chromium.components.autofill.payments.BnplIssuerContext;
 import org.chromium.components.autofill.payments.BnplIssuerTosDetail;
+import org.chromium.components.autofill.payments.Iban;
 import org.chromium.components.autofill.payments.LegalMessageLine;
 import org.chromium.components.autofill.payments.TouchToFillDisplayOptions;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
@@ -422,6 +424,9 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
     @VisibleForTesting static final String ERROR_SCREEN_DISMISSED = ".ErrorScreen.Dismissed";
 
+    @VisibleForTesting
+    static final String TABBED_HOME_SCREEN_DISMISSED = ".TabbedHomeScreen.Dismissed";
+
     @VisibleForTesting static final String AFFIRM_TOS_SCREEN = ".AffirmTosScreen";
 
     @VisibleForTesting static final String KLARNA_TOS_SCREEN = ".KlarnaTosScreen";
@@ -458,16 +463,17 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
     private static final String WALLET_URL = "https://wallet.google.com/";
     // LINT.ThenChange(//components/autofill/core/browser/ui/payments/bnpl_tos_controller_impl.cc)
 
-    private Context mContext;
-    private TouchToFillPaymentMethodComponent.Delegate mDelegate;
-    private PropertyModel mModel;
+    private final Context mContext;
+    private final TouchToFillPaymentMethodComponent.Delegate mDelegate;
+    private final PropertyModel mModel;
+    private final BottomSheetFocusHelper mBottomSheetFocusHelper;
+    private final PersonalDataManager mPersonalDataManager;
     private List<AutofillSuggestion> mSuggestions;
     private List<Iban> mIbans;
     private List<LoyaltyCard> mAffiliatedLoyaltyCards;
     private List<LoyaltyCard> mAllLoyaltyCards;
     private List<BnplIssuerContext> mBnplIssuerContexts;
     private String mBnplIssuerIdWithTosShown;
-    private BottomSheetFocusHelper mBottomSheetFocusHelper;
     private TouchToFillDisplayOptions mTouchToFillDisplayOptions;
     private AutofillSuggestion mBnplSuggestion;
     // It holds the properties needed to render the BNPL chip on the bottom sheet.
@@ -475,14 +481,13 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
     private PropertyModel mBnplSuggestionModel;
     private @TouchToFillBnplSuggestionVisibility int mBnplSuggestionVisibility;
     private InputProtector mInputProtector = new InputProtector();
-    private PersonalDataManager mPersonalDataManager;
     private PrefChangeRegistrar mPrefChangeRegistrar;
     private boolean mDidShowBoldedAiTerms;
     private boolean mWasDismissed;
     private boolean mShowBnplLoadingInTab;
     private AutofillImageFetcher mImageFetcher;
 
-    void initialize(
+    TouchToFillPaymentMethodMediator(
             Context context,
             Profile profile,
             AutofillImageFetcher imageFetcher,
@@ -532,6 +537,7 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         mAffiliatedLoyaltyCards = null;
         mAllLoyaltyCards = null;
         mBnplIssuerContexts = null;
+        mShowBnplLoadingInTab = false;
         mBnplSuggestion = null;
         mBnplSuggestionModel = null;
 
@@ -568,9 +574,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         onTabSelected(PAY_NOW);
 
         mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_payment_method_bottom_sheet_content_description);
-        mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_payment_method_bottom_sheet_half_height);
         mModel.set(
@@ -578,12 +581,19 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                 R.string.autofill_payment_method_bottom_sheet_full_height);
         mModel.set(
                 SHEET_CLOSED_DESCRIPTION_ID, R.string.autofill_payment_method_bottom_sheet_closed);
+        mModel.set(
+                FOCUSED_VIEW_ID_FOR_ACCESSIBILITY,
+                R.id.touch_to_fill_payment_method_tabbed_home_screen);
         mModel.set(VISIBLE, true);
     }
 
     public void onTabSelected(@PaymentMethodTabId int tabIndex) {
         mModel.set(SELECTED_TAB_INDEX, tabIndex);
-        if (tabIndex == PAY_LATER && mBnplIssuerContexts == null && !mShowBnplLoadingInTab) {
+        if (tabIndex == PAY_NOW) {
+            mDelegate.onUserDecisionToUseSavedCards();
+            mShowBnplLoadingInTab = false;
+            mBnplIssuerContexts = null;
+        } else if (tabIndex == PAY_LATER && mBnplIssuerContexts == null && !mShowBnplLoadingInTab) {
             mDelegate.bnplSuggestionSelected(null);
         }
         mModel.set(SHEET_ITEMS, tabIndex == PAY_NOW ? getCreditCardTabItems() : getBnplTabItems());
@@ -725,9 +735,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
         mModel.set(SHEET_ITEMS, sheetItems);
         mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_payment_method_bottom_sheet_content_description);
-        mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_payment_method_bottom_sheet_half_height);
         mModel.set(
@@ -776,9 +783,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
         mBottomSheetFocusHelper.registerForOneTimeUse();
         mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_payment_method_bottom_sheet_content_description);
-        mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_payment_method_bottom_sheet_half_height);
         mModel.set(
@@ -810,9 +814,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
         mBottomSheetFocusHelper.registerForOneTimeUse();
         mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_loyalty_card_bottom_sheet_content_description);
-        mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_loyalty_card_bottom_sheet_half_height);
         mModel.set(
@@ -841,9 +842,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
         showAllLoyaltyCardsList();
         mBottomSheetFocusHelper.registerForOneTimeUse();
-        mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_loyalty_card_bottom_sheet_content_description);
         mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_loyalty_card_bottom_sheet_half_height);
@@ -902,7 +900,9 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         if (mModel.get(CURRENT_SCREEN) == TABBED_HOME_SCREEN) {
             mShowBnplLoadingInTab = false;
             mBnplIssuerContexts = bnplIssuerContexts;
-            onTabSelected(PAY_LATER); // Refresh Pay Later tab to show loaded issuers.
+            if (mModel.get(SELECTED_TAB_INDEX) == PAY_LATER) {
+                onTabSelected(PAY_LATER); // Refresh Pay Later tab to show loaded issuers.
+            }
             return;
         }
         assert mBnplSuggestion != null;
@@ -942,6 +942,7 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         if (mModel.get(CURRENT_SCREEN) == TABBED_HOME_SCREEN) {
             mShowBnplLoadingInTab = true;
             onTabSelected(PAY_LATER); // Refresh Pay Later tab to show spinner.
+            recordTouchToFillBnplUserAction(PROGRESS_SCREEN_SHOWN);
             return;
         }
         mModel.set(CURRENT_SCREEN, PROGRESS_SCREEN);
@@ -963,9 +964,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                         this::showPaymentMethodSettings));
 
         mModel.set(SHEET_ITEMS, progressScreenModel);
-        mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_bnpl_progress_sheet_content_description);
         mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_bnpl_progress_sheet_half_height);
@@ -998,6 +996,10 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         if (mModel.get(CURRENT_SCREEN) == TABBED_HOME_SCREEN) {
             mShowBnplLoadingInTab = false;
             onTabSelected(PAY_LATER); // Refresh Pay Later tab to show loaded issuers.
+            recordTouchToFillBnplUserAction(ISSUER_SELECTION_SCREEN_SHOWN);
+            RecordHistogram.recordCount100Histogram(
+                    TOUCH_TO_FILL_BNPL_SELECT_ISSUER_NUMBER_OF_ISSUERS_SHOWN,
+                    mBnplIssuerContexts.size());
             return;
         }
 
@@ -1019,9 +1021,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                         /* isProgressUi= */ false,
                         this::showPaymentMethodSettings));
 
-        mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_bnpl_issuer_bottom_sheet_content_description);
         mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_bnpl_issuer_bottom_sheet_half_height);
@@ -1059,9 +1058,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
 
         mModel.set(SHEET_ITEMS, errorScreenModel);
         mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_bnpl_error_sheet_content_description);
-        mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID, R.string.autofill_bnpl_error_sheet_half_height);
         mModel.set(
                 SHEET_FULL_HEIGHT_DESCRIPTION_ID, R.string.autofill_bnpl_error_sheet_full_height);
@@ -1097,12 +1093,7 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                         createBnplIssuerTosTextItemModel(
                                 R.drawable.checklist,
                                 mContext.getString(
-                                        ChromeFeatureList.isEnabled(
-                                                        AutofillFeatures
-                                                                .AUTOFILL_ENABLE_WALLET_BRANDING)
-                                                ? R.string
-                                                        .autofill_bnpl_tos_review_text_wallet_branding
-                                                : R.string.autofill_bnpl_tos_review_text,
+                                        R.string.autofill_bnpl_tos_review_text_wallet_branding,
                                         issuerName))));
         sheetItems.add(
                 new ListItem(
@@ -1132,9 +1123,6 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                                         onDismissed(
                                                 BottomSheetController.StateChangeReason
                                                         .INTERACTION_COMPLETE))));
-        mModel.set(
-                SHEET_CONTENT_DESCRIPTION_ID,
-                R.string.autofill_bnpl_issuer_tos_bottom_sheet_content_description);
         mModel.set(
                 SHEET_HALF_HEIGHT_DESCRIPTION_ID,
                 R.string.autofill_bnpl_issuer_tos_bottom_sheet_half_height);
@@ -1174,6 +1162,8 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         // we allow showing the bottom sheet again. The ideal approach is to create a list of types
         // that can be shown again.
         mDelegate.onDismissed(dismissedByUser, shouldReshow(dismissedByUser));
+        mBnplIssuerContexts = null;
+        mShowBnplLoadingInTab = false;
         if (dismissedByUser) {
             if (mSuggestions != null) {
                 if (mModel.get(CURRENT_SCREEN) == BNPL_ISSUER_SELECTION_SCREEN) {
@@ -1185,16 +1175,18 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                 } else if (mModel.get(CURRENT_SCREEN) == BNPL_ISSUER_TOS_SCREEN) {
                     recordTouchToFillBnplTosUserAction(
                             TouchToFillBnplTosScreenUserAction.DISMISSED);
+                } else if (mModel.get(CURRENT_SCREEN) == TABBED_HOME_SCREEN) {
+                    recordTouchToFillBnplUserAction(TABBED_HOME_SCREEN_DISMISSED);
                 }
                 RecordHistogram.recordEnumeratedHistogram(
                         TOUCH_TO_FILL_CREDIT_CARD_OUTCOME_HISTOGRAM,
                         TouchToFillCreditCardOutcome.DISMISS,
-                        TouchToFillCreditCardOutcome.MAX_VALUE);
+                        TouchToFillCreditCardOutcome.MAX_VALUE + 1);
             } else if (mIbans != null) {
                 RecordHistogram.recordEnumeratedHistogram(
                         TOUCH_TO_FILL_IBAN_OUTCOME_HISTOGRAM,
                         TouchToFillIbanOutcome.DISMISS,
-                        TouchToFillIbanOutcome.MAX_VALUE);
+                        TouchToFillIbanOutcome.MAX_VALUE + 1);
             } else if (mAffiliatedLoyaltyCards != null && mAllLoyaltyCards != null) {
                 recordTouchToFillLoyaltyCardOutcomeHistogram(TouchToFillLoyaltyCardOutcome.DISMISS);
             }
@@ -1647,9 +1639,16 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
                                                 .autofill_loyalty_card_first_time_usage_bottom_sheet_title
                                         : R.string.autofill_loyalty_card_bottom_sheet_title);
         if (firstTimeUsage) {
-            headerBuilder.with(
-                    SUBTITLE_ID,
-                    R.string.autofill_loyalty_card_first_time_usage_bottom_sheet_subtitle);
+            headerBuilder
+                    .with(
+                            SUBTITLE_ID,
+                            R.string.autofill_loyalty_card_first_time_usage_bottom_sheet_subtitle)
+                    .with(
+                            TITLE_BOTTOM_MARGIN,
+                            R.dimen.ttf_loyalty_card_first_time_use_title_bottom_margin)
+                    .with(
+                            SUBTITLE_BOTTOM_MARGIN,
+                            R.dimen.ttf_loyalty_card_first_time_use_subtitle_bottom_margin);
         }
         return new ListItem(HEADER, headerBuilder.build());
     }
@@ -1831,14 +1830,14 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         RecordHistogram.recordEnumeratedHistogram(
                 TOUCH_TO_FILL_CREDIT_CARD_OUTCOME_HISTOGRAM,
                 outcome,
-                TouchToFillCreditCardOutcome.MAX_VALUE);
+                TouchToFillCreditCardOutcome.MAX_VALUE + 1);
     }
 
     private static void recordTouchToFillIbanOutcomeHistogram(@TouchToFillIbanOutcome int outcome) {
         RecordHistogram.recordEnumeratedHistogram(
                 TOUCH_TO_FILL_IBAN_OUTCOME_HISTOGRAM,
                 outcome,
-                TouchToFillIbanOutcome.MAX_VALUE);
+                TouchToFillIbanOutcome.MAX_VALUE + 1);
     }
 
     private static void recordTouchToFillLoyaltyCardOutcomeHistogram(
@@ -1846,7 +1845,7 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         RecordHistogram.recordEnumeratedHistogram(
                 TOUCH_TO_FILL_LOYALTY_CARD_OUTCOME_HISTOGRAM,
                 outcome,
-                TouchToFillLoyaltyCardOutcome.MAX_VALUE);
+                TouchToFillLoyaltyCardOutcome.MAX_VALUE + 1);
     }
 
     private static void recordTouchToFillLoyaltyCardSourceHistogram(
@@ -1854,7 +1853,7 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
         RecordHistogram.recordEnumeratedHistogram(
                 TOUCH_TO_FILL_LOYALTY_CARD_SOURCE_HISTOGRAM,
                 source,
-                TouchToFillLoyaltyCardSource.MAX_VALUE);
+                TouchToFillLoyaltyCardSource.MAX_VALUE + 1);
     }
 
     private static void recordTouchToFillBnplIssuerUserAction(String issuerId, boolean isLinked) {
@@ -1884,24 +1883,13 @@ class TouchToFillPaymentMethodMediator implements AutofillImageFetcher.Observer 
     }
 
     private @StringRes int getTosIconContentDescriptionId() {
-        // The "Google Pay" part of the text from the accessibility strings should be removed when
-        // AUTOFILL_ENABLE_WALLET_BRANDING is enabled since the ToS icon would not include GPay
-        // branding anymore.
-        boolean useWalletBranding =
-                ChromeFeatureList.isEnabled(AutofillFeatures.AUTOFILL_ENABLE_WALLET_BRANDING);
         switch (mBnplIssuerIdWithTosShown) {
             case "affirm":
-                return useWalletBranding
-                        ? R.string.autofill_bnpl_affirm
-                        : R.string.autofill_google_pay_and_affirm_logo_accessible_name;
+                return R.string.autofill_bnpl_affirm;
             case "klarna":
-                return useWalletBranding
-                        ? R.string.autofill_bnpl_klarna
-                        : R.string.autofill_google_pay_and_klarna_logo_accessible_name;
+                return R.string.autofill_bnpl_klarna;
             case "zip":
-                return useWalletBranding
-                        ? R.string.autofill_bnpl_zip
-                        : R.string.autofill_google_pay_and_zip_logo_accessible_name;
+                return R.string.autofill_bnpl_zip;
             default:
                 return R.string.autofill_google_pay_logo_accessible_name;
         }

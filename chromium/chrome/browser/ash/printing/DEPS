@@ -6,40 +6,39 @@ include_rules = [
   # Files residing in certain directories (e.g., //chrome/browser) are listed
   # individually. Other dependencies within //chrome are listed on a per-
   # directory basis. See //tools/chromeos/gen_deps.sh for details.
-  "+chrome/app/vector_icons",
   "+chrome/browser/apps/app_service",
   "+chrome/browser/ash/login/users",
-  "+chrome/browser/ash/plugin_vm",
   "+chrome/browser/ash/policy/core",
   "+chrome/browser/ash/profiles",
   "+chrome/browser/ash/scanning",
   "+chrome/browser/ash/settings",
   "+chrome/browser/browser_process.h",
-  "+chrome/browser/browser_process_platform_part.h",
   "+chrome/browser/chromeos/printing",
-  "+chrome/browser/component_updater",
-  "+chrome/browser/history",
   "+chrome/browser/local_discovery",
   "+chrome/browser/net",
-  "+chrome/browser/notifications",
   "+chrome/browser/policy",
   "+chrome/browser/printing",
   "+chrome/browser/profiles",
-  "+chrome/browser/sync",
   "+chrome/browser/ui/ash/system_web_apps",
   "+chrome/browser/ui/chrome_pages.h",
-  "+chrome/browser/ui/chrome_web_modal_dialog_manager_delegate.h",
-  "+chrome/browser/ui/webui/ash/print_preview_cros",
-  "+chrome/common/chrome_features.h",
   "+chrome/grit",
+
+  "+ui/message_center/message_center.h",
 ]
 
 specific_include_rules = {
+  # The keyed service factories are the //chrome seam for the sync services.
+  "(authorization_zones_manager|synced_printers_manager)_factory\\.cc": [
+    "+chrome/browser/sync/data_type_store_service_factory.h",
+  ],
   ".*test(_.*)?\\.(cc|h)": [
     "+chrome/browser/ash/system_web_apps/test_support",
     "+chrome/browser/global_features.h",
     "+chrome/browser/web_applications/test",
     "+chrome/test/base",
+  ],
+  "cups_printers_manager_factory\\.cc": [
+    "+chrome/browser/global_features.h",
   ],
   "(server_printers_fetcher|server_printers_provider_unittest)\\.cc": [
     # IPP protocol; it is needed for communication with print servers.

@@ -83,9 +83,6 @@ source_set("impl") {
       "//components/keep_alive_registry",
     ]
   }
-  if (is_chromeos) {
-    deps += [ "//ash" ]
-  }
 
   if (is_win) {
     deps += [ "//chrome/browser/startup" ]
@@ -120,12 +117,34 @@ source_set("unit_tests") {
       "//chrome/browser/ui/webui/whats_new",
       "//chrome/common:chrome_features",
       "//chrome/test:test_support",
+      "//chrome/test/base:testing_browser_process",
       "//testing/gtest",
     ]
   }
 }
 
 if (!is_android) {
+  source_set("browser_tests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+    sources = [ "glic_background_mode_manager_browsertest.cc" ]
+    deps = [
+      ":glic",
+      ":impl",
+      "//base/test:test_support",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/glic",
+      "//chrome/browser/glic/test_support",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles/keep_alive",
+      "//chrome/test:test_support",
+      "//components/keep_alive_registry",
+      "//components/prefs",
+      "//content/test:test_support",
+      "//testing/gtest",
+    ]
+  }
+
   source_set("interactive_ui_tests") {
     testonly = true
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
@@ -142,6 +161,7 @@ if (!is_android) {
       "//chrome/browser/glic:impl",
       "//chrome/browser/glic/test_support",
       "//chrome/browser/status_icons",
+      "//chrome/browser/ui/views/frame:browser_view_header",
       "//chrome/browser/ui/views/frame/",
       "//chrome/browser/ui/views/glic",
       "//chrome/common:chrome_features",

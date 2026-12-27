@@ -358,7 +358,9 @@ export class ServiceWorkerVersion {
     }
     this.targetId = payload.targetId || null;
     this.routerRules = null;
-    if (payload.routerRules) {
+    if (payload.typedRouterRules) {
+      this.routerRules = this.parseTypedRules(payload.typedRouterRules);
+    } else if (payload.routerRules) {
       this.routerRules = this.parseJSONRules(payload.routerRules);
     }
   }
@@ -455,24 +457,80 @@ export class ServiceWorkerVersion {
       return null;
     }
   }
+
+  /**
+   * `urlPattern` can be either plain text (e.g. '/foo/*') or a JSON-serialized URLPattern/URLPatternInit object.
+   * Parses it to an object if valid JSON, otherwise falls back to the original string.
+   */
+  private parseURLPatternCondition(urlPattern: string): string|Record<string, unknown>|null {
+    try {
+      const parsed = JSON.parse(urlPattern);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+        // URLPattern or URLPatternInit
+        return parsed as Record<string, unknown>;
+      }
+      if (typeof parsed !== 'string') {
+        return null;
+      }
+    } catch {
+      // fallthrough
+    }
+    return urlPattern;
+  }
+
+  private parseTypedRules(rules: Protocol.ServiceWorker.ServiceWorkerRouterRule[]): ServiceWorkerRouterRule[]|null {
+    const routerRules: ServiceWorkerRouterRule[] = [];
+    for (const rule of rules) {
+      const condition: Record<string, unknown> = {...rule.condition};
+      // "urlPattern" condition can have structural URLPatternInit encoded into a JSON string.
+      // If `condition` is directly stringified, such JSON strings are double-escaped (`"abc"` -> `\"abc\""`).
+      // Expand "urlPattern" condition to native object and stringify whole conditions in such cases to avoid this.
+      if (rule.condition.urlPattern) {
+        condition.urlPattern = this.parseURLPatternCondition(rule.condition.urlPattern);
+        if (condition.urlPattern === null) {
+          console.error('Parse error: Invalid "urlPattern" condition in `typedRouterRules` in ServiceWorkerVersion');
+          return null;
+        }
+      }
+      let source: Protocol.ServiceWorker.ServiceWorkerRouterSourceType|
+          Protocol.ServiceWorker.ServiceWorkerRouterSourceDict;
+      if (rule.source.type === Protocol.ServiceWorker.ServiceWorkerRouterSourceType.SourceDict) {
+        if (!rule.source.sourceDict) {
+          console.error('Parse error: `sourceDict` is missing in `typedRouterRules` source');
+          return null;
+        }
+        source = rule.source.sourceDict;
+      } else {
+        if (rule.source.sourceDict !== undefined) {
+          console.error('Parse error: Unexpected `sourceDict` in `typedRouterRules` source');
+          return null;
+        }
+        source = rule.source.type;
+      }
+      routerRules.push(new ServiceWorkerRouterRule(JSON.stringify(condition), JSON.stringify(source), rule.id));
+    }
+    return routerRules;
+  }
 }
 
 export namespace ServiceWorkerVersion {
-  export const RunningStatus = {
-    [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Running]: i18nLazyString(UIStrings.running),
-    [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Starting]: i18nLazyString(UIStrings.starting),
-    [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Stopped]: i18nLazyString(UIStrings.stopped),
-    [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Stopping]: i18nLazyString(UIStrings.stopping),
-  };
+  export const RunningStatus:
+      Record<Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus, () => Platform.UIString.LocalizedString> = {
+        [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Running]: i18nLazyString(UIStrings.running),
+        [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Starting]: i18nLazyString(UIStrings.starting),
+        [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Stopped]: i18nLazyString(UIStrings.stopped),
+        [Protocol.ServiceWorker.ServiceWorkerVersionRunningStatus.Stopping]: i18nLazyString(UIStrings.stopping),
+      };
 
-  export const Status = {
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Activated]: i18nLazyString(UIStrings.activated),
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Activating]: i18nLazyString(UIStrings.activating),
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Installed]: i18nLazyString(UIStrings.installed),
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Installing]: i18nLazyString(UIStrings.installing),
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.New]: i18nLazyString(UIStrings.new),
-    [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Redundant]: i18nLazyString(UIStrings.redundant),
-  };
+  export const Status:
+      Record<Protocol.ServiceWorker.ServiceWorkerVersionStatus, () => Platform.UIString.LocalizedString> = {
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Activated]: i18nLazyString(UIStrings.activated),
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Activating]: i18nLazyString(UIStrings.activating),
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Installed]: i18nLazyString(UIStrings.installed),
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Installing]: i18nLazyString(UIStrings.installing),
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.New]: i18nLazyString(UIStrings.new),
+        [Protocol.ServiceWorker.ServiceWorkerVersionStatus.Redundant]: i18nLazyString(UIStrings.redundant),
+      };
 
   export const enum Modes {
     INSTALLING = 'installing',
@@ -488,7 +546,7 @@ export class ServiceWorkerRegistration {
   scopeURL!: Platform.DevToolsPath.UrlString;
   securityOrigin!: Platform.DevToolsPath.UrlString;
   isDeleted!: boolean;
-  versions = new Map<string, ServiceWorkerVersion>();
+  versions: Map<string, ServiceWorkerVersion> = new Map<string, ServiceWorkerVersion>();
   deleting = false;
   errors: Protocol.ServiceWorker.ServiceWorkerErrorMessage[] = [];
 

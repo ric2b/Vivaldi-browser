@@ -14,6 +14,7 @@
       </if>
       <part file="../../ui/webui/vivaldi_game_resources.grdp" />
       <part file="../../ui/webui/vivaldi_privacy_report_resources.grdp" />
+      <part file="../../ui/webui/vivaldi_reader_resources.grdp" />
     </includes>
   </release>
 </grit>

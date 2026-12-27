@@ -28,6 +28,7 @@ class PixAccountLinkingManagerTestApi {
   void DismissPrompt() { manager_->DismissPrompt(); }
   void OnAccepted() { manager_->OnAccepted(); }
   void OnDeclined() { manager_->OnDeclined(); }
+  void OnUserReturnedToChrome() { manager_->OnUserReturnedToChrome(); }
   void OnUiScreenEvent(UiEvent ui_event_type) {
     manager_->OnUiScreenEvent(ui_event_type);
   }
@@ -40,6 +41,9 @@ class PixAccountLinkingManagerTestApi {
 
   void DoOnClientTokenReceived(const std::vector<uint8_t>& client_token) {
     manager_->DoOnClientTokenReceived(client_token);
+  }
+  void OnAccountLinkingResult(AccountLinkingResult result) {
+    manager_->OnAccountLinkingResult(result);
   }
   void DoOnAccountLinkingResult(AccountLinkingResult result) {
     manager_->DoOnAccountLinkingResult(result);
@@ -59,6 +63,13 @@ class PixAccountLinkingManagerTestApi {
   const std::vector<uint8_t>& client_token() const {
     return manager_->client_token_;
   }
+  FacilitatedPaymentsApiClient* GetApiClient() {
+    return manager_->GetApiClient();
+  }
+  strike_database::StrikeDatabaseIntegratorBase* GetStrikeDatabase() {
+    return manager_->GetStrikeDatabase();
+  }
+  bool IsUserPrefEnabled() const { return manager_->IsUserPrefEnabled(); }
 
  private:
   const raw_ref<PixAccountLinkingManager> manager_;

@@ -11,8 +11,11 @@
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/url_formatter/elide_url.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/webid/identity_request_dialog_controller.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/border.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/box_layout.h"
@@ -63,20 +66,29 @@ content::WebContents* FedCmModalDialogView::ShowPopupWindow(
   // the latter only tracks tab fullscreen (e.g., a video playing in
   // fullscreen), not browser fullscreen (e.g., pressing F11). `GetDisplayMode`
   // returns `kFullscreen` in both cases.
-  bool is_fullscreen =
-      source_window_->GetDelegate() &&
-      source_window_->GetDelegate()->GetDisplayMode(source_window_) ==
-          blink::mojom::DisplayMode::kFullscreen;
+  content::WebContentsDelegate* delegate = source_window_->GetDelegate();
+  if (!delegate) {
+    return nullptr;
+  }
+  bool is_fullscreen = delegate->GetDisplayMode(source_window_) ==
+                       blink::mojom::DisplayMode::kFullscreen;
   WindowOpenDisposition disposition =
       is_fullscreen ? WindowOpenDisposition::NEW_FOREGROUND_TAB
                     : WindowOpenDisposition::NEW_POPUP;
 
-  content::OpenURLParams params(url, content::Referrer(), disposition,
-                                ui::PAGE_TRANSITION_AUTO_TOPLEVEL,
-                                /*is_renderer_initiated=*/false);
-  popup_window_ = source_window_->GetDelegate()->OpenURLFromTab(
+  content::OpenURLParams params =
+      content::OpenURLParams::CreateBrowserInitiated(
+          url, disposition, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  base::WeakPtr<FedCmModalDialogView> weak_this =
+      weak_ptr_factory_.GetWeakPtr();
+  content::WebContents* popup_window = delegate->OpenURLFromTab(
       source_window_, params, /*navigation_handle_callback=*/{});
 
+  if (!weak_this) {
+    return nullptr;
+  }
+
+  popup_window_ = popup_window;
   if (!popup_window_) {
     return nullptr;
   }
@@ -85,6 +97,9 @@ content::WebContents* FedCmModalDialogView::ShowPopupWindow(
   // because we requested a `NEW_FOREGROUND_TAB` disposition.
   if (!is_fullscreen) {
     ResizeAndFocusPopupWindow();
+    if (!weak_this) {
+      return nullptr;
+    }
   }
   Observe(popup_window_);
 

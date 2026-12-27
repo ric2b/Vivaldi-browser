@@ -540,6 +540,10 @@
           {
             "name": "clipboard",
             "description": "Store in the clipboard"
+          },
+          {
+            "name": "popup",
+            "description": "Show the native QR code bubble anchored to the given tab."
           }
         ]
       },
@@ -1381,23 +1385,6 @@
         }
       },
       {
-        "name": "createQRCode",
-        "type": "function",
-        "description": "Opens the QR Code bubble window for the given page.",
-        "parameters": [
-          {
-            "type": "integer",
-            "name": "id",
-            "description": "The id of the page.",
-            "minimum": 0
-          }
-        ],
-        "returns_async": {
-          "name": "callback",
-          "parameters": []
-        }
-      },
-      {
         "name": "getStartupAction",
         "type": "function",
         "description": "Returns the startup action.",
@@ -1700,6 +1687,12 @@
             "name": "destination",
             "$ref": "CaptureQRDestination",
             "description": "Destination of the QR capture, defaults to 'dataurl'.",
+            "optional": true
+          },
+          {
+            "name": "tabId",
+            "type": "integer",
+            "description": "Tab id to anchor the popup bubble to. Required when destination is 'popup'.",
             "optional": true
           }
         ],

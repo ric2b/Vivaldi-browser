@@ -39,9 +39,18 @@ class SessionOptions final : public base::RefCountedThreadSafe<SessionOptions> {
       scoped_refptr<Environment> env);
 
   // Selects the target EP device directly, bypassing the auto EP selection
-  // policy.
-  static scoped_refptr<SessionOptions> Create(const EpDeviceInfo& target_device,
-                                              scoped_refptr<Environment> env);
+  // policy. Used by the GPU process to create dispatch sessions that consume
+  // models already compiled by the Compiler process. Applies additional
+  // hardening.
+  static scoped_refptr<SessionOptions> CreateForDispatch(
+      const EpDeviceInfo& target_device,
+      scoped_refptr<Environment> env);
+
+  // Selects the target EP device directly, bypassing the auto EP selection
+  // policy. Used by the Compiler process for model compilation and EP warmup.
+  static scoped_refptr<SessionOptions> CreateForCompilation(
+      const EpDeviceInfo& target_device,
+      scoped_refptr<Environment> env);
 
   SessionOptions(base::PassKey<SessionOptions>,
                  ScopedOrtSessionOptions session_options,
@@ -59,10 +68,6 @@ class SessionOptions final : public base::RefCountedThreadSafe<SessionOptions> {
     return first_selected_device_;
   }
 
-  std::optional<uint32_t> batched_matmul_k_dimension_limit() const {
-    return batched_matmul_k_dimension_limit_;
-  }
-
  private:
   friend class base::RefCountedThreadSafe<SessionOptions>;
 
@@ -72,8 +77,6 @@ class SessionOptions final : public base::RefCountedThreadSafe<SessionOptions> {
   scoped_refptr<Environment> env_;
   // It's safe to keep `first_selected_device_` as `env_` owns all EP devices.
   raw_ptr<const OrtEpDevice> first_selected_device_;
-
-  std::optional<uint32_t> batched_matmul_k_dimension_limit_;
 
   // EP selection policy delegate selects EPs based on the context options.
   // Nullptr if the target EP device is specified directly.

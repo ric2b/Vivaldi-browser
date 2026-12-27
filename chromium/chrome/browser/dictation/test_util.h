@@ -54,8 +54,10 @@ inline TargetDetails DefaultInPageTargetId(content::WebContents* web_contents) {
 }
 
 // Returns a ScopedFeatureList that enables Dictation with common params for
-// testing.
+// testing. `session_ends_on_stream_end` takes its default value if unspecified.
 base::test::ScopedFeatureList CreateEnablingFeatureList();
+base::test::ScopedFeatureList CreateEnablingFeatureList(
+    bool session_ends_on_stream_end);
 
 // Loads an extension that provides an implementation of the connector
 // extension in a "manual" mode usable from tests which prevents the extension
@@ -77,7 +79,8 @@ void ExtensionSendTranscriptUpdate(
 void ExtensionSendStreamStateUpdate(
     Profile* profile,
     DictationMultiplexer::StreamId stream_id,
-    extensions::api::dictation_private::StreamState state);
+    extensions::api::dictation_private::StreamState state,
+    std::optional<int> error_code = std::nullopt);
 
 // Blocks until the extension has received the OnStartStream event for the given
 // stream ID.
@@ -112,12 +115,15 @@ class MockStreamProvider : public StreamProvider {
               BindToTargetAndConnect,
               (std::unique_ptr<Target> target),
               (override));
-  MOCK_METHOD(void, Stop, (), (override));
+  MOCK_METHOD(void, Stop, (DictationStreamEndTrigger trigger), (override));
   MOCK_METHOD(void,
               OnTranscriptionUpdated,
               (const std::string& data, bool is_final),
               (override));
-  MOCK_METHOD(void, OnStreamStateChanged, (StreamState state), (override));
+  MOCK_METHOD(void,
+              OnStreamStateChanged,
+              (StreamState state, StreamErrorReason reason),
+              (override));
   MOCK_METHOD(StreamState, GetState, (), (const, override));
   MOCK_METHOD(Target*, GetTarget, (), (override));
   MOCK_METHOD(const Target*, GetTarget, (), (const, override));
@@ -128,13 +134,26 @@ class MockSessionUi : public SessionUi {
   MockSessionUi();
   ~MockSessionUi() override;
 
-  MOCK_METHOD(void, OnError, (StreamType stream_type), (override));
+  bool show_reviewing_page_status() const {
+    return show_reviewing_page_status_;
+  }
+  void set_show_reviewing_page_status(bool show) {
+    show_reviewing_page_status_ = show;
+  }
+
+  MOCK_METHOD(void,
+              OnError,
+              (StreamType stream_type, StreamErrorReason reason),
+              (override));
   MOCK_METHOD(void, OnStopped, (), (override));
   MOCK_METHOD(void, UpdateAudioLevel, (float audio_level), (override));
   MOCK_METHOD(void,
               OnStartedStream,
               (content::GlobalDOMNodeId target_id),
               (override));
+
+ private:
+  bool show_reviewing_page_status_ = false;
 };
 
 class MockSessionControllerDelegate : public SessionControllerDelegate {

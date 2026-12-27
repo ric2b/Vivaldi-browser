@@ -19,7 +19,6 @@
 #import "components/password_manager/ios/shared_password_controller.h"
 #import "components/strings/grit/components_strings.h"
 #import "components/webauthn/ios/features.h"
-#import "ios/chrome/browser/autofill/model/autofill_ai_util.h"
 #import "ios/chrome/browser/autofill/model/features.h"
 #import "ios/chrome/browser/autofill/model/form_suggestion_constants.h"
 #import "ios/chrome/browser/shared/public/features/features.h"
@@ -28,7 +27,6 @@
 #import "ios/chrome/common/ui/colors/semantic_color_names.h"
 #import "ios/chrome/common/ui/util/constraints_ui_util.h"
 #import "ios/chrome/grit/ios_strings.h"
-#import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
 
 using autofill::SuggestionType;
@@ -36,8 +34,8 @@ using autofill::SuggestionType;
 namespace {
 
 // Font size of button titles.
-constexpr CGFloat kIpadFontSize = 15;
-constexpr CGFloat kIphoneFontSize = 14;
+constexpr CGFloat kNonCompactFontSize = 15;
+constexpr CGFloat kCompactFontSize = 14;
 
 // The horizontal space between the edge of the background and the text.
 constexpr CGFloat kBorderWidth = 12;
@@ -87,11 +85,8 @@ UIFont* SubtitleFont(CGFloat font_size) {
 }
 
 // Returns the font used by a section of the suggestion description text.
-UIFont* TextFont(BOOL bold, BOOL is_title) {
-  CGFloat font_size =
-      (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET)
-          ? kIpadFontSize
-          : kIphoneFontSize;
+UIFont* TextFont(BOOL bold, BOOL is_title, BOOL is_compact) {
+  CGFloat font_size = is_compact ? kCompactFontSize : kNonCompactFontSize;
   return is_title ? TitleFont(font_size) : SubtitleFont(font_size);
 }
 
@@ -100,10 +95,11 @@ UIFont* TextFont(BOOL bold, BOOL is_title) {
 UILabel* TextLabel(NSString* text,
                    UIColor* text_color,
                    BOOL bold,
-                   BOOL is_title) {
+                   BOOL is_title,
+                   BOOL is_compact) {
   UILabel* label = [[UILabel alloc] init];
   [label setText:text];
-  [label setFont:TextFont(bold, is_title)];
+  [label setFont:TextFont(bold, is_title, is_compact)];
   label.textColor = text_color;
   [label setBackgroundColor:[UIColor clearColor]];
   return label;
@@ -115,7 +111,8 @@ NSAttributedString* AsAttributedString(NSString* text,
                                        UIColor* text_color,
                                        BOOL bold,
                                        BOOL is_title,
-                                       BOOL has_icon) {
+                                       BOOL has_icon,
+                                       BOOL is_compact) {
   NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
   [style setLineSpacing:kVerticalSpacing];
 
@@ -129,7 +126,7 @@ NSAttributedString* AsAttributedString(NSString* text,
   return [[NSAttributedString alloc]
       initWithString:is_title ? text : [NSString stringWithFormat:@"\n%@", text]
           attributes:@{
-            NSFontAttributeName : TextFont(bold, is_title),
+            NSFontAttributeName : TextFont(bold, is_title, is_compact),
             NSForegroundColorAttributeName : text_color,
             NSBackgroundColorAttributeName : [UIColor clearColor],
             NSParagraphStyleAttributeName : style
@@ -141,15 +138,16 @@ NSAttributedString* AsAttributedString(NSString* text,
 UILabel* AttributedTextLabel(NSString* suggestion_text,
                              NSString* minor_value,
                              NSString* display_description,
-                             BOOL has_icon) {
+                             BOOL has_icon,
+                             BOOL is_compact) {
   NSMutableAttributedString* full_text =
       [[NSMutableAttributedString alloc] init];
 
-  [full_text
-      appendAttributedString:AsAttributedString(
-                                 suggestion_text,
-                                 [UIColor colorNamed:kTextPrimaryColor],
-                                 /*bold=*/YES, /*is_title=*/YES, has_icon)];
+  [full_text appendAttributedString:AsAttributedString(
+                                        suggestion_text,
+                                        [UIColor colorNamed:kTextPrimaryColor],
+                                        /*bold=*/YES, /*is_title=*/YES,
+                                        has_icon, is_compact)];
   NSInteger numberOfLines = 1;
 
   if ([minor_value length] > 0) {
@@ -157,7 +155,8 @@ UILabel* AttributedTextLabel(NSString* suggestion_text,
         appendAttributedString:AsAttributedString(
                                    minor_value,
                                    [UIColor colorNamed:kTextPrimaryColor],
-                                   /*bold=*/YES, /*is_title=*/NO, has_icon)];
+                                   /*bold=*/YES, /*is_title=*/NO, has_icon,
+                                   is_compact)];
     numberOfLines++;
   }
 
@@ -166,7 +165,8 @@ UILabel* AttributedTextLabel(NSString* suggestion_text,
         appendAttributedString:AsAttributedString(
                                    display_description,
                                    [UIColor colorNamed:kTextSecondaryColor],
-                                   /*bold=*/NO, /*is_title=*/NO, has_icon)];
+                                   /*bold=*/NO, /*is_title=*/NO, has_icon,
+                                   is_compact)];
     numberOfLines++;
   }
 
@@ -222,24 +222,25 @@ UIView* SplitLabel(UILabel* label, BOOL is_credit_card) {
 NSArray<UIView*>* TextViews(NSString* suggestion_text,
                             NSString* minor_value,
                             NSString* display_description,
-                            BOOL is_credit_card) {
+                            BOOL is_credit_card,
+                            BOOL is_compact) {
   NSMutableArray<UIView*>* views = [NSMutableArray array];
   UILabel* value_label =
       TextLabel(suggestion_text, [UIColor colorNamed:kTextPrimaryColor],
-                /*bold=*/YES, /*is_title=*/YES);
+                /*bold=*/YES, /*is_title=*/YES, is_compact);
   [views addObject:SplitLabel(value_label, is_credit_card)];
 
   if ([minor_value length] > 0) {
     UILabel* minor_value_label =
         TextLabel(minor_value, [UIColor colorNamed:kTextPrimaryColor],
-                  /*bold=*/YES, /*is_title=*/NO);
+                  /*bold=*/YES, /*is_title=*/NO, is_compact);
     [views addObject:SplitLabel(minor_value_label, is_credit_card)];
   }
 
   if ([display_description length] > 0) {
     UILabel* description =
         TextLabel(display_description, [UIColor colorNamed:kTextSecondaryColor],
-                  /*bold=*/NO, /*is_title=*/NO);
+                  /*bold=*/NO, /*is_title=*/NO, is_compact);
     [views addObject:SplitLabel(description, is_credit_card)];
   }
   return views;
@@ -264,6 +265,7 @@ bool IsPasswordSuggestion(FormSuggestion* suggestion) {
     case SuggestionType::kManageCreditCard:
     case SuggestionType::kManageIban:
     case SuggestionType::kManageLoyaltyCard:
+    case SuggestionType::kManageOffers:
     case SuggestionType::kManageEnhancedAutofill:
     case SuggestionType::kComposeResumeNudge:
     case SuggestionType::kComposeDisable:
@@ -295,8 +297,7 @@ bool IsPasswordSuggestion(FormSuggestion* suggestion) {
     case SuggestionType::kIdentityCredential:
     case SuggestionType::kTitle:
     case SuggestionType::kSeparator:
-    case SuggestionType::kUndoOrClear:
-    case SuggestionType::kMixedFormMessage:
+    case SuggestionType::kUndo:
     case SuggestionType::kDevtoolsTestAddresses:
     case SuggestionType::kDevtoolsTestAddressByCountry:
     case SuggestionType::kDevtoolsTestAddressEntry:
@@ -304,22 +305,28 @@ bool IsPasswordSuggestion(FormSuggestion* suggestion) {
     case SuggestionType::kPendingStateSignin:
     case SuggestionType::kLoyaltyCardEntry:
     case SuggestionType::kAllLoyaltyCardsEntry:
+    case SuggestionType::kGmailOneTimePasswordEntry:
     case SuggestionType::kOneTimePasswordEntry:
+    case SuggestionType::kOpenGmailForOtps:
     case SuggestionType::kLoadingThrobber:
     case SuggestionType::kAtMemoryAiDisclosure:
     case SuggestionType::kAtMemorySearchResult:
     case SuggestionType::kAtMemoryInactivityNudge:
     case SuggestionType::kBnplFootnote:
     case SuggestionType::kAutocompleteAtMemoryButton:
-    case SuggestionType::kOpenGemini:
+    case SuggestionType::kAtMemoryOpenGemini:
     case SuggestionType::kAtMemoryNoConnection:
+    case SuggestionType::kAtMemoryFetching:
     case SuggestionType::kAtMemoryGenericError:
     case SuggestionType::kAtMemorySearchAffordance:
+    case SuggestionType::kAtMemoryShortcutSettingsPromo:
     case SuggestionType::kAtMemorySourceAttribution:
     case SuggestionType::kPersonalContextNotice:
     case SuggestionType::kAutofillAiOtherOrders:
     case SuggestionType::kAutofillAiOtherShipments:
     case SuggestionType::kAutofillAiPrivateInferenceNotice:
+    case SuggestionType::kAutofillAiSourceAttribution:
+    case SuggestionType::kRemoveAutofillAi:
     case SuggestionType::kFetchingAmbientData:
     case SuggestionType::kMaximizeCreditCardBenefitsEntry:
       return false;
@@ -339,13 +346,21 @@ NSString* PasswordSuggestionDisplayText(NSString* suggestion_value) {
 // Returns the string to set as the view's accessibility label.
 NSString* AccessibilityLabel(NSString* suggestion_text,
                              NSString* suggestion_description,
-                             BOOL is_backup_password_suggestion) {
+                             SuggestionType suggestion_type) {
+  if (suggestion_type == SuggestionType::kUndo) {
+    // On Mobile, "Undo Autofill" is hidden from the KeyboardAccessory to save
+    // horizontal space and instead only the icon is shown. That's why the
+    // string is explicitly inlined here instead of looking at the suggestion
+    // main text.
+    suggestion_text = l10n_util::GetNSString(IDS_AUTOFILL_UNDO_MENU_ITEM);
+  }
+
   std::u16string accessibility_label = l10n_util::GetStringFUTF16(
       IDS_IOS_AUTOFILL_ACCNAME_SUGGESTION,
       base::SysNSStringToUTF16(suggestion_text),
       base::SysNSStringToUTF16(suggestion_description));
 
-  if (is_backup_password_suggestion) {
+  if (suggestion_type == SuggestionType::kBackupPasswordEntry) {
     // Append an additional mention to the accessibility label.
     accessibility_label = l10n_util::GetStringFUTF16(
         IDS_IOS_AUTOFILL_ACCNAME_SUGGESTION, accessibility_label,
@@ -358,6 +373,9 @@ NSString* AccessibilityLabel(NSString* suggestion_text,
 
 // Returns whether the provided `suggestion` has a context menu.
 bool ShouldShowContextMenu(FormSuggestion* suggestion) {
+  if (!suggestion) {
+    return false;
+  }
   switch (suggestion.type) {
     case SuggestionType::kPasswordEntry:
     case SuggestionType::kBackupPasswordEntry:
@@ -373,6 +391,9 @@ bool ShouldShowContextMenu(FormSuggestion* suggestion) {
 
 // Returns whether the provided `suggestion` has an edit action.
 bool ShouldShowEditAction(FormSuggestion* suggestion) {
+  if (!suggestion) {
+    return false;
+  }
   switch (suggestion.type) {
     case SuggestionType::kPasswordEntry:
     case SuggestionType::kBackupPasswordEntry:
@@ -388,14 +409,15 @@ bool ShouldShowEditAction(FormSuggestion* suggestion) {
 // Configures the suggestion label when the suggestion is of type
 // SuggestionType::kFetchingAmbientData.
 void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
-                                            NSString* value) {
+                                            NSString* value,
+                                            BOOL is_compact) {
   UIActivityIndicatorView* spinner = GetMediumUIActivityIndicatorView();
   [spinner startAnimating];
   [stackView addArrangedSubview:spinner];
 
   UILabel* text_label =
       TextLabel(value, [UIColor colorNamed:kTextSecondaryColor],
-                /*bold=*/NO, /*is_title=*/YES);
+                /*bold=*/NO, /*is_title=*/YES, is_compact);
   text_label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
   [stackView addArrangedSubview:text_label];
 }
@@ -424,6 +446,12 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
 
   // The accessory trailing view of the FormSuggestionView parent view.
   UIView* _accessoryTrailingView;
+
+  // Whether long pressing to trigger context menu is enabled.
+  BOOL _isContextMenuEnabled;
+
+  // Whether the UI is in compact mode.
+  BOOL _isCompact;
 }
 
 #pragma mark - Public
@@ -432,6 +460,8 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
                     index:(NSUInteger)index
       numberOfSuggestions:(NSUInteger)numberOfSuggestions
     accessoryTrailingView:(UIView*)accessoryTrailingView
+     isContextMenuEnabled:(BOOL)isContextMenuEnabled
+                isCompact:(BOOL)isCompact
                  delegate:(id<FormSuggestionLabelDelegate>)delegate {
   self = [super initWithFrame:CGRectZero];
   if (self) {
@@ -439,109 +469,12 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
     _suggestionIndex = index;
     _numberOfSuggestions = numberOfSuggestions;
     _accessoryTrailingView = accessoryTrailingView;
+    _isContextMenuEnabled = isContextMenuEnabled;
+    _isCompact = isCompact;
     _delegate = delegate;
 
-    UIStackView* stackView = [[UIStackView alloc] initWithArrangedSubviews:@[]];
-    stackView.axis = UILayoutConstraintAxisHorizontal;
-    stackView.alignment = UIStackViewAlignmentCenter;
-    stackView.layoutMarginsRelativeArrangement = YES;
-    stackView.layoutMargins =
-        UIEdgeInsetsMake(0, kBorderWidth, 0, kBorderWidth);
-    stackView.spacing = kSpacing;
-    stackView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self addSubview:stackView];
-    if (IsLiquidGlassEffectEnabled()) {
-      AddSameConstraintsToSides(
-          stackView, self,
-          LayoutSides::kTop | LayoutSides::kLeading | LayoutSides::kTrailing);
-      [stackView.heightAnchor constraintEqualToAnchor:self.heightAnchor]
-          .active = YES;
-    } else {
-      AddSameConstraints(stackView, self);
-    }
-
-    if (suggestion.type == SuggestionType::kFetchingAmbientData) {
-      ConfigureFetchingAmbientDataSuggestion(stackView, suggestion.value);
-      [self setUserInteractionEnabled:NO];
-      return self;
-    }
-
-    if (suggestion.icon) {
-      UIImageView* iconView = [[UIImageView alloc]
-          initWithImage:[self resizeIconIfNecessary:suggestion.icon]];
-      // If we have an icon, we want to see the icon and let the text be
-      // truncated rather than expanding the text area and hiding the icon.
-      [iconView
-          setContentCompressionResistancePriority:UILayoutPriorityRequired
-                                          forAxis:
-                                              UILayoutConstraintAxisHorizontal];
-      [stackView addArrangedSubview:iconView];
-    }
-
-    NSString* suggestionText =
-        IsPasswordSuggestion(suggestion)
-            ? PasswordSuggestionDisplayText(suggestion.value)
-            : suggestion.value;
-
-    BOOL isPasskey =
-        suggestion.type == autofill::SuggestionType::kWebauthnCredential;
-
-    if (isPasskey && [suggestionText length] == 0) {
-      suggestionText =
-          l10n_util::GetNSString(IDS_IOS_CREDENTIAL_BOTTOM_SHEET_NO_USERNAME);
-    }
-
-    NSString* displayDescription =
-        [delegate displayDescriptionForSuggestion:suggestion];
-
-    NSString* minorValue = isPasskey ? nil : suggestion.minorValue;
-
-    BOOL isTablet = ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET;
-
-    BOOL hasText =
-        suggestion.type != SuggestionType::kAutocompleteAtMemoryButton &&
-        (suggestionText.length > 0 || minorValue.length > 0 ||
-         displayDescription.length > 0);
-
-    if (hasText) {
-      if (isTablet) {
-        // On tablets, the stage manager causes an issue where an infinite loop
-        // happens if we add stack views here, so we can't use more stack views
-        // until the stage manager issue is fixed. As a workaround, on tablets,
-        // since we don't need to truncate the suggestion text, the stack views
-        // can be replaced by a single attributed string to present the data the
-        // same way without having to rely on a stack of UILabel objects, which,
-        // on the plus side, might actually be more light weight in the end.
-        [stackView addArrangedSubview:AttributedTextLabel(
-                                          suggestionText, minorValue,
-                                          displayDescription, suggestion.icon)];
-      } else {
-        // On phones, store the suggestion information in a stack view so that
-        // it can be selectively truncated if necessary.
-        UIStackView* verticalStackView =
-            [[UIStackView alloc] initWithArrangedSubviews:@[]];
-        verticalStackView.axis = UILayoutConstraintAxisVertical;
-        verticalStackView.alignment = UIStackViewAlignmentLeading;
-        verticalStackView.layoutMarginsRelativeArrangement = YES;
-        verticalStackView.layoutMargins =
-            UIEdgeInsetsMake(0, suggestion.icon ? kSpacing : 0, 0, 0);
-        verticalStackView.spacing = kVerticalSpacing;
-        [stackView addArrangedSubview:verticalStackView];
-
-        // Insert the next subviews vertically instead of horizontally.
-        stackView = verticalStackView;
-
-        // Format the suggestion information using a stack view so that each
-        // piece of information can be truncated individually when truncation is
-        // needed.
-        NSArray<UIView*>* views =
-            TextViews(suggestionText, minorValue, displayDescription,
-                      [self isCreditCardSuggestion]);
-        for (UIView* view in views) {
-          [stackView addArrangedSubview:view];
-        }
-      }
-    }
+    [self setUserInteractionEnabled:YES];
+    [self updateSubviews];
 
     [self setBackgroundColor:[self customBackgroundColor]];
     if (IsLiquidGlassEffectEnabled()) {
@@ -549,32 +482,10 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
     }
 
     [self setClipsToBounds:YES];
-    [self setUserInteractionEnabled:YES];
     [self setIsAccessibilityElement:YES];
-    [self setAccessibilityLabel:AccessibilityLabel(
-                                    suggestionText, displayDescription,
-                                    suggestion.type ==
-                                        SuggestionType::kBackupPasswordEntry)];
-    [self
-        setAccessibilityValue:l10n_util::GetNSStringF(
-                                  IDS_IOS_AUTOFILL_SUGGESTION_INDEX_VALUE,
-                                  base::NumberToString16(index + 1),
-                                  base::NumberToString16(numberOfSuggestions))];
-    [self
-        setAccessibilityIdentifier:kFormSuggestionLabelAccessibilityIdentifier];
-
-    // On phones, set a maximum width to save space on the keyboard accessory.
-    if (!isTablet) {
-      CGFloat maximumWidth = [self maximumWidth];
-      if (maximumWidth < CGFLOAT_MAX) {
-        _widthConstraint =
-            [self.widthAnchor constraintLessThanOrEqualToConstant:maximumWidth];
-        _widthConstraint.active = YES;
-      }
-    }
 
     if (ShouldShowContextMenu(suggestion)) {
-      if (autofill::IsAmbientAutofillEnabled()) {
+      if (_isContextMenuEnabled) {
         [self addInteraction:[[UIContextMenuInteraction alloc]
                                  initWithDelegate:self]];
       }
@@ -590,6 +501,15 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
 
 - (NSUInteger)suggestionIndex {
   return _suggestionIndex;
+}
+
+- (void)setIsCompact:(BOOL)isCompact {
+  if (_isCompact == isCompact) {
+    return;
+  }
+
+  _isCompact = isCompact;
+  [self updateSubviews];
 }
 
 #pragma mark - UIView
@@ -699,6 +619,143 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
 }
 
 #pragma mark - Private
+
+// Updates subviews and layout of the suggestion label.
+- (void)updateSubviews {
+  for (UIView* view in self.subviews) {
+    [view removeFromSuperview];
+  }
+
+  UIStackView* stackView = [[UIStackView alloc] initWithArrangedSubviews:@[]];
+  stackView.axis = UILayoutConstraintAxisHorizontal;
+  stackView.alignment = UIStackViewAlignmentCenter;
+  stackView.layoutMarginsRelativeArrangement = YES;
+  stackView.layoutMargins = UIEdgeInsetsMake(0, kBorderWidth, 0, kBorderWidth);
+  stackView.spacing = kSpacing;
+  stackView.translatesAutoresizingMaskIntoConstraints = NO;
+  [self addSubview:stackView];
+  if (IsLiquidGlassEffectEnabled()) {
+    AddSameConstraintsToSides(stackView, self,
+                              LayoutSides::kTop | LayoutSides::kHorizontal);
+    [stackView.heightAnchor constraintEqualToAnchor:self.heightAnchor].active =
+        YES;
+  } else {
+    AddSameConstraints(stackView, self);
+  }
+
+  if (_suggestion.type == SuggestionType::kFetchingAmbientData) {
+    ConfigureFetchingAmbientDataSuggestion(stackView, _suggestion.value,
+                                           _isCompact);
+    [self setUserInteractionEnabled:NO];
+  } else if (_suggestion.icon) {
+    UIImageView* iconView = [[UIImageView alloc]
+        initWithImage:[self resizeIconIfNecessary:_suggestion.icon]];
+    // If we have an icon, we want to see the icon and let the text be
+    // truncated rather than expanding the text area and hiding the icon.
+    [iconView
+        setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                        forAxis:
+                                            UILayoutConstraintAxisHorizontal];
+    [stackView addArrangedSubview:iconView];
+  }
+
+  NSString* suggestionText =
+      IsPasswordSuggestion(_suggestion)
+          ? PasswordSuggestionDisplayText(_suggestion.value)
+          : _suggestion.value;
+
+  BOOL isPasskey =
+      _suggestion.type == autofill::SuggestionType::kWebauthnCredential;
+
+  if (isPasskey && [suggestionText length] == 0) {
+    suggestionText =
+        l10n_util::GetNSString(IDS_IOS_CREDENTIAL_BOTTOM_SHEET_NO_USERNAME);
+  }
+
+  NSString* displayDescription =
+      [_delegate displayDescriptionForSuggestion:_suggestion];
+
+  [self setAccessibilityLabel:AccessibilityLabel(suggestionText,
+                                                 displayDescription,
+                                                 _suggestion.type)];
+  [self
+      setAccessibilityValue:l10n_util::GetNSStringF(
+                                IDS_IOS_AUTOFILL_SUGGESTION_INDEX_VALUE,
+                                base::NumberToString16(_suggestionIndex + 1),
+                                base::NumberToString16(_numberOfSuggestions))];
+  [self setAccessibilityIdentifier:kFormSuggestionLabelAccessibilityIdentifier];
+
+  NSString* accessibilityHint = nil;
+  if (_isContextMenuEnabled && ShouldShowContextMenu(_suggestion)) {
+    accessibilityHint =
+        l10n_util::GetNSString(IDS_IOS_TOOLBAR_ACCESSIBILITY_HINT_NEW_TAB);
+  }
+  [self setAccessibilityHint:accessibilityHint];
+
+  NSString* minorValue = isPasskey ? nil : _suggestion.minorValue;
+
+  BOOL hasText =
+      _suggestion.type != SuggestionType::kAutocompleteAtMemoryButton &&
+      _suggestion.type != SuggestionType::kFetchingAmbientData &&
+      (suggestionText.length > 0 || minorValue.length > 0 ||
+       displayDescription.length > 0);
+
+  if (hasText) {
+    if (!_isCompact) {
+      // On non-compact screens, the stage manager causes an issue where an
+      // infinite loop happens if we add stack views here, so we can't use more
+      // stack views until the stage manager issue is fixed. As a workaround, on
+      // non-compact screens, since we don't need to truncate the suggestion
+      // text, the stack views can be replaced by a single attributed string to
+      // present the data the same way without having to rely on a stack of
+      // UILabel objects, which, on the plus side, might actually be more light
+      // weight in the end.
+      [stackView
+          addArrangedSubview:AttributedTextLabel(suggestionText, minorValue,
+                                                 displayDescription,
+                                                 _suggestion.icon, _isCompact)];
+    } else {
+      // On compact screens, store the suggestion information in a stack view so
+      // that it can be selectively truncated if necessary.
+      UIStackView* verticalStackView =
+          [[UIStackView alloc] initWithArrangedSubviews:@[]];
+      verticalStackView.axis = UILayoutConstraintAxisVertical;
+      verticalStackView.alignment = UIStackViewAlignmentLeading;
+      verticalStackView.layoutMarginsRelativeArrangement = YES;
+      verticalStackView.layoutMargins =
+          UIEdgeInsetsMake(0, _suggestion.icon ? kSpacing : 0, 0, 0);
+      verticalStackView.spacing = kVerticalSpacing;
+      [stackView addArrangedSubview:verticalStackView];
+
+      // Insert the next subviews vertically instead of horizontally.
+      stackView = verticalStackView;
+
+      // Format the suggestion information using a stack view so that each
+      // piece of information can be truncated individually when truncation is
+      // needed.
+      NSArray<UIView*>* views =
+          TextViews(suggestionText, minorValue, displayDescription,
+                    [self isCreditCardSuggestion], _isCompact);
+      for (UIView* view in views) {
+        [stackView addArrangedSubview:view];
+      }
+    }
+  }
+
+  _widthConstraint.active = NO;
+  _widthConstraint = nil;
+
+  // On compact screens, set a maximum width to save space on the keyboard
+  // accessory.
+  if (_isCompact) {
+    CGFloat maximumWidth = [self maximumWidth];
+    if (maximumWidth < CGFLOAT_MAX) {
+      _widthConstraint =
+          [self.widthAnchor constraintLessThanOrEqualToConstant:maximumWidth];
+      _widthConstraint.active = YES;
+    }
+  }
+}
 
 // Sets the corner radius. Can be dymamic if the liquid glass effect is enabled.
 - (void)setCornerRadius:(CGFloat)cornerRadius {
@@ -820,6 +877,49 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
   return settingsAction;
 }
 
+// Handles the tap on the view sources context menu action.
+- (void)handleViewSourcesTap {
+  [_delegate openSourcesForSuggestion:self.suggestion];
+}
+
+// Returns the action to view sources.
+- (UIAction*)viewSourcesAction {
+  __weak __typeof(self) weakSelf = self;
+  UIAction* viewSourcesAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_AUTOFILL_AI_VIEW_SOURCES)
+                image:SymbolWithPointSize(SymbolLinkAction,
+                                          kSymbolActionPointSize)
+           identifier:nil
+              handler:^(__kindof UIAction* action) {
+                [weakSelf handleViewSourcesTap];
+              }];
+  viewSourcesAction.accessibilityIdentifier =
+      kFormSuggestionLabelViewSourcesAccessibilityIdentifier;
+  return viewSourcesAction;
+}
+
+// Handles the tap on the remove context menu action.
+- (void)handleRemoveTap {
+  [_delegate suppressPersonalContextSuggestion:self.suggestion];
+}
+
+// Returns the action to remove a personal context suggestion.
+- (UIAction*)removeAction {
+  __weak __typeof(self) weakSelf = self;
+  UIAction* removeAction = [UIAction
+      actionWithTitle:l10n_util::GetNSString(IDS_IOS_AUTOFILL_AI_REMOVE_ACTION)
+                image:SymbolWithPointSize(SymbolHideAction,
+                                          kSymbolActionPointSize)
+           identifier:nil
+              handler:^(__kindof UIAction* action) {
+                [weakSelf handleRemoveTap];
+              }];
+  removeAction.attributes = UIMenuElementAttributesDestructive;
+  removeAction.accessibilityIdentifier =
+      kFormSuggestionLabelRemoveAccessibilityIdentifier;
+  return removeAction;
+}
+
 // Returns the context menu for the suggestion.
 - (UIMenu*)contextMenu {
   NSMutableArray<UIMenuElement*>* children = [[NSMutableArray alloc] init];
@@ -827,6 +927,15 @@ void ConfigureFetchingAmbientDataSuggestion(UIStackView* stackView,
     [children addObject:[self editAction]];
   }
   [children addObject:[self openSettingsAction]];
+
+  if ([_delegate hasSourcesForSuggestion:self.suggestion]) {
+    [children addObject:[self viewSourcesAction]];
+  }
+
+  if (self.suggestion.type == autofill::SuggestionType::kFillAutofillAi &&
+      [_delegate canSuppressPersonalContextSuggestion:self.suggestion]) {
+    [children addObject:[self removeAction]];
+  }
 
   NSString* title = @"";
   if (self.suggestion.type == autofill::SuggestionType::kFillAutofillAi &&

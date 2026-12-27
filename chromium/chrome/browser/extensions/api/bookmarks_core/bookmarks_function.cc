@@ -25,6 +25,8 @@
 #include "components/user_prefs/user_prefs.h"
 #include "extensions/buildflags/buildflags.h"
 
+#include "components/bookmarks/vivaldi_bookmark_kit.h"
+
 static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
 
 using bookmarks::BookmarkModel;

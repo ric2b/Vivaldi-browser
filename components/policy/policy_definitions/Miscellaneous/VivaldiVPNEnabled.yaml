@@ -10,6 +10,7 @@ desc: |-
         Note: Other policies (e.g. managed proxy, or an extension install policy that blocks the Proton VPN extension) can still make this feature unavailable even when this policy is 'Enabled' or unset.
 example_value: true
 features:
+  can_be_recommended: true
   dynamic_refresh: true
   per_profile: true
 items:

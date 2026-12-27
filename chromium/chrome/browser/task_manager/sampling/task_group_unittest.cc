@@ -15,9 +15,11 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/test/gtest_util.h"
 #include "chrome/browser/task_manager/sampling/shared_sampler.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/testing_browser_process_death_test_mixin.h"
+#include "components/sessions/core/session_id.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/common/child_process_id.h"
 #include "content/public/test/browser_task_environment.h"
 #include "gpu/ipc/common/memory_stats.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -38,7 +40,9 @@ class FakeTask : public Task {
 
   Type GetType() const override { return type_; }
 
-  int GetChildProcessUniqueID() const override { return 0; }
+  content::ChildProcessId GetChildProcessUniqueID() const override {
+    return content::ChildProcessId(1);
+  }
 
   base::WeakPtr<Task> GetParentTask() const override { return nullptr; }
 
@@ -174,7 +178,7 @@ TEST_F(TaskGroupTest, NetworkBytesSentReadZero) {
 // Test the task has correct network usage rate when only having read bytes.
 TEST_F(TaskGroupTest, NetworkBytesRead) {
   CreateTaskGroup(false);
-  constexpr base::ByteSize read_bytes = base::KiBU(1);
+  constexpr base::ByteSize read_bytes = base::KiB(1);
   FakeTask fake_task(base::Process::Current().Pid(), Task::RENDERER,
                      false /* is_running_in_vm */);
   fake_task.OnNetworkBytesRead(read_bytes);
@@ -205,7 +209,7 @@ TEST_F(TaskGroupTest, NetworkBytesRead2SecRefresh) {
   CreateTaskGroup(false);
   const int refresh_secs = 2;
   constexpr base::ByteSize read_bytes =
-      base::KiBU(1) * refresh_secs;  // for integer division
+      base::KiB(1) * refresh_secs;  // for integer division
   FakeTask fake_task(base::Process::Current().Pid(), Task::RENDERER,
                      false /* is_running_in_vm */);
   fake_task.OnNetworkBytesRead(read_bytes);
@@ -265,7 +269,7 @@ TEST_F(TaskGroupTest, NetworkBytesSentThenRead) {
 // refresh with no traffic and that cumulative is still correct.
 TEST_F(TaskGroupTest, NetworkBytesReadRefreshNone) {
   CreateTaskGroup(false);
-  constexpr base::ByteSize read_bytes = base::KiBU(1);
+  constexpr base::ByteSize read_bytes = base::KiB(1);
   FakeTask fake_task(base::Process::Current().Pid(), Task::RENDERER,
                      false /* is_running_in_vm */);
   fake_task.OnNetworkBytesRead(read_bytes);
@@ -280,7 +284,7 @@ TEST_F(TaskGroupTest, NetworkBytesReadRefreshNone) {
 // refresh with no traffic and that cumulative is still correct.
 TEST_F(TaskGroupTest, NetworkBytesSentRefreshNone) {
   CreateTaskGroup(false);
-  constexpr base::ByteSize sent_bytes = base::KiBU(1);
+  constexpr base::ByteSize sent_bytes = base::KiB(1);
   FakeTask fake_task(base::Process::Current().Pid(), Task::RENDERER,
                      false /* is_running_in_vm */);
   fake_task.OnNetworkBytesSent(sent_bytes);
@@ -295,7 +299,7 @@ TEST_F(TaskGroupTest, NetworkBytesSentRefreshNone) {
 // and that cumulative is still correct.
 TEST_F(TaskGroupTest, NetworkBytesTransferredRefreshNone) {
   CreateTaskGroup(false);
-  constexpr base::ByteSize read_bytes = base::KiBU(1);
+  constexpr base::ByteSize read_bytes = base::KiB(1);
   constexpr base::ByteSize sent_bytes = base::ByteSize(1);
   const int number_of_cycles = 2;
   FakeTask fake_task(base::Process::Current().Pid(), Task::RENDERER,
@@ -342,7 +346,7 @@ TEST_F(TaskGroupTest, NetworkBytesReadAsGroup) {
 // called and that the cumulative is as up to date as possible.
 TEST_F(TaskGroupTest, NetworkBytesTransferredRefreshOutOfOrder) {
   CreateTaskGroup(false);
-  constexpr base::ByteSize read_bytes = base::KiBU(1);
+  constexpr base::ByteSize read_bytes = base::KiB(1);
   constexpr base::ByteSize sent_bytes = base::ByteSize(1);
   const int number_of_cycles = 4;
   base::ByteSize number_of_bytes_transferred;

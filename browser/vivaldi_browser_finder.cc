@@ -14,11 +14,20 @@ using content::WebContents;
 
 namespace vivaldi {
 
-Browser* FindBrowserForEmbedderWebContents(const WebContents* web_contents) {
+BrowserWindowInterface* FindBrowserForEmbedderWebContents(
+    const WebContents* web_contents) {
   if (!web_contents)
     return nullptr;
   VivaldiBrowserWindow* window = FindWindowForEmbedderWebContents(web_contents);
   return window ? window->browser() : nullptr;
+}
+
+bool IsVivaldiWebUIHosted(const WebContents* web_contents) {
+  if (!web_contents)
+    return true;
+  BrowserWindowInterface* browser = FindBrowserWithTab(web_contents);
+  // Contents without a window never get a native infobar view.
+  return !browser || browser->is_vivaldi();
 }
 
 VivaldiBrowserWindow* FindWindowForEmbedderWebContents(
@@ -26,9 +35,10 @@ VivaldiBrowserWindow* FindWindowForEmbedderWebContents(
   VivaldiBrowserWindow* vivaldi_window = nullptr;
   ForEachCurrentAndNewBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {
-        VivaldiBrowserWindow* window =
-            static_cast<VivaldiBrowserWindow*>(browser->GetWindow());
-        if (window->web_contents() == web_contents) {
+        // VB-132371 - FromBrowser() handles null and non-Vivaldi windows.
+        VivaldiBrowserWindow* window = VivaldiBrowserWindow::FromBrowser(
+            browser);
+        if (window && window->web_contents() == web_contents) {
           vivaldi_window = window;
           return false;  // stop iterating
         }
@@ -37,7 +47,8 @@ VivaldiBrowserWindow* FindWindowForEmbedderWebContents(
   return vivaldi_window;
 }
 
-Browser* FindBrowserWithTab(const content::WebContents* web_contents) {
+BrowserWindowInterface* FindBrowserWithTab(
+    const content::WebContents* web_contents) {
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   BrowserWindowInterface* const browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
@@ -49,13 +60,13 @@ Browser* FindBrowserWithTab(const content::WebContents* web_contents) {
     return FindBrowserWithNonTabContent(web_contents);
   }
 
-  return browser->GetBrowserForMigrationOnly();
+  return browser;
 #else
   return nullptr;
 #endif
 }
 
-Browser* FindBrowserWithNonTabContent(
+BrowserWindowInterface* FindBrowserWithNonTabContent(
     const content::WebContents* web_contents) {
   if (!web_contents) {
     return nullptr;
@@ -65,7 +76,7 @@ Browser* FindBrowserWithNonTabContent(
     return nullptr;
   }
 
-  Browser* browser = nullptr;
+  BrowserWindowInterface* browser = nullptr;
   guest_view::GuestViewBase* gvb = guest_view::GuestViewBase::FromWebContents(
       const_cast<content::WebContents*>(web_contents));
   if (gvb) {
@@ -78,14 +89,12 @@ Browser* FindBrowserWithNonTabContent(
   return browser;
 }
 
-Browser* FindBrowserByWindowId(int32_t window_id) {
-  BrowserWindowInterface* bwi =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
-          SessionID::FromSerializedValue(window_id));
-  return bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+BrowserWindowInterface* FindBrowserByWindowId(int32_t window_id) {
+  return GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+      SessionID::FromSerializedValue(window_id));
 }
 
-int GetBrowserCountOfType(Browser::Type type) {
+int GetBrowserCountOfType(BrowserWindowInterface::Type type) {
   int count = 0;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {

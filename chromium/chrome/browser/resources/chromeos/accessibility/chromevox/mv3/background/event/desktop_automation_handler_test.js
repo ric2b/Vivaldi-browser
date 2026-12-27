@@ -96,8 +96,10 @@ AX_TEST_F(
       await mockFeedback.replay();
     });
 
+// TODO(crbug.com/551463089): Fix flakiness.
 AX_TEST_F(
-    'ChromeVoxDesktopAutomationHandlerTest', 'OnAutofillAvailabilityChanged',
+    'ChromeVoxDesktopAutomationHandlerTest',
+    'DISABLED_OnAutofillAvailabilityChanged',
     async function() {
       const AUTOFILL_AVAILABLE_UTTERANCE =
           'Press up or down arrow for auto completions';
@@ -502,7 +504,7 @@ TEST_F(
             .call(() => {
               EventGenerator.sendKeyPress(KeyCode.ESCAPE, {search: true});
             })
-            .expectSpeech('Task Manager, window')
+            .expectSpeech('Task Manager', 'Dialog')
             // The Task Manager Refresh has a TabbedPane UI which splits system
             // processes and user-facing processes (tabs & extensions). Expect
             // that the selected tab is focused when the window is open.

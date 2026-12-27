@@ -65,7 +65,7 @@ void AllPasswordsBottomSheetViewImpl::Show(
     }
 
     java_credentials.emplace_back(Java_Credential_Constructor(
-        env, credential.username_value, credential.password_value,
+        env, credential.username_value, credential.password_value.value(),
         GetDisplayUsername(credential), credential.url.spec(),
         facet.IsValidAndroidFacetURI(), app_display_name));
   }
@@ -104,7 +104,7 @@ AllPasswordsBottomSheetViewImpl::GetOrCreateJavaObject() {
              AttachCurrentThread(), reinterpret_cast<intptr_t>(this),
              controller_->GetProfile()->GetJavaObject(),
              controller_->GetNativeView()->GetWindowAndroid()->GetJavaObject(),
-             controller_->GetFrameUrl().spec());
+             controller_->GetFrameOriginUrl().spec());
 }
 
 DEFINE_JNI(AllPasswordsBottomSheetBridge)

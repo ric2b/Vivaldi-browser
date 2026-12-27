@@ -38,6 +38,7 @@
 #include "components/viz/common/features.h"
 #include "content/browser/back_forward_cache/back_forward_cache_impl.h"
 #include "content/browser/browser_main_loop.h"
+#include "content/browser/renderer_host/initiator_navigation_state_impl.h"
 #include "content/browser/renderer_host/navigation_request.h"
 #include "content/browser/renderer_host/origin_trial_state_host_impl.h"
 #include "content/browser/renderer_host/render_process_host_impl.h"
@@ -212,6 +213,32 @@ class FirstPartySchemeContentBrowserClient
   std::unique_ptr<network::TestURLLoaderFactory> trustme_factory_;
   std::unique_ptr<network::TestURLLoaderFactory>
       trustmeifembeddingsecure_factory_;
+};
+
+class BlockedNavigationDelegate : public WebContentsDelegate {
+ public:
+  explicit BlockedNavigationDelegate(WebContents* web_contents)
+      : web_contents_(web_contents) {
+    web_contents_->SetDelegate(this);
+  }
+
+  ~BlockedNavigationDelegate() override { web_contents_->SetDelegate(nullptr); }
+
+  void OnDidBlockNavigation(
+      WebContents* web_contents,
+      const GURL& blocked_url,
+      const GURL& initiator_url,
+      const url::Origin& initiator_origin,
+      scoped_refptr<InitiatorNavigationState> initiator_navigation_state,
+      blink::mojom::NavigationBlockedReason reason) override {
+    ++blocked_navigation_count_;
+  }
+
+  int blocked_navigation_count() const { return blocked_navigation_count_; }
+
+ private:
+  raw_ptr<WebContents> web_contents_;
+  int blocked_navigation_count_ = 0;
 };
 
 }  // namespace
@@ -744,14 +771,16 @@ class RenderFrameHostFactoryForBeforeUnloadInterceptor
       const blink::LocalFrameToken& frame_token,
       const blink::DocumentToken& document_token,
       base::UnguessableToken devtools_frame_token,
+      const blink::InitiatorStateToken& initiator_state_token,
       bool renderer_initiated_creation,
       RenderFrameHostImpl::LifecycleStateImpl lifecycle_state,
       scoped_refptr<BrowsingContextState> browsing_context_state) override {
     return base::WrapUnique(new RenderFrameHostImplForBeforeUnloadInterceptor(
         site_instance, std::move(render_view_host), delegate, frame_tree,
         frame_tree_node, routing_id, std::move(frame_remote), frame_token,
-        document_token, devtools_frame_token, renderer_initiated_creation,
-        lifecycle_state, std::move(browsing_context_state),
+        document_token, devtools_frame_token, initiator_state_token,
+        renderer_initiated_creation, lifecycle_state,
+        std::move(browsing_context_state),
         frame_tree_node->frame_owner_element_type(), frame_tree_node->parent(),
         frame_tree_node->fenced_frame_status()));
   }
@@ -9125,26 +9154,27 @@ IN_PROC_BROWSER_TEST_P(RenderFrameHostImplBrowsingContextStateNameTest,
             "");
 
   // Update the name using a pagehide handler to ensure that it occurs while the
-  // RenderFrameHost is in the BackForwardCache. This typically shouldn't occur
-  // and the name update should therefore be blocked.
+  // RenderFrameHost is in the BackForwardCache. The name update should be
+  // blocked, and the RenderFrameHost should be evicted from the
+  // BackForwardCache.
   EXPECT_TRUE(ExecJs(
       render_frame_host,
       "window.onpagehide = function() { window.name = 'unused_name'; }"));
 
-  // Navigate so that the current RenderFrameHost is cached.
-  EXPECT_TRUE(NavigateToURL(shell(), url_b));
-  EXPECT_TRUE(render_frame_host->IsInBackForwardCache());
+  scoped_refptr<BrowsingContextState> browsing_context_state =
+      render_frame_host->browsing_context_state();
+  RenderFrameDeletedObserver delete_observer(render_frame_host);
 
-  std::string frame_name =
-      render_frame_host->browsing_context_state()->frame_name();
-  std::string unique_name = render_frame_host->browsing_context_state()
-                                ->current_replication_state()
-                                .unique_name;
+  // Navigate so that the current RenderFrameHost is cached and subsequently
+  // evicted due to the name update in pagehide.
+  EXPECT_TRUE(NavigateToURL(shell(), url_b));
+  delete_observer.WaitUntilDeleted();
 
   // Verify that the frame name and unique name haven't been changed, even
   // though a name change was triggered by the Javascript.
-  EXPECT_EQ(frame_name, "page_name");
-  EXPECT_EQ(unique_name, "");
+  EXPECT_EQ(browsing_context_state->frame_name(), "page_name");
+  EXPECT_EQ(browsing_context_state->current_replication_state().unique_name,
+            "");
 }
 
 // Test that, when the RenderFrameHostImpl is in a pending delete state, the
@@ -9751,6 +9781,132 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_FALSE(popup_rwhi->IsContentRenderingTimeoutRunning());
 }
 
+class InitialEmptyDocumentInsecureRequestStateBrowserTest
+    : public RenderFrameHostImplBrowserTest {
+ public:
+  InitialEmptyDocumentInsecureRequestStateBrowserTest() {
+    feature_list_.InitAndEnableFeature(
+        features::kEnforceSameDocumentOriginInvariants);
+  }
+
+ protected:
+  void NavigateOpenerWithInsecureRequestState() {
+    GURL opener_url(embedded_test_server()->GetURL(
+        "a.com",
+        "/set-header?Content-Security-Policy: upgrade-insecure-requests; "
+        "block-all-mixed-content"));
+    ASSERT_TRUE(NavigateToURL(shell(), opener_url));
+
+    const blink::mojom::FrameReplicationState& opener_replication_state =
+        root_frame_host()->frame_tree_node()->current_replication_state();
+    EXPECT_EQ(blink::mojom::InsecureRequestPolicy::kMaxInsecureRequestPolicy,
+              opener_replication_state.insecure_request_policy);
+    ASSERT_FALSE(opener_replication_state.insecure_navigations_set.empty());
+  }
+
+  void ExpectDefaultInsecureRequestState(RenderFrameHostImpl* rfh) {
+    const blink::mojom::FrameReplicationState& replication_state =
+        rfh->frame_tree_node()->current_replication_state();
+    EXPECT_EQ(blink::mojom::InsecureRequestPolicy::kLeaveInsecureRequestsAlone,
+              replication_state.insecure_request_policy);
+    EXPECT_TRUE(replication_state.insecure_navigations_set.empty());
+  }
+
+  void ExpectSameInsecureRequestState(RenderFrameHostImpl* expected_rfh,
+                                      RenderFrameHostImpl* actual_rfh) {
+    const blink::mojom::FrameReplicationState& expected_state =
+        expected_rfh->frame_tree_node()->current_replication_state();
+    const blink::mojom::FrameReplicationState& actual_state =
+        actual_rfh->frame_tree_node()->current_replication_state();
+    EXPECT_EQ(expected_state.insecure_request_policy,
+              actual_state.insecure_request_policy);
+    EXPECT_EQ(expected_state.insecure_navigations_set,
+              actual_state.insecure_navigations_set);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(InitialEmptyDocumentInsecureRequestStateBrowserTest,
+                       PopupInheritsInsecureRequestStateFromOpener) {
+  NavigateOpenerWithInsecureRequestState();
+
+  ShellAddedObserver new_shell_observer;
+  ASSERT_TRUE(ExecJs(shell(), "window.popup = window.open();"));
+  Shell* popup = new_shell_observer.GetShell();
+  WebContentsImpl* popup_contents =
+      static_cast<WebContentsImpl*>(popup->web_contents());
+  ASSERT_TRUE(WaitForLoadStop(popup_contents));
+
+  RenderFrameHostImpl* popup_rfh = popup_contents->GetPrimaryMainFrame();
+  ASSERT_TRUE(popup_rfh->frame_tree_node()->is_on_initial_empty_document());
+  ExpectSameInsecureRequestState(root_frame_host(), popup_rfh);
+
+  EXPECT_TRUE(
+      ExecJs(popup_rfh, "history.pushState({}, '', 'about:blank#same-doc')"));
+  EXPECT_TRUE(popup_rfh->IsRenderFrameLive());
+
+  GURL clean_url(embedded_test_server()->GetURL("b.com", "/title1.html"));
+  ASSERT_TRUE(NavigateToURL(popup, clean_url));
+  popup_rfh = popup_contents->GetPrimaryMainFrame();
+  EXPECT_FALSE(popup_rfh->frame_tree_node()->is_on_initial_empty_document());
+  ExpectDefaultInsecureRequestState(popup_rfh);
+}
+
+IN_PROC_BROWSER_TEST_F(InitialEmptyDocumentInsecureRequestStateBrowserTest,
+                       NoopenerPopupDoesNotInheritInsecureRequestState) {
+  NavigateOpenerWithInsecureRequestState();
+
+  ShellAddedObserver new_shell_observer;
+  ASSERT_TRUE(
+      ExecJs(shell(), "window.open('about:blank', '_blank', 'noopener');"));
+  Shell* popup = new_shell_observer.GetShell();
+  WebContentsImpl* popup_contents =
+      static_cast<WebContentsImpl*>(popup->web_contents());
+  ASSERT_TRUE(WaitForLoadStop(popup_contents));
+
+  RenderFrameHostImpl* popup_rfh = popup_contents->GetPrimaryMainFrame();
+  EXPECT_EQ(nullptr, popup_rfh->frame_tree_node()->opener());
+  ExpectDefaultInsecureRequestState(popup_rfh);
+}
+
+IN_PROC_BROWSER_TEST_F(InitialEmptyDocumentInsecureRequestStateBrowserTest,
+                       PopupInheritsInsecureRequestStateFromSubframeOpener) {
+  GURL main_url(embedded_test_server()->GetURL(
+      "a.com", "/frame_tree/page_with_one_frame.html"));
+  ASSERT_TRUE(NavigateToURL(shell(), main_url));
+  ExpectDefaultInsecureRequestState(root_frame_host());
+
+  GURL subframe_url(embedded_test_server()->GetURL(
+      "b.com",
+      "/set-header?Content-Security-Policy: upgrade-insecure-requests; "
+      "block-all-mixed-content"));
+  ASSERT_TRUE(NavigateIframeToURL(web_contents(), "child0", subframe_url));
+  RenderFrameHostImpl* subframe_rfh =
+      static_cast<RenderFrameHostImpl*>(ChildFrameAt(root_frame_host(), 0));
+  ASSERT_TRUE(subframe_rfh);
+  const blink::mojom::FrameReplicationState& subframe_replication_state =
+      subframe_rfh->frame_tree_node()->current_replication_state();
+  EXPECT_EQ(blink::mojom::InsecureRequestPolicy::kMaxInsecureRequestPolicy,
+            subframe_replication_state.insecure_request_policy);
+  ASSERT_FALSE(subframe_replication_state.insecure_navigations_set.empty());
+  ExpectDefaultInsecureRequestState(root_frame_host());
+
+  ShellAddedObserver new_shell_observer;
+  ASSERT_TRUE(ExecJs(subframe_rfh, "window.open();"));
+  Shell* popup = new_shell_observer.GetShell();
+  WebContentsImpl* popup_contents =
+      static_cast<WebContentsImpl*>(popup->web_contents());
+  ASSERT_TRUE(WaitForLoadStop(popup_contents));
+
+  RenderFrameHostImpl* popup_rfh = popup_contents->GetPrimaryMainFrame();
+  ASSERT_TRUE(popup_rfh->frame_tree_node()->is_on_initial_empty_document());
+  EXPECT_EQ(subframe_rfh->frame_tree_node(),
+            popup_rfh->frame_tree_node()->opener());
+  ExpectSameInsecureRequestState(subframe_rfh, popup_rfh);
+}
+
 // Tests that paint holding is not used when an opener-created popup that is
 // still on its initial empty document navigates cross-origin without user
 // activation. Similar to the test above, but checks the case where the opener
@@ -10087,6 +10243,36 @@ IN_PROC_BROWSER_TEST_F(RenderFrameHostImplBrowserTestWithBFCache,
   EXPECT_TRUE(ContainsSurfaceIdOrNewer(ids, id_b));
 }
 
+// Tests that DidBlockNavigation from a document that has been placed in the
+// back/forward cache does not surface blocked-redirect UI for the now-primary
+// page.
+IN_PROC_BROWSER_TEST_F(RenderFrameHostImplBrowserTestWithBFCache,
+                       DidBlockNavigationIgnoredFromBackForwardCache) {
+  GURL url_a(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  GURL url_b(embedded_test_server()->GetURL("b.com", "/title2.html"));
+
+  // Navigate to A.
+  EXPECT_TRUE(NavigateToURL(shell(), url_a));
+  RenderFrameHostImpl* rfh_a = web_contents()->GetPrimaryMainFrame();
+
+  // Navigate to B, placing A in the back/forward cache.
+  EXPECT_TRUE(NavigateToURL(shell(), url_b));
+  ASSERT_TRUE(rfh_a->IsInBackForwardCache());
+
+  BlockedNavigationDelegate delegate(web_contents());
+
+  // Simulate the cached document reporting a blocked redirect after it has
+  // entered the back/forward cache.
+  rfh_a->DidBlockNavigation(
+      url_a, blink::mojom::NavigationBlockedReason::kRedirectWithNoUserGesture);
+  EXPECT_EQ(0, delegate.blocked_navigation_count());
+
+  // The active document should still be able to report blocked redirects.
+  web_contents()->GetPrimaryMainFrame()->DidBlockNavigation(
+      url_b, blink::mojom::NavigationBlockedReason::kRedirectWithNoUserGesture);
+  EXPECT_EQ(1, delegate.blocked_navigation_count());
+}
+
 class RenderFrameHostImplPrerenderBrowserTest
     : public RenderFrameHostImplBrowserTest {
  public:
@@ -10359,6 +10545,7 @@ class RenderFrameHostImplConnectionAllowlistBrowserTest
       URLLoaderInterceptor::WriteResponse(headers, body, params->client.get());
       return true;
     }
+
     return false;
   }
 
@@ -10667,16 +10854,16 @@ IN_PROC_BROWSER_TEST_F(RenderFrameHostImplConnectionAllowlistBrowserTest,
   )",
                                              cross_origin_url)));
 
-  RenderFrameHost* openee_rfh =
+  RenderFrameHostImpl* openee_rfh = static_cast<RenderFrameHostImpl*>(
       static_cast<WebContentsImpl*>(openee_shell->web_contents())
-          ->GetPrimaryMainFrame();
+          ->GetPrimaryMainFrame());
 
   // 5. Issue a KeepAlive for the navigation state so that the
   //    PolicyContainerHost will still exist after the initiator RenderFrameHost
   //    is gone.
   mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle> keep_alive;
-  static_cast<RenderFrameHostImpl*>(openee_rfh)
-      ->IssueKeepAliveHandle(keep_alive.InitWithNewPipeAndPassReceiver());
+  openee_rfh->IssueKeepAliveHandle(keep_alive.InitWithNewPipeAndPassReceiver(),
+                                   openee_rfh->current_initiator_state_token());
 
   // 6. Watch for the navigation in the opener.
   TestNavigationObserver navigation_observer(web_contents());
@@ -10727,16 +10914,16 @@ IN_PROC_BROWSER_TEST_F(
   )",
                                              GURL(url::kAboutBlankURL))));
 
-  RenderFrameHost* openee_rfh =
+  RenderFrameHostImpl* openee_rfh = static_cast<RenderFrameHostImpl*>(
       static_cast<WebContentsImpl*>(openee_shell->web_contents())
-          ->GetPrimaryMainFrame();
+          ->GetPrimaryMainFrame());
 
   // 5. Issue a KeepAlive for the navigation state so that the
   //    PolicyContainerHost will still exist after the initiator RenderFrameHost
   //    is gone.
   mojo::PendingRemote<blink::mojom::NavigationStateKeepAliveHandle> keep_alive;
-  static_cast<RenderFrameHostImpl*>(openee_rfh)
-      ->IssueKeepAliveHandle(keep_alive.InitWithNewPipeAndPassReceiver());
+  openee_rfh->IssueKeepAliveHandle(keep_alive.InitWithNewPipeAndPassReceiver(),
+                                   openee_rfh->current_initiator_state_token());
 
   // 6. Watch for the navigation in the opener.
   TestNavigationObserver navigation_observer(web_contents());
@@ -10997,6 +11184,230 @@ IN_PROC_BROWSER_TEST_F(RenderFrameHostImplConnectionAllowlistBrowserTest,
       new_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
 }
 
+// Verify that direct click on an <a href> (without download attribute) to a
+// non-allowlisted origin is blocked by Connection-Allowlist, while direct click
+// to an allowlisted same-origin succeeds.
+// Bug: crbug.com/555145143
+IN_PROC_BROWSER_TEST_F(RenderFrameHostImplConnectionAllowlistBrowserTest,
+                       ConnectionAllowlistAnchorClickNavigation) {
+  GURL url(https_server()->GetURL("a.com", "/connection_allowlist.html"));
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  GURL same_origin_url(https_server()->GetURL("a.com", "/title1.html"));
+  GURL cross_origin_url(https_server()->GetURL("b.com", "/title2.html"));
+
+  // 1. Direct click on a same-origin <a href> in the same frame should succeed.
+  {
+    TestFrameNavigationObserver nav_observer(
+        web_contents()->GetPrimaryMainFrame());
+    ExecuteScriptAsync(web_contents()->GetPrimaryMainFrame(),
+                       JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'same_origin_link';
+                         a.href = $1;
+                         a.textContent = 'Same Origin Link';
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                 same_origin_url));
+    nav_observer.Wait();
+    EXPECT_TRUE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::OK, nav_observer.last_net_error_code());
+    EXPECT_EQ(same_origin_url,
+              web_contents()->GetPrimaryMainFrame()->GetLastCommittedURL());
+    EXPECT_TRUE(web_contents()
+                    ->GetPrimaryMainFrame()
+                    ->GetLastCommittedOrigin()
+                    .IsSameOriginWith(same_origin_url));
+  }
+
+  // Navigate back to the original document to apply the connection allowlist.
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  // 2. Direct click on a cross-origin (non-allowlisted) <a href> in the same
+  // frame should fail with net::ERR_NETWORK_ACCESS_REVOKED.
+  {
+    TestFrameNavigationObserver nav_observer(
+        web_contents()->GetPrimaryMainFrame());
+    ExecuteScriptAsync(web_contents()->GetPrimaryMainFrame(),
+                       JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'cross_origin_link';
+                         a.href = $1;
+                         a.textContent = 'Cross Origin Link';
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                 cross_origin_url));
+    nav_observer.Wait();
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(web_contents()
+                    ->GetPrimaryMainFrame()
+                    ->GetLastCommittedOrigin()
+                    .opaque());
+  }
+
+  // Navigate back to the original document to apply the connection allowlist.
+  EXPECT_TRUE(NavigateToURL(shell(), url));
+
+  // 3. Direct click on a cross-origin <a href target="_blank"> should open a
+  // new tab and the navigation should be blocked with
+  // net::ERR_NETWORK_ACCESS_REVOKED.
+  {
+    WebContentsAddedObserver new_tab_observer;
+    TestNavigationObserver nav_observer(cross_origin_url);
+    nav_observer.StartWatchingNewWebContents();
+
+    EXPECT_TRUE(ExecJs(web_contents()->GetPrimaryMainFrame(),
+                       JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'cross_origin_blank_link';
+                         a.href = $1;
+                         a.target = '_blank';
+                         a.textContent = 'Cross Origin Blank Link';
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                 cross_origin_url)));
+
+    WebContents* new_contents = new_tab_observer.GetWebContents();
+    ASSERT_TRUE(new_contents);
+    nav_observer.Wait();
+
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(
+        new_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
+  }
+}
+
+// Verify that direct click on an <a href> link inside an iframe with an empty
+// Connection-Allowlist: () is blocked by Connection-Allowlist with
+// net::ERR_NETWORK_ACCESS_REVOKED.
+// Bug: crbug.com/555145143
+IN_PROC_BROWSER_TEST_F(RenderFrameHostImplConnectionAllowlistBrowserTest,
+                       ConnectionAllowlistIframeAnchorClickEmptyAllowlist) {
+  GURL parent_url(https_server()->GetURL("a.com", "/page_with_iframe.html"));
+  GURL child_url(
+      https_server()->GetURL("a.com", "/connection_allowlist_empty.html"));
+
+  RenderFrameHostImpl* main_rfh = nullptr;
+  RenderFrameHostImpl* child_rfh = nullptr;
+
+  auto setup_parent_and_child = [&]() {
+    ASSERT_TRUE(NavigateToURL(shell(), parent_url));
+    ASSERT_TRUE(NavigateIframeToURL(web_contents(), "test_iframe", child_url));
+    main_rfh = root_frame_host();
+    ASSERT_EQ(1u, main_rfh->child_count());
+    child_rfh = main_rfh->child_at(0)->current_frame_host();
+    ASSERT_TRUE(child_rfh);
+    EXPECT_EQ(child_url, child_rfh->GetLastCommittedURL());
+  };
+
+  // 1. Click a link inside the iframe to navigate same-origin (/title1.html).
+  // Because Connection-Allowlist is empty (), even same-origin navigations
+  // initiated by the iframe must be blocked.
+  {
+    setup_parent_and_child();
+
+    GURL same_origin_url(https_server()->GetURL("a.com", "/title1.html"));
+    TestFrameNavigationObserver nav_observer(child_rfh);
+    ExecuteScriptAsync(child_rfh, JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'link';
+                         a.href = $1;
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                            same_origin_url));
+    nav_observer.Wait();
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(main_rfh->child_at(0)
+                    ->current_frame_host()
+                    ->GetLastCommittedOrigin()
+                    .opaque());
+  }
+
+  // 2. Test when the link inside the iframe navigates to a cross-site URL.
+  GURL cross_site_url(https_server()->GetURL("b.com", "/title2.html"));
+  {
+    setup_parent_and_child();
+
+    TestFrameNavigationObserver nav_observer(child_rfh);
+    ExecuteScriptAsync(child_rfh, JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'link';
+                         a.href = $1;
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                            cross_site_url));
+    nav_observer.Wait();
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(main_rfh->child_at(0)
+                    ->current_frame_host()
+                    ->GetLastCommittedOrigin()
+                    .opaque());
+  }
+
+  // 3. Test when the link inside the iframe has target="_blank".
+  {
+    setup_parent_and_child();
+
+    WebContentsAddedObserver new_tab_observer;
+    TestNavigationObserver nav_observer(cross_site_url);
+    nav_observer.StartWatchingNewWebContents();
+
+    EXPECT_TRUE(ExecJs(child_rfh, JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'blank_link';
+                         a.href = $1;
+                         a.target = '_blank';
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                            cross_site_url)));
+
+    WebContents* new_contents = new_tab_observer.GetWebContents();
+    ASSERT_TRUE(new_contents);
+    nav_observer.Wait();
+
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(
+        new_contents->GetPrimaryMainFrame()->GetLastCommittedOrigin().opaque());
+  }
+
+  // 4. Test when the link inside the iframe has target="_top".
+  {
+    setup_parent_and_child();
+
+    TestFrameNavigationObserver nav_observer(main_rfh);
+    ExecuteScriptAsync(child_rfh, JsReplace(R"(
+                         let a = document.createElement('a');
+                         a.id = 'top_link';
+                         a.href = $1;
+                         a.target = '_top';
+                         document.body.appendChild(a);
+                         a.click();
+                       )",
+                                            cross_site_url));
+    nav_observer.Wait();
+    EXPECT_FALSE(nav_observer.last_navigation_succeeded());
+    EXPECT_EQ(net::ERR_NETWORK_ACCESS_REVOKED,
+              nav_observer.last_net_error_code());
+    EXPECT_TRUE(root_frame_host()->GetLastCommittedOrigin().opaque());
+  }
+}
+
 // Verify that any navigation always creates a network restrictions token.
 IN_PROC_BROWSER_TEST_F(RenderFrameHostImplConnectionAllowlistBrowserTest,
                        ConnectionAllowlistNavigationCreatesToken) {
@@ -11036,6 +11447,120 @@ IN_PROC_BROWSER_TEST_F(
       web_contents()->GetPrimaryMainFrame()->GetNetworkRestrictionsID();
   EXPECT_NE(first_id, third_id);
   EXPECT_FALSE(third_id.is_empty());
+}
+
+// Regression test for crbug.com/526541915. A page registers a navigate event
+// handler, then a same-origin navigation commits a new document. The browser
+// resets has_navigate_event_handler_ on commit. The new page has no navigate
+// handler, so the flag stays false. This must not crash.
+IN_PROC_BROWSER_TEST_F(RenderFrameHostImplBrowserTest,
+                       NavigateEventHandlerResetOnNewDocument) {
+  GURL url_a(embedded_test_server()->GetURL("a.com", "/title1.html"));
+  ASSERT_TRUE(NavigateToURL(shell(), url_a));
+
+  // Page registers a navigate event handler via JS.
+  EXPECT_TRUE(ExecJs(root_frame_host(),
+                     "navigation.addEventListener('navigate', () => {})"));
+  EXPECT_TRUE(root_frame_host()->has_navigate_event_handler());
+
+  // Same-origin navigation commits a new document (no navigate handler).
+  GURL url_a2(embedded_test_server()->GetURL("a.com", "/title2.html"));
+  ASSERT_TRUE(NavigateToURL(shell(), url_a2));
+
+  // Browser should have reset the flag on document commit. No crash.
+  EXPECT_FALSE(root_frame_host()->has_navigate_event_handler());
+}
+
+namespace {
+
+// Allows MojoJS enablement for every frame, standing in for an embedder that
+// sanctions a specific frame via ShouldAllowMojoJsBindingsForFrame().
+class AllowMojoJsContentBrowserClient
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  bool ShouldAllowMojoJsBindingsForFrame(
+      RenderFrameHost& render_frame_host) override {
+    return true;
+  }
+};
+
+// A BrowserInterfaceBroker that records the interface names requested through
+// it instead of binding anything.
+class RecordingInterfaceBroker : public blink::mojom::BrowserInterfaceBroker {
+ public:
+  mojo::PendingRemote<blink::mojom::BrowserInterfaceBroker> Bind() {
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  void GetInterface(mojo::GenericPendingReceiver receiver) override {
+    requested_names_.push_back(receiver.interface_name().value_or(""));
+    if (quit_) {
+      std::move(quit_).Run();
+    }
+  }
+
+  void WaitForRequest() {
+    if (!requested_names_.empty()) {
+      return;
+    }
+    base::RunLoop loop;
+    quit_ = loop.QuitClosure();
+    loop.Run();
+  }
+
+  const std::vector<std::string>& requested_names() const {
+    return requested_names_;
+  }
+
+ private:
+  std::vector<std::string> requested_names_;
+  base::OnceClosure quit_;
+  mojo::Receiver<blink::mojom::BrowserInterfaceBroker> receiver_{this};
+};
+
+// Enables MojoJS with the given broker for the next committing document.
+class EnableMojoJsWithBrokerOnCommit : public WebContentsObserver {
+ public:
+  EnableMojoJsWithBrokerOnCommit(WebContents* web_contents,
+                                 RecordingInterfaceBroker* broker)
+      : WebContentsObserver(web_contents), broker_(broker) {}
+
+  void ReadyToCommitNavigation(NavigationHandle* navigation_handle) override {
+    navigation_handle->GetRenderFrameHost()->EnableMojoJsBindingsWithBroker(
+        broker_->Bind());
+  }
+
+ private:
+  raw_ptr<RecordingInterfaceBroker> broker_;
+};
+
+}  // namespace
+
+// EnableMojoJsBindingsWithBroker() works for a non-WebUI frame sanctioned by
+// the embedder: the document gets the MojoJS API, and Mojo.bindInterface
+// requests are routed to the caller-supplied broker rather than the frame's
+// BrowserInterfaceBroker.
+IN_PROC_BROWSER_TEST_F(RenderFrameHostImplBrowserTest,
+                       MojoJsBindingsWithEmbedderOwnedBroker) {
+  AllowMojoJsContentBrowserClient client;
+  RecordingInterfaceBroker broker;
+  EnableMojoJsWithBrokerOnCommit enabler(web_contents(), &broker);
+
+  ASSERT_TRUE(NavigateToURL(
+      shell(), embedded_test_server()->GetURL("a.com", "/title1.html")));
+
+  // The document has MojoJS enabled.
+  EXPECT_EQ(true, EvalJs(web_contents(), "typeof Mojo !== 'undefined'"));
+
+  // A bindInterface call reaches the supplied broker, which chose not to bind
+  // it -- proving requests are scoped to the embedder's broker.
+  ASSERT_TRUE(ExecJs(web_contents(), R"(
+    const pipe = Mojo.createMessagePipe();
+    Mojo.bindInterface('test.mojom.NotServed', pipe.handle0);
+  )"));
+  broker.WaitForRequest();
+  ASSERT_EQ(1u, broker.requested_names().size());
+  EXPECT_EQ("test.mojom.NotServed", broker.requested_names()[0]);
 }
 
 }  // namespace content

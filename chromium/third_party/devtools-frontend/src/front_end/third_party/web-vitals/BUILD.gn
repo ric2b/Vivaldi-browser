@@ -94,7 +94,6 @@ SOURCES = [
   "package/dist/modules/types/lcp.js",
   "package/dist/modules/types/ttfb.d.ts",
   "package/dist/modules/types/ttfb.js",
-  "web-vitals-tsconfig.json",
 ]
 
 devtools_pre_built("web-vitals") {
@@ -106,7 +105,7 @@ devtools_pre_built("web-vitals") {
 devtools_entrypoint("bundle") {
   entrypoint = "web-vitals.ts"
 
-  deps = [ ":web-vitals" ]
+  ts_deps = [ ":web-vitals" ]
 
   visibility = [ "../../../front_end/*" ]
 

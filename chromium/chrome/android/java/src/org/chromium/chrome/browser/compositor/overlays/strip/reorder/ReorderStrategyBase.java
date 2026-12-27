@@ -101,7 +101,7 @@ public abstract class ReorderStrategyBase implements ReorderStrategy { // Vivald
             StripLayoutGroupTitle[] groupTitles,
             StripLayoutTab[] stripTabs,
             StripLayoutView reorderingView,
-            boolean toRight) {
+            boolean toLeft) {
         // Default implementation is intentionally no-op.
     }
 

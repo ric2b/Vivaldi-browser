@@ -13,13 +13,14 @@
 #include "base/values.h"
 #include "chrome/browser/extensions/api/passwords_private/passwords_private_event_router.h"
 #include "chrome/common/extensions/api/passwords_private.h"
-#include "extensions/browser/event_router.h"
 
 namespace content {
 class BrowserContext;
 }  // namespace content
 
 namespace extensions {
+
+class EventRouter;
 
 class PasswordsPrivateEventRouterImpl : public PasswordsPrivateEventRouter {
  public:
@@ -44,7 +45,6 @@ class PasswordsPrivateEventRouterImpl : public PasswordsPrivateEventRouter {
       const std::string& file_path,
       const std::string& folder_name) override;
   void OnAccountStorageActiveStateChanged(bool active) override;
-  void OnShouldShowAccountStorageSettingToggleChanged(bool show) override;
   void OnInsecureCredentialsChanged(
       std::vector<api::passwords_private::PasswordUiEntry> insecure_credentials)
       override;

@@ -90,12 +90,16 @@ import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.StaticTabFavico
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.TabFavicon;
 import org.chromium.chrome.browser.tab_ui.TabListFaviconProvider.TabFaviconFetcher;
 import org.chromium.chrome.browser.tab_ui.TabThumbnailView;
+import org.chromium.chrome.browser.tab_ui.ThumbnailFetcher;
 import org.chromium.chrome.browser.tab_ui.ThumbnailProvider;
 import org.chromium.chrome.browser.tab_ui.ThumbnailProvider.MultiThumbnailMetadata;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionButtonData.TabActionButtonType;
 import org.chromium.chrome.browser.tasks.tab_management.TabListModel.AnimationStatus;
 import org.chromium.chrome.browser.tasks.tab_management.TabListModel.CardProperties;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties.TabActionState;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelData;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelType;
+import org.chromium.chrome.browser.tasks.tab_management.labels.TabCardLabelView;
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.chrome.test.ChromeJUnit4ClassRunner;
 import org.chromium.components.browser_ui.util.TextResolver;
@@ -103,7 +107,6 @@ import org.chromium.components.browser_ui.util.motion.MotionEventInfo;
 import org.chromium.components.browser_ui.util.motion.MotionEventTestUtils;
 import org.chromium.components.browser_ui.widget.selectable_list.SelectionDelegate;
 import org.chromium.components.commerce.PriceTracking.BuyableProduct;
-import org.chromium.components.commerce.PriceTracking.PriceTrackingData;
 import org.chromium.components.commerce.PriceTracking.ProductPrice;
 import org.chromium.components.commerce.PriceTracking.ProductPriceUpdate;
 import org.chromium.components.payments.ui.CurrencyFormatter;
@@ -148,11 +151,6 @@ public class TabListViewHolderTest {
             BuyableProduct.newBuilder()
                     .setCurrentPrice(createProductPrice(5_000_000L, "USD"))
                     .build();
-    private static final PriceTrackingData PRICE_TRACKING_DATA =
-            PriceTrackingData.newBuilder()
-                    .setBuyableProduct(BUYABLE_PRODUCT)
-                    .setProductUpdate(PRODUCT_PRICE_UPDATE)
-                    .build();
 
     private static ProductPrice createProductPrice(long amountMicros, String currencyCode) {
         return ProductPrice.newBuilder()
@@ -160,8 +158,6 @@ public class TabListViewHolderTest {
                 .setAmountMicros(amountMicros)
                 .build();
     }
-
-    private static final String USD_CURRENCY_SYMBOL = "$";
 
     @ClassRule
     public static BaseActivityTestRule<BlankUiTestActivity> sActivityTestRule =
@@ -244,20 +240,6 @@ public class TabListViewHolderTest {
     private final AtomicBoolean mSelectClicked = new AtomicBoolean();
     private final AtomicInteger mSelectTabId = new AtomicInteger();
 
-    private final TabActionListener mMockCreateGroupButtonListener =
-            new TabActionListener() {
-                @Override
-                public void run(View view, int tabId, @Nullable MotionEventInfo triggeringMotion) {
-                    mCreateGroupButtonClicked.set(true);
-                    mCreateGroupTabId.set(tabId);
-                }
-
-                @Override
-                public void run(
-                        View view, String syncId, @Nullable MotionEventInfo triggeringMotion) {}
-            };
-    private final AtomicBoolean mCreateGroupButtonClicked = new AtomicBoolean();
-    private final AtomicInteger mCreateGroupTabId = new AtomicInteger();
     private boolean mShouldReturnBitmap;
 
     @BeforeClass

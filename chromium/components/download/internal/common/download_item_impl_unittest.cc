@@ -27,6 +27,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/gmock_move_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "base/threading/thread.h"
@@ -41,7 +42,7 @@
 #include "components/download/public/common/download_target_info.h"
 #include "components/download/public/common/download_url_parameters.h"
 #include "components/download/public/common/mock_download_file.h"
-#include "crypto/secure_hash.h"
+#include "crypto/hash.h"
 #include "net/http/http_response_headers.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -364,8 +365,7 @@ class DownloadItemTest : public testing::Test {
         .WillRepeatedly(ReturnRefOfCopy(base::FilePath(kDummyTargetPath)));
     EXPECT_CALL(*download_file, Detach());
 
-    item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-        0, std::unique_ptr<crypto::SecureHash>());
+    item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
     task_environment_.RunUntilIdle();
   }
 
@@ -481,8 +481,7 @@ TEST_F(DownloadItemTest, NotificationAfterInterrupted) {
   EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_)).Times(0);
 
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0, std::nullopt);
   ASSERT_TRUE(observer.CheckAndResetDownloadUpdated());
 }
 
@@ -515,7 +514,7 @@ TEST_F(DownloadItemTest, NotificationAfterOnContentCheckCompleted) {
       DoIntermediateRename(safe_item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
   TestDownloadItemObserver safe_observer(safe_item);
 
-  safe_item->OnAllDataSaved(0, std::unique_ptr<crypto::SecureHash>());
+  safe_item->OnAllDataSaved(0, std::nullopt);
   EXPECT_TRUE(safe_observer.CheckAndResetDownloadUpdated());
   safe_item->OnContentCheckCompleted(DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS,
                                      DOWNLOAD_INTERRUPT_REASON_NONE);
@@ -528,7 +527,7 @@ TEST_F(DownloadItemTest, NotificationAfterOnContentCheckCompleted) {
       DoIntermediateRename(unsafeurl_item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
   TestDownloadItemObserver unsafeurl_observer(unsafeurl_item);
 
-  unsafeurl_item->OnAllDataSaved(0, std::unique_ptr<crypto::SecureHash>());
+  unsafeurl_item->OnAllDataSaved(0, std::nullopt);
   EXPECT_TRUE(unsafeurl_observer.CheckAndResetDownloadUpdated());
   unsafeurl_item->OnContentCheckCompleted(DOWNLOAD_DANGER_TYPE_DANGEROUS_URL,
                                           DOWNLOAD_INTERRUPT_REASON_NONE);
@@ -546,7 +545,7 @@ TEST_F(DownloadItemTest, NotificationAfterOnContentCheckCompleted) {
       DoIntermediateRename(unsafefile_item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
   TestDownloadItemObserver unsafefile_observer(unsafefile_item);
 
-  unsafefile_item->OnAllDataSaved(0, std::unique_ptr<crypto::SecureHash>());
+  unsafefile_item->OnAllDataSaved(0, std::nullopt);
   EXPECT_TRUE(unsafefile_observer.CheckAndResetDownloadUpdated());
   unsafefile_item->OnContentCheckCompleted(DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE,
                                            DOWNLOAD_INTERRUPT_REASON_NONE);
@@ -643,8 +642,7 @@ TEST_F(DownloadItemTest, AutomaticResumption_Continue) {
 
   base::HistogramTester histogram_tester;
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1, std::nullopt);
   ASSERT_TRUE(observer.CheckAndResetDownloadUpdated());
   // Since the download is resumed automatically, the interrupt count doesn't
   // increase.
@@ -689,8 +687,7 @@ TEST_F(DownloadItemTest, AutomaticResumption_Restart) {
 
   base::HistogramTester histogram_tester;
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_SERVER_NO_RANGE, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_SERVER_NO_RANGE, 1, std::nullopt);
   ASSERT_TRUE(observer.CheckAndResetDownloadUpdated());
 
   // Since the download is resumed automatically, the interrupt count doesn't
@@ -720,8 +717,7 @@ TEST_F(DownloadItemTest, AutomaticResumption_NeedsUserAction) {
   EXPECT_CALL(*download_file, Cancel());
   base::HistogramTester histogram_tester;
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 1, std::nullopt);
   ASSERT_TRUE(observer.CheckAndResetDownloadUpdated());
   // Should not try to auto-resume.
   ASSERT_EQ(1, observer.interrupt_count());
@@ -762,7 +758,7 @@ TEST_F(DownloadItemTest, AutomaticResumption_ContentLengthMismatch) {
   base::HistogramTester histogram_tester;
   item->DestinationObserverAsWeakPtr()->DestinationError(
       DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      std::nullopt);
   ASSERT_TRUE(observer.CheckAndResetDownloadUpdated());
   // Since the download is resumed automatically, the observer shouldn't notice
   // the interruption.
@@ -803,8 +799,7 @@ TEST_F(DownloadItemTest, UnresumableInterrupt) {
 
   // Complete download to trigger final rename.
   base::HistogramTester histogram_tester;
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
 
   task_environment_.RunUntilIdle();
   histogram_tester.ExpectBucketCount(
@@ -878,8 +873,7 @@ TEST_F(DownloadItemTest, AutomaticResumption_AttemptLimit) {
     // Use a continuable interrupt.
     EXPECT_CALL(*mock_download_file_ref, Cancel()).Times(0);
     item->DestinationObserverAsWeakPtr()->DestinationError(
-        DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1,
-        std::unique_ptr<crypto::SecureHash>());
+        DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1, std::nullopt);
 
     task_environment_.RunUntilIdle();
     ::testing::Mock::VerifyAndClearExpectations(mock_download_file_ref);
@@ -931,8 +925,7 @@ TEST_F(DownloadItemTest, FailedResumptionDoesntUpdateOriginState) {
           Property(&DownloadUrlParameters::offset, 1))));
   EXPECT_CALL(*download_file, Detach());
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1, std::nullopt);
   task_environment_.RunUntilIdle();
   EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
@@ -1002,8 +995,7 @@ TEST_F(DownloadItemTest, SucceededResumptionUpdatesOriginState) {
   EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_));
   EXPECT_CALL(*download_file, Detach());
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 0, std::nullopt);
   task_environment_.RunUntilIdle();
   EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
@@ -1059,8 +1051,7 @@ TEST_F(DownloadItemTest, ClearReceivedSliceIfEtagChanged) {
   EXPECT_EQ(10, item->GetReceivedBytes());
 
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 0, std::nullopt);
   EXPECT_EQ(kReceivedSlice, item->GetReceivedSlices());
 
   task_environment_.RunUntilIdle();
@@ -1099,7 +1090,7 @@ TEST_F(DownloadItemTest, KeepReceivedSliceIfNetworkError) {
 
   item->DestinationObserverAsWeakPtr()->DestinationError(
       DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 20 /* bytes_so_far */,
-      std::unique_ptr<crypto::SecureHash>());
+      std::nullopt);
   task_environment_.RunUntilIdle();
 
   // Simulate a socket error, and start the download.
@@ -1113,6 +1104,50 @@ TEST_F(DownloadItemTest, KeepReceivedSliceIfNetworkError) {
   EXPECT_EQ(20, item->GetReceivedBytes());
 
   CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+
+// When an interrupted download with non-contiguous received slices is resumed,
+// the resume offset is the start of the first hole, which is smaller than the
+// total number of received bytes. The hash state from the previous attempt
+// covers the total received bytes and therefore must not be propagated as the
+// hash of the prefix up to the resume offset.
+TEST_F(DownloadItemTest, ResumeWithNonContiguousSlicesClearsHashState) {
+  const DownloadItem::ReceivedSlices kReceivedSlices = {
+      DownloadItem::ReceivedSlice(0, 10), DownloadItem::ReceivedSlice(100, 50)};
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
+
+  item->DestinationObserverAsWeakPtr()->DestinationUpdate(60, 100,
+                                                          kReceivedSlices);
+  EXPECT_EQ(kReceivedSlices, item->GetReceivedSlices());
+  EXPECT_EQ(60, item->GetReceivedBytes());
+
+  int64_t captured_offset = -1;
+  bool captured_has_hash_state = true;
+  std::string captured_hash_of_partial_file = "unset";
+  EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_))
+      .WillOnce([&](DownloadUrlParameters* params) {
+        captured_offset = params->offset();
+        DownloadSaveInfo save_info = params->TakeSaveInfo();
+        captured_has_hash_state = save_info.hash_state.has_value();
+        captured_hash_of_partial_file = save_info.hash_of_partial_file;
+      });
+  EXPECT_CALL(*download_file, Detach());
+
+  crypto::hash::Hasher hash_state(crypto::hash::kSha256);
+  hash_state.Update(kTestData1);
+  item->DestinationObserverAsWeakPtr()->DestinationError(
+      DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH, 60,
+      std::move(hash_state));
+  task_environment_.RunUntilIdle();
+
+  EXPECT_EQ(10, captured_offset);
+  EXPECT_FALSE(captured_has_hash_state);
+  EXPECT_TRUE(captured_hash_of_partial_file.empty());
+  EXPECT_TRUE(item->GetHash().empty());
+
+  CleanupItem(item, nullptr, DownloadItem::IN_PROGRESS);
 }
 
 // Test that resumption uses the final URL in a URL chain when resuming.
@@ -1137,8 +1172,7 @@ TEST_F(DownloadItemTest, ResumeUsesFinalURL) {
                   &DownloadUrlParameters::url, GURL("http://example.com/c"))))
       .Times(1);
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 1, std::nullopt);
 
   // Test expectations verify that ResumeInterruptedDownload() is called (by way
   // of MockResumeInterruptedDownload) after the download is interrupted. But
@@ -1308,11 +1342,56 @@ TEST_F(DownloadItemTest, CallbackAfterRename) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
   ::testing::Mock::VerifyAndClearExpectations(download_file);
   mock_delegate()->VerifyAndClearExpectations();
+}
+
+TEST_F(DownloadItemTest, RenameToDifferentTargetPath) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  download::DownloadTargetCallback callback;
+  MockDownloadFile* download_file = CallDownloadItemStart(item, &callback);
+  base::FilePath final_path(
+      base::FilePath(kDummyTargetPath).AppendASCII("foo.bar"));
+  base::FilePath intermediate_path(final_path.InsertBeforeExtensionASCII("x"));
+  base::FilePath new_intermediate_path(
+      final_path.InsertBeforeExtensionASCII("y"));
+  auto task_runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  SetRenameExpectation(download_file, task_runner, new_intermediate_path,
+                       DOWNLOAD_INTERRUPT_REASON_NONE);
+
+  download::DownloadTargetInfo target_info;
+  target_info.target_path = final_path;
+  target_info.intermediate_path = intermediate_path;
+  std::move(callback).Run(std::move(target_info));
+  task_environment_.RunUntilIdle();
+  ::testing::Mock::VerifyAndClearExpectations(download_file);
+  mock_delegate()->VerifyAndClearExpectations();
+
+  EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(item, _))
+      .WillOnce(Return(true));
+  base::FilePath moved_final_path(
+      base::FilePath(kDummyTargetPath).AppendASCII("moved_foo.bar"));
+  EXPECT_CALL(*download_file, RenameAndAnnotate(final_path, _, _, _, _, _, _))
+      .WillOnce(WithArg<6>([&task_runner, &moved_final_path](
+                               DownloadFile::RenameCompletionCallback cb) {
+        task_runner->PostTask(
+            FROM_HERE,
+            base::BindOnce(std::move(cb), DOWNLOAD_INTERRUPT_REASON_NONE,
+                           moved_final_path));
+      }));
+
+  EXPECT_CALL(*download_file, FullPath())
+      .WillOnce(ReturnRefOfCopy(base::FilePath()));
+  EXPECT_CALL(*download_file, Detach());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
+  task_environment_.RunUntilIdle();
+  ::testing::Mock::VerifyAndClearExpectations(download_file);
+  mock_delegate()->VerifyAndClearExpectations();
+
+  EXPECT_EQ(moved_final_path, item->GetTargetFilePath());
+  EXPECT_EQ(moved_final_path, item->GetFullPath());
 }
 
 // Test that the delegate is invoked after the download file is renamed and the
@@ -1357,8 +1436,8 @@ TEST_F(DownloadItemTest, Interrupted) {
 
   // Confirm interrupt sets state properly.
   EXPECT_CALL(*download_file, Cancel());
-  item->DestinationObserverAsWeakPtr()->DestinationError(
-      reason, 0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationError(reason, 0,
+                                                         std::nullopt);
   task_environment_.RunUntilIdle();
   EXPECT_EQ(DownloadItem::INTERRUPTED, item->GetState());
   EXPECT_EQ(reason, item->GetLastReason());
@@ -1381,8 +1460,7 @@ TEST_F(DownloadItemTest, InterruptedBeforeIntermediateRename_Restart) {
   download::DownloadTargetCallback callback;
   MockDownloadFile* download_file = CallDownloadItemStart(item, &callback);
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0, std::nullopt);
   ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
   base::FilePath final_path(
@@ -1425,8 +1503,7 @@ TEST_F(DownloadItemTest, InterruptedBeforeIntermediateRename_Continue) {
   // Write some data and interrupt with NETWORK_FAILED. The download shouldn't
   // transition to INTERRUPTED until the destination callback has been invoked.
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED, 1,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED, 1, std::nullopt);
   ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
   base::FilePath final_path(
@@ -1467,8 +1544,7 @@ TEST_F(DownloadItemTest, InterruptedBeforeIntermediateRename_Failed) {
   download::DownloadTargetCallback callback;
   MockDownloadFile* download_file = CallDownloadItemStart(item, &callback);
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED, 0, std::nullopt);
   ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
   base::FilePath final_path(
@@ -1633,9 +1709,8 @@ TEST_F(DownloadItemTest, DestinationError_NoRestartRequired) {
   EXPECT_EQ(DOWNLOAD_INTERRUPT_REASON_NONE, item->GetLastReason());
   EXPECT_FALSE(observer.CheckAndResetDownloadUpdated());
 
-  std::unique_ptr<crypto::SecureHash> hash(
-      crypto::SecureHash::Create(crypto::SecureHash::SHA256));
-  hash->Update(kTestData1);
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  hash.Update(kTestData1);
 
   EXPECT_CALL(*download_file, Detach());
   as_observer->DestinationError(DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED, 1,
@@ -1666,9 +1741,8 @@ TEST_F(DownloadItemTest, DestinationError_RestartRequired) {
   EXPECT_EQ(DOWNLOAD_INTERRUPT_REASON_NONE, item->GetLastReason());
   EXPECT_FALSE(observer.CheckAndResetDownloadUpdated());
 
-  std::unique_ptr<crypto::SecureHash> hash(
-      crypto::SecureHash::Create(crypto::SecureHash::SHA256));
-  hash->Update(kTestData1);
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  hash.Update(kTestData1);
 
   EXPECT_CALL(*download_file, Cancel());
   as_observer->DestinationError(DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 1,
@@ -1706,9 +1780,8 @@ TEST_F(DownloadItemTest, DestinationCompleted) {
   EXPECT_EQ("", item->GetHash());
   EXPECT_FALSE(item->AllDataSaved());
 
-  std::unique_ptr<crypto::SecureHash> hash(
-      crypto::SecureHash::Create(crypto::SecureHash::SHA256));
-  hash->Update(kTestData1);
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  hash.Update(kTestData1);
 
   EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(_, _));
   as_observer->DestinationCompleted(10, std::move(hash));
@@ -1755,8 +1828,7 @@ TEST_F(DownloadItemTest, EnabledActionsForNormalDownload) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
 
   ASSERT_EQ(DownloadItem::COMPLETE, item->GetState());
@@ -1794,8 +1866,7 @@ TEST_F(DownloadItemTest, EnabledActionsForTemporaryDownload) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
 
   ASSERT_EQ(DownloadItem::COMPLETE, item->GetState());
@@ -1810,8 +1881,7 @@ TEST_F(DownloadItemTest, EnabledActionsForInterruptedDownload) {
 
   EXPECT_CALL(*download_file, Cancel());
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_FAILED, 0, std::nullopt);
   task_environment_.RunUntilIdle();
 
   ASSERT_EQ(DownloadItem::INTERRUPTED, item->GetState());
@@ -1847,8 +1917,7 @@ TEST_F(DownloadItemTest, CompleteDelegate_ReturnTrue) {
   // Drive the delegate interaction.
   EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(item, _))
       .WillOnce(Return(true));
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
   EXPECT_FALSE(item->IsDangerous());
 
@@ -1886,8 +1955,7 @@ TEST_F(DownloadItemTest, CompleteDelegate_BlockOnce) {
   EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(item, _))
       .WillOnce(DoAll(MoveArg<1>(&delegate_callback), Return(false)))
       .WillOnce(Return(true));
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   ASSERT_TRUE(delegate_callback);
   EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
   std::move(delegate_callback).Run();
@@ -1929,8 +1997,7 @@ TEST_F(DownloadItemTest, CompleteDelegate_SetDanger) {
   EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(item, _))
       .WillOnce(DoAll(MoveArg<1>(&delegate_callback), Return(false)))
       .WillOnce(Return(true));
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   ASSERT_TRUE(delegate_callback);
   EXPECT_FALSE(item->IsDangerous());
   item->OnContentCheckCompleted(DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE,
@@ -1982,8 +2049,7 @@ TEST_F(DownloadItemTest, CompleteDelegate_BlockTwice) {
       .WillOnce(DoAll(MoveArg<1>(&delegate_callback), Return(false)))
       .WillOnce(DoAll(MoveArg<1>(&delegate_callback), Return(false)))
       .WillOnce(Return(true));
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   ASSERT_TRUE(delegate_callback);
   EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
   std::move(delegate_callback).Run();
@@ -2015,6 +2081,36 @@ TEST_F(DownloadItemTest, CompleteDelegate_BlockTwice) {
   EXPECT_EQ(DownloadItem::COMPLETE, item->GetState());
 }
 
+// The default DownloadItemImplDelegate (used when no embedder-level delegate
+// is attached, e.g. by InProgressDownloadManager) must defer completion of a
+// download whose content check is still pending so the file is not renamed to
+// its final path before the check resolves.
+TEST_F(DownloadItemTest,
+       DefaultDelegateDefersCompletionForPendingContentCheck) {
+  DownloadItemImpl* item = CreateDownloadItem();
+  MockDownloadFile* download_file =
+      DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_MAYBE_DANGEROUS_CONTENT);
+  EXPECT_FALSE(item->IsDangerous());
+  EXPECT_EQ(DOWNLOAD_DANGER_TYPE_MAYBE_DANGEROUS_CONTENT,
+            item->GetDangerType());
+
+  EXPECT_CALL(*mock_delegate(), ShouldCompleteDownload_(item, _))
+      .WillRepeatedly([&](DownloadItemImpl* download, base::OnceClosure& cb) {
+        return mock_delegate()
+            ->DownloadItemImplDelegate::ShouldCompleteDownload(download,
+                                                               std::move(cb));
+      });
+  EXPECT_CALL(*download_file, RenameAndAnnotate(_, _, _, _, _, _, _)).Times(0);
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
+  ASSERT_TRUE(base::test::RunUntil([&]() { return item->AllDataSaved(); }));
+
+  EXPECT_TRUE(item->AllDataSaved());
+  EXPECT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
+  EXPECT_EQ(DOWNLOAD_DANGER_TYPE_MAYBE_DANGEROUS_CONTENT,
+            item->GetDangerType());
+  CleanupItem(item, download_file, DownloadItem::IN_PROGRESS);
+}
+
 TEST_F(DownloadItemTest, CopyDownload) {
   DownloadItemImpl* item = CreateDownloadItem();
   MockDownloadFile* download_file =
@@ -2024,7 +2120,7 @@ TEST_F(DownloadItemTest, CopyDownload) {
   base::FilePath returned_path;
   EXPECT_CALL(*download_file, FullPath()).WillOnce(ReturnRefOfCopy(full_path));
   base::WeakPtrFactory<DownloadItemTest> weak_ptr_factory(this);
-  item->OnAllDataSaved(0, std::unique_ptr<crypto::SecureHash>());
+  item->OnAllDataSaved(0, std::nullopt);
   item->CopyDownload(base::BindOnce(&DownloadItemTest::OnDownloadFileAcquired,
                                     weak_ptr_factory.GetWeakPtr(),
                                     base::Unretained(&returned_path)));
@@ -2056,8 +2152,7 @@ TEST_F(DownloadItemTest, AnnotationWithEmptyURLInIncognito) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
 
   // Incognito case
@@ -2080,8 +2175,7 @@ TEST_F(DownloadItemTest, AnnotationWithEmptyURLInIncognito) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
 }
 
@@ -2105,8 +2199,7 @@ TEST_F(DownloadItemTest, AnnotationWithRequestInitiator) {
   EXPECT_CALL(*download_file, FullPath())
       .WillOnce(ReturnRefOfCopy(base::FilePath()));
   EXPECT_CALL(*download_file, Detach());
-  item->DestinationObserverAsWeakPtr()->DestinationCompleted(
-      0, std::unique_ptr<crypto::SecureHash>());
+  item->DestinationObserverAsWeakPtr()->DestinationCompleted(0, std::nullopt);
   task_environment_.RunUntilIdle();
 }
 
@@ -2200,8 +2293,7 @@ void DestinationErrorInvoker(
             << DownloadInterruptReasonToString(reason)
             << ", bytes_so_far:" << bytes_so_far << ") observer:" << !!observer;
   if (observer)
-    observer->DestinationError(reason, bytes_so_far,
-                               std::unique_ptr<crypto::SecureHash>());
+    observer->DestinationError(reason, bytes_so_far, std::nullopt);
 }
 
 void DestinationCompletedInvoker(
@@ -2210,8 +2302,7 @@ void DestinationCompletedInvoker(
   DVLOG(20) << "DestinationComplete(total_bytes:" << total_bytes
             << ") observer:" << !!observer;
   if (observer)
-    observer->DestinationCompleted(total_bytes,
-                                   std::unique_ptr<crypto::SecureHash>());
+    observer->DestinationCompleted(total_bytes, std::nullopt);
 }
 
 // Given a set of observations (via the range |begin|..|end|), constructs a list
@@ -2526,9 +2617,8 @@ TEST_F(DownloadItemTest, ResumptionClampingClearsHashState) {
       DoIntermediateRename(item, DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS);
   ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
 
-  std::unique_ptr<crypto::SecureHash> hash_state =
-      crypto::SecureHash::Create(crypto::SecureHash::SHA256);
-  hash_state->Update(kHashOfTestData1);
+  crypto::hash::Hasher hash_state(crypto::hash::kSha256);
+  hash_state.Update(kHashOfTestData1);
 
   // 2. Resume the download.
   // We expect ResumeInterruptedDownload to be called on the delegate.
@@ -2540,8 +2630,7 @@ TEST_F(DownloadItemTest, ResumptionClampingClearsHashState) {
   EXPECT_CALL(*mock_delegate(), MockResumeInterruptedDownload(_))
       .WillOnce([&](DownloadUrlParameters* params) {
         captured_offset = params->offset();
-        captured_has_hash_state =
-            (params->TakeSaveInfo().hash_state != nullptr);
+        captured_has_hash_state = params->TakeSaveInfo().hash_state.has_value();
         run_loop.Quit();
       });
 
@@ -2579,7 +2668,7 @@ TEST_F(DownloadItemTest, DataUrlNotTruncatedWhileInProgress) {
 
 TEST_F(DownloadItemTest, TruncateDataUrlAfterComplete) {
   std::string large_data_url = "data:text/plain,";
-  large_data_url.append(2000, 'a');
+  large_data_url.append(70000, 'a');
   create_info()->url_chain.clear();
   create_info()->url_chain.emplace_back(large_data_url);
 
@@ -2589,17 +2678,19 @@ TEST_F(DownloadItemTest, TruncateDataUrlAfterComplete) {
 
   ASSERT_EQ(DownloadItem::IN_PROGRESS, item->GetState());
   EXPECT_EQ(large_data_url, item->GetURL().spec());
+  EXPECT_FALSE(item->IsUrlTruncated());
 
   DoDestinationComplete(item, download_file);
 
   EXPECT_EQ(DownloadItem::COMPLETE, item->GetState());
-  EXPECT_EQ(1024u, item->GetURL().spec().length());
-  EXPECT_EQ(large_data_url.substr(0, 1024), item->GetURL().spec());
+  EXPECT_EQ(8192u, item->GetURL().spec().length());
+  EXPECT_EQ(large_data_url.substr(0, 8192), item->GetURL().spec());
+  EXPECT_TRUE(item->IsUrlTruncated());
 }
 
 TEST_F(DownloadItemTest, TruncateDataUrlAfterCancel) {
   std::string large_data_url = "data:text/plain,";
-  large_data_url.append(2000, 'a');
+  large_data_url.append(70000, 'a');
   create_info()->url_chain.clear();
   create_info()->url_chain.emplace_back(large_data_url);
 
@@ -2609,17 +2700,19 @@ TEST_F(DownloadItemTest, TruncateDataUrlAfterCancel) {
       CallDownloadItemStart(item, &target_callback);
 
   EXPECT_CALL(*download_file, Cancel());
+  EXPECT_FALSE(item->IsUrlTruncated());
 
   item->Cancel(true);
 
   EXPECT_EQ(DownloadItem::CANCELLED, item->GetState());
-  EXPECT_EQ(1024u, item->GetURL().spec().length());
-  EXPECT_EQ(large_data_url.substr(0, 1024), item->GetURL().spec());
+  EXPECT_EQ(8192u, item->GetURL().spec().length());
+  EXPECT_EQ(large_data_url.substr(0, 8192), item->GetURL().spec());
+  EXPECT_TRUE(item->IsUrlTruncated());
 }
 
 TEST_F(DownloadItemTest, TruncateBase64DataUrlToValidUrl) {
   std::string large_data_url = "data:text/plain;base64,";
-  large_data_url.append(2000, 'a');
+  large_data_url.append(70000, 'a');
   create_info()->url_chain.clear();
   create_info()->url_chain.emplace_back(large_data_url);
 
@@ -2633,9 +2726,9 @@ TEST_F(DownloadItemTest, TruncateBase64DataUrlToValidUrl) {
   DoDestinationComplete(item, download_file);
 
   std::string valid_base64_truncated_url = "data:text/plain;base64,";
-  // The base64 string can be at most 1001(1024-23) characters, but needs to be
+  // The base64 string can be at most 8169(8192-23) characters, but needs to be
   // a multiple of 4.
-  valid_base64_truncated_url.append(1000, 'a');
+  valid_base64_truncated_url.append(8168, 'a');
   EXPECT_EQ(DownloadItem::COMPLETE, item->GetState());
   EXPECT_EQ(valid_base64_truncated_url.length(), item->GetURL().spec().length());
   EXPECT_EQ(valid_base64_truncated_url, item->GetURL().spec());
@@ -2655,6 +2748,7 @@ TEST_F(DownloadItemTest, SmallDataUrlNotTruncatedAfterComplete) {
 
   EXPECT_EQ(DownloadItem::COMPLETE, item->GetState());
   EXPECT_EQ(small_data_url, item->GetURL().spec());
+  EXPECT_FALSE(item->IsUrlTruncated());
 }
 
 TEST_F(DownloadItemTest, LargeHttpUrlNotTruncatedAfterComplete) {
@@ -2671,6 +2765,7 @@ TEST_F(DownloadItemTest, LargeHttpUrlNotTruncatedAfterComplete) {
 
   EXPECT_EQ(DownloadItem::COMPLETE, item->GetState());
   EXPECT_EQ(large_http_url, item->GetURL().spec());
+  EXPECT_FALSE(item->IsUrlTruncated());
 }
 
 // On resume of a network-fetched download, the params handed to the delegate
@@ -2699,8 +2794,7 @@ TEST_F(DownloadItemTest, ResumeOfNetworkFetchedDownloadSkipsServiceWorker) {
       .WillRepeatedly(ReturnRefOfCopy(base::FilePath()));
   // FILE_TRANSIENT_ERROR is a continuable interrupt — preserves the offset.
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100, std::nullopt);
   run_loop.Run();
 
   EXPECT_TRUE(captured_skip_sw);
@@ -2735,8 +2829,7 @@ TEST_F(DownloadItemTest, ResumeOfSWFetchedDownloadRestartsAndKeepsSW) {
   EXPECT_CALL(*download_file, FullPath())
       .WillRepeatedly(ReturnRefOfCopy(base::FilePath()));
   item->DestinationObserverAsWeakPtr()->DestinationError(
-      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100,
-      std::unique_ptr<crypto::SecureHash>());
+      DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR, 100, std::nullopt);
   run_loop.Run();
 
   // Restart cleared the offset; SW interception remains enabled so the SW

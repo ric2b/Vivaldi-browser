@@ -411,13 +411,21 @@ MaybeError VulkanInstance::Initialize(const InstanceBase* instance, ICD icd) {
 
     VulkanGlobalKnobs usedGlobalKnobs = {};
     DAWN_TRY_ASSIGN(usedGlobalKnobs, CreateVkInstance(instance));
-    *static_cast<VulkanGlobalKnobs*>(&mGlobalInfo) = usedGlobalKnobs;
 
     DAWN_TRY(mFunctions.LoadInstanceProcs(mInstance, mGlobalInfo));
 
     if (usedGlobalKnobs.HasExt(InstanceExt::DebugUtils)) {
-        DAWN_TRY(RegisterDebugUtils());
+        // Workaround for buggy drivers/loaders (e.g. Adreno 610/619 on Android) that advertise
+        // VK_EXT_debug_utils in vkEnumerateInstanceExtensionProperties but return nullptr for
+        // some entrypoints in vkGetInstanceProcAddr.
+        if (mFunctions.TryLoadEXTDebugUtils(mInstance)) {
+            DAWN_TRY(RegisterDebugUtils());
+        } else {
+            usedGlobalKnobs.extensions.set(InstanceExt::DebugUtils, false);
+        }
     }
+
+    *static_cast<VulkanGlobalKnobs*>(&mGlobalInfo) = usedGlobalKnobs;
 
     DAWN_TRY_ASSIGN(mVkPhysicalDevices, GatherPhysicalDevices(mInstance, mFunctions));
 
@@ -595,12 +603,10 @@ std::vector<Ref<PhysicalDeviceBase>> Backend::DiscoverPhysicalDevices(
             if (!mVulkanInstancesCreated[icd]) {
                 mVulkanInstancesCreated.set(icd);
 
-                [[maybe_unused]] bool hadError =
-                    instance->ConsumedErrorAndWarnOnce([&]() -> MaybeError {
-                        DAWN_TRY_ASSIGN(mVulkanInstances[icd],
-                                        VulkanInstance::Create(instance, icd));
-                        return {};
-                    }());
+                std::ignore = instance->ConsumedErrorAndWarnOnce([&]() -> MaybeError {
+                    DAWN_TRY_ASSIGN(mVulkanInstances[icd], VulkanInstance::Create(instance, icd));
+                    return {};
+                }());
             }
 
             if (mVulkanInstances[icd] == nullptr) {
@@ -611,8 +617,8 @@ std::vector<Ref<PhysicalDeviceBase>> Backend::DiscoverPhysicalDevices(
             const std::vector<VkPhysicalDevice>& vkPhysicalDevices =
                 mVulkanInstances[icd]->GetVkPhysicalDevices();
             for (VkPhysicalDevice vkPhysicalDevice : vkPhysicalDevices) {
-                Ref<PhysicalDevice> physicalDevice =
-                    AcquireRef(new PhysicalDevice(mVulkanInstances[icd].Get(), vkPhysicalDevice));
+                Ref<PhysicalDevice> physicalDevice = AcquireRef(
+                    new PhysicalDevice(instance, mVulkanInstances[icd].Get(), vkPhysicalDevice));
                 if (instance->ConsumedErrorAndWarnOnce(physicalDevice->Initialize())) {
                     continue;
                 }

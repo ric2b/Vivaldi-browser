@@ -42,7 +42,7 @@ class ChromeBrowserMainPartsWin : public ChromeBrowserMainParts {
   void ToolkitInitialized() override;
   void PreCreateMainMessageLoop() override;
   int PreCreateThreads() override;
-  void PostCreateThreads() override;
+  int PostCreateThreads() override;
   void PostMainMessageLoopRun() override;
 
   // ChromeBrowserMainParts overrides.
@@ -78,11 +78,6 @@ class ChromeBrowserMainPartsWin : public ChromeBrowserMainParts {
   // updates. Removes URL args, unnecessary switches, and the program name.
   static base::CommandLine GetRestartCommandLine(
       const base::CommandLine& command_line);
-
-  // Check if running elevated, and attempt to automatically de-elevate. Returns
-  // an exit code if browser should exit due to a restart, or std::nullopt if
-  // startup should continue.
-  std::optional<int> MaybeAutoDeElevate();
 
  private:
   void OnModuleEvent(const ModuleWatcher::ModuleEvent& event);

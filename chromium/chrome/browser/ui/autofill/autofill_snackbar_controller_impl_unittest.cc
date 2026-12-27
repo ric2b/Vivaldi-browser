@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "base/memory/raw_ptr.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/scoped_feature_list.h"
@@ -42,6 +43,12 @@ class AutofillSnackbarControllerImplTest
         mock_payment_method_controller_.AsWeakPtr(),
         mock_at_memory_controller_.AsWeakPtr(),
         std::make_unique<NiceMock<MockManualFillingView>>());
+  }
+
+  void TearDown() override {
+    delete controller_;
+    controller_ = nullptr;
+    ChromeRenderViewHostTestHarness::TearDown();
   }
 
   AutofillSnackbarControllerImpl* controller() {
@@ -97,12 +104,14 @@ TEST_F(AutofillSnackbarControllerImplTest,
   histogram_tester.ExpectUniqueSample(
       "Autofill.Snackbar.VirtualCard.ActionClicked", 1, 0);
 
-  // Attempt to show another dialog without dismissing the previous one.
+  // Attempt to show another dialog without explicitly dismissing the previous
+  // one.
   controller()->Show(AutofillSnackbarType::kVirtualCard, base::DoNothing());
 
-  // Verify that the count for both Shown is not incremented.
+  // Rapid replacement dismisses the previous snackbar and shows the new one,
+  // incrementing the Shown count to 2.
   histogram_tester.ExpectUniqueSample("Autofill.Snackbar.VirtualCard.Shown", 1,
-                                      1);
+                                      2);
 }
 
 TEST_F(AutofillSnackbarControllerImplTest, Metrics_ShowMandatoryReauth) {
@@ -197,27 +206,9 @@ TEST_F(AutofillSnackbarControllerImplTest, Metrics_Bnpl) {
 }
 
 TEST_F(AutofillSnackbarControllerImplTest,
-       SaveCardSuccessMessageAndActionButtonText_WalletBrandingDisabled) {
+       SaveCardSuccessMessageAndActionButtonText_WalletBrandingV2Disabled) {
   base::test::ScopedFeatureList features;
-  features.InitAndDisableFeature(features::kAutofillEnableWalletBranding);
-
-  controller()->Show(AutofillSnackbarType::kSaveCardSuccess, base::DoNothing());
-
-  EXPECT_EQ(controller()->GetMessageText(),
-            l10n_util::GetStringUTF16(
-                IDS_AUTOFILL_SAVE_CARD_CONFIRMATION_SUCCESS_DESCRIPTION_TEXT));
-  EXPECT_EQ(
-      controller()->GetActionButtonText(),
-      l10n_util::GetStringUTF16(
-          IDS_AUTOFILL_SAVE_CARD_AND_VIRTUAL_CARD_ENROLL_CONFIRMATION_BUTTON_TEXT));
-}
-
-TEST_F(AutofillSnackbarControllerImplTest,
-       SaveCardSuccessMessageAndActionButtonText_WalletBrandingEnabled) {
-  base::test::ScopedFeatureList features;
-  features.InitWithFeatures(
-      /*enabled_features=*/{features::kAutofillEnableWalletBranding},
-      /*disabled_features=*/{features::kAutofillEnableWalletBrandingV2});
+  features.InitAndDisableFeature(features::kAutofillEnableWalletBrandingV2);
 
   controller()->Show(AutofillSnackbarType::kSaveCardSuccess, base::DoNothing());
 
@@ -233,11 +224,8 @@ TEST_F(AutofillSnackbarControllerImplTest,
 
 TEST_F(AutofillSnackbarControllerImplTest,
        SaveCardSuccessMessageAndActionButtonText) {
-  base::test::ScopedFeatureList features;
-    features.InitWithFeatures(
-        /*enabled_features=*/{features::kAutofillEnableWalletBranding,
-                              features::kAutofillEnableWalletBrandingV2},
-        /*disabled_features=*/{});
+  base::test::ScopedFeatureList features(
+      features::kAutofillEnableWalletBrandingV2);
 
   controller()->Show(AutofillSnackbarType::kSaveCardSuccess, base::DoNothing());
 
@@ -290,26 +278,7 @@ TEST_F(AutofillSnackbarControllerImplTest, Metrics_SaveServerIbanSuccess) {
 }
 
 TEST_F(AutofillSnackbarControllerImplTest,
-       SaveServerIbanSuccessMessageAndActionButtonText_WalletBrandingDisabled) {
-  base::test::ScopedFeatureList features;
-  features.InitAndDisableFeature(features::kAutofillEnableWalletBranding);
-
-  controller()->Show(AutofillSnackbarType::kSaveServerIbanSuccess,
-                     base::DoNothing());
-
-  EXPECT_EQ(controller()->GetMessageText(),
-            l10n_util::GetStringUTF16(
-                IDS_AUTOFILL_SAVE_SERVER_IBAN_SUCCESS_SNACKBAR_MESSAGE_TEXT));
-  EXPECT_EQ(controller()->GetActionButtonText(),
-            l10n_util::GetStringUTF16(
-                IDS_AUTOFILL_SAVE_SERVER_IBAN_SUCCESS_SNACKBAR_BUTTON_TEXT));
-}
-
-TEST_F(AutofillSnackbarControllerImplTest,
        SaveServerIbanSuccessMessageAndActionButtonText) {
-  base::test::ScopedFeatureList features(
-      features::kAutofillEnableWalletBranding);
-
   controller()->Show(AutofillSnackbarType::kSaveServerIbanSuccess,
                      base::DoNothing());
 
@@ -414,6 +383,220 @@ TEST_F(AutofillSnackbarControllerImplTest,
   EXPECT_EQ(controller()->GetActionButtonText(),
             l10n_util::GetStringUTF16(
                 IDS_AUTOFILL_VIRTUAL_CARD_NUMBER_SNACKBAR_ACTION_TEXT));
+}
+
+TEST_F(AutofillSnackbarControllerImplTest, GetSnackbarType_VirtualCard) {
+  controller()->Show(AutofillSnackbarType::kVirtualCard, base::DoNothing());
+
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kVirtualCard);
+}
+
+TEST_F(AutofillSnackbarControllerImplTest, Metrics_AutofillAiSuppressionUndo) {
+  base::HistogramTester histogram_tester;
+  controller()->Show(AutofillSnackbarType::kAutofillAiSuppressionUndo,
+                     base::DoNothing());
+  // Verify that the count for Shown is incremented and ActionClicked hasn't
+  // changed. This also verifies GetSnackbarTypeForLogging() returns
+  // "AutofillAiSuppressionUndo".
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.Snackbar.AutofillAiSuppressionUndo.Shown", true, 1);
+  histogram_tester.ExpectTotalCount(
+      "Autofill.Snackbar.AutofillAiSuppressionUndo.ActionClicked", 0);
+  controller()->OnDismissed();
+
+  base::MockCallback<base::OnceClosure> on_action_clicked_callback;
+  controller()->Show(AutofillSnackbarType::kAutofillAiSuppressionUndo,
+                     on_action_clicked_callback.Get());
+  EXPECT_CALL(on_action_clicked_callback, Run);
+  controller()->OnActionClicked();
+
+  // Verify that the count for both Shown and ActionClicked is incremented.
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.Snackbar.AutofillAiSuppressionUndo.Shown", true, 2);
+  histogram_tester.ExpectUniqueSample(
+      "Autofill.Snackbar.AutofillAiSuppressionUndo.ActionClicked", true, 1);
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       AutofillAiSuppressionUndoMessageAndActionButtonText) {
+  controller()->Show(AutofillSnackbarType::kAutofillAiSuppressionUndo,
+                     base::DoNothing());
+
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kAutofillAiSuppressionUndo);
+  EXPECT_EQ(controller()->GetMessageText(),
+            l10n_util::GetStringUTF16(
+                IDS_AUTOFILL_AI_SUPPRESSION_UNDO_SNACKBAR_MESSAGE));
+  EXPECT_EQ(controller()->GetActionButtonText(),
+            l10n_util::GetStringUTF16(
+                IDS_AUTOFILL_AI_SUPPRESSION_UNDO_SNACKBAR_ACTION));
+  controller()->OnDismissed();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       Dismiss_PublicApiClosesActiveSnackbar) {
+  base::MockCallback<base::OnceClosure> on_dismiss_callback;
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kSaveCardSuccess,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::DoNothing(), on_dismiss_callback.Get());
+
+  EXPECT_CALL(on_dismiss_callback, Run);
+  controller()->Dismiss();
+
+  // Subsequent call to Dismiss when no snackbar is active should be a safe
+  // no-op.
+  controller()->Dismiss();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       ShowWithDurationAndCallback_RapidReplacement) {
+  base::MockCallback<base::OnceClosure> first_dismiss_callback;
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::DoNothing(), first_dismiss_callback.Get());
+
+  // Rapidly showing a second snackbar should trigger dismissal of the first.
+  EXPECT_CALL(first_dismiss_callback, Run);
+
+  base::MockCallback<base::OnceClosure> second_dismiss_callback;
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kSaveCardSuccess,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::DoNothing(), second_dismiss_callback.Get());
+
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kSaveCardSuccess);
+
+  EXPECT_CALL(second_dismiss_callback, Run);
+  controller()->Dismiss();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       OnActionClicked_ReentrantDismissDoesNotCrash) {
+  base::MockCallback<base::OnceClosure> dismiss_callback;
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::BindLambdaForTesting([&]() { controller()->Dismiss(); }),
+      dismiss_callback.Get());
+
+  EXPECT_CALL(dismiss_callback, Run);
+  controller()->OnActionClicked();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       OnActionClicked_ReentrantShowDoesNotCorruptState) {
+  base::MockCallback<base::OnceClosure> first_dismiss_callback;
+  base::MockCallback<base::OnceClosure> second_dismiss_callback;
+
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::BindLambdaForTesting([&]() {
+        controller()->ShowWithDurationAndCallback(
+            AutofillSnackbarType::kSaveCardSuccess,
+            AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+            base::DoNothing(), second_dismiss_callback.Get());
+      }),
+      first_dismiss_callback.Get());
+
+  EXPECT_CALL(first_dismiss_callback, Run);
+  controller()->OnActionClicked();
+
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kSaveCardSuccess);
+
+  EXPECT_CALL(second_dismiss_callback, Run);
+  controller()->Dismiss();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest, OnDismissed_ReentrancyGuard) {
+  base::MockCallback<base::OnceClosure> second_dismiss_callback;
+
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::DoNothing(), base::BindLambdaForTesting([&]() {
+        controller()->ShowWithDurationAndCallback(
+            AutofillSnackbarType::kSaveCardSuccess,
+            AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+            base::DoNothing(), second_dismiss_callback.Get());
+      }));
+
+  controller()->OnDismissed();
+
+  // The second dismiss callback must be preserved and not cleared by the outer
+  // OnDismissed.
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kSaveCardSuccess);
+  EXPECT_CALL(second_dismiss_callback, Run);
+  controller()->Dismiss();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       Destructor_ClearsCallbacksBeforeDismiss) {
+  base::MockCallback<base::OnceClosure> dismiss_callback;
+  base::MockCallback<base::OnceClosure> action_callback;
+  auto local_controller =
+      std::make_unique<AutofillSnackbarControllerImpl>(web_contents());
+  local_controller->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      action_callback.Get(), dismiss_callback.Get());
+
+  // Destroying the controller must suppress dismiss and action callbacks.
+  EXPECT_CALL(dismiss_callback, Run).Times(0);
+  EXPECT_CALL(action_callback, Run).Times(0);
+  local_controller.reset();
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       ShowPaymentsSnackbar_ReplacesActiveSnackbarWithoutCrash) {
+  controller()->Show(AutofillSnackbarType::kVirtualCard, base::DoNothing());
+
+  CreditCard bnpl_card;
+  bnpl_card.set_is_bnpl_card(true);
+  bnpl_card.SetNickname(u"Affirm");
+  controller()->ShowPaymentsSnackbar(AutofillSnackbarType::kBnpl, bnpl_card,
+                                     base::DoNothing());
+
+  EXPECT_EQ(controller()->GetSnackbarType(), AutofillSnackbarType::kBnpl);
+  EXPECT_FALSE(controller()->GetMessageText().empty());
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       Dismiss_ReentrantShowHandledCleanly) {
+  base::MockCallback<base::OnceClosure> c_dismiss_callback;
+  controller()->ShowWithDurationAndCallback(
+      AutofillSnackbarType::kVirtualCard,
+      AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+      base::DoNothing(), base::BindLambdaForTesting([&]() {
+        controller()->ShowWithDurationAndCallback(
+            AutofillSnackbarType::kMandatoryReauth,
+            AutofillSnackbarControllerImpl::kDefaultSnackbarDuration,
+            base::DoNothing(), c_dismiss_callback.Get());
+      }));
+
+  // Replacing with SaveCardSuccess should dismiss VirtualCard, which triggers
+  // MandatoryReauth re-entrantly, which is also dismissed before
+  // SaveCardSuccess becomes active.
+  EXPECT_CALL(c_dismiss_callback, Run);
+  controller()->Show(AutofillSnackbarType::kSaveCardSuccess, base::DoNothing());
+  EXPECT_EQ(controller()->GetSnackbarType(),
+            AutofillSnackbarType::kSaveCardSuccess);
+}
+
+TEST_F(AutofillSnackbarControllerImplTest,
+       OnActionClicked_CallbackDestroysControllerDoesNotCrash) {
+  auto local_controller =
+      std::make_unique<AutofillSnackbarControllerImpl>(web_contents());
+  local_controller->Show(
+      AutofillSnackbarType::kVirtualCard,
+      base::BindLambdaForTesting([&]() { local_controller.reset(); }));
+  local_controller->OnActionClicked();
 }
 
 }  // namespace autofill

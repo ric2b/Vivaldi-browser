@@ -27,10 +27,12 @@ cipd_pick_list = [
   "buildtools/mac-format",
   "buildtools/mac_arm64-format",
   "buildtools/linux64-format",
+  "third_party/llvm-libclang",
   "third_party/test_fonts/test_fonts",
   "third_party/siso/cipd",
   "third_party/gperf/cipd",
   "buildtools/third_party/mold/cipd",
+  "third_party/chromium-bidi/node_modules",
   # Dawn module
   "tools/golang/linux-amd64",
   "tools/golang/linux-arm64",
@@ -38,6 +40,11 @@ cipd_pick_list = [
   "tools/golang/mac-arm64",
   "tools/golang/windows-amd64",
   "tools/golang/windows-arm64",
+  # truetype
+  "third_party/typescript/linux-amd64/src",
+  "third_party/typescript/mac-amd64/src",
+  "third_party/typescript/mac-arm64/src",
+  "third_party/typescript/windows-amd64/src",
   ]
 
 exclude_cipd = [
@@ -88,8 +95,9 @@ excluded_modules = [
   "third_party/aria-practices/src",
   "third_party/fadec/src",
   "third_party/disarm/src",
-  "third_party/pipewire/src",
-  ]
+  "third_party/ds_store/src",
+  "third_party/mac_alias/src",
+]
 
 include_recursive_deps = [
   "third_party/devtools-frontend/src",

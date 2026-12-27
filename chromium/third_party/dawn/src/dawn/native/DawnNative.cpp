@@ -119,7 +119,7 @@ WGPUDevice Adapter::CreateDevice(const WGPUDeviceDescriptor* deviceDescriptor) {
 }
 
 void Adapter::ResetInternalDeviceForTesting() {
-    [[maybe_unused]] bool hadError = mImpl->GetInstance()->ConsumedError(
+    std::ignore = mImpl->GetInstance()->ConsumedError(
         mImpl->GetPhysicalDevice()->ResetInternalDeviceForTesting());
 }
 
@@ -130,11 +130,11 @@ DawnInstanceDescriptor::DawnInstanceDescriptor() {
 }
 
 bool DawnInstanceDescriptor::operator==(const DawnInstanceDescriptor& rhs) const {
-    return (nextInChain == rhs.nextInChain) &&
-           std::tie(additionalRuntimeSearchPathsCount, additionalRuntimeSearchPaths, platform,
-                    backendValidationLevel, beginCaptureOnStartup) ==
-               std::tie(rhs.additionalRuntimeSearchPathsCount, rhs.additionalRuntimeSearchPaths,
-                        rhs.platform, rhs.backendValidationLevel, rhs.beginCaptureOnStartup);
+    return nextInChain == rhs.nextInChain &&
+           additionalRuntimeSearchPaths.size() == rhs.additionalRuntimeSearchPaths.size() &&
+           additionalRuntimeSearchPaths.data() == rhs.additionalRuntimeSearchPaths.data() &&
+           platform == rhs.platform && backendValidationLevel == rhs.backendValidationLevel &&
+           beginCaptureOnStartup == rhs.beginCaptureOnStartup;
 }
 
 // Instance
@@ -273,11 +273,11 @@ std::vector<const ToggleInfo*> AllToggleInfos() {
 }
 
 const FeatureInfo* GetFeatureInfo(wgpu::FeatureName feature) {
-    Feature f = FromAPI(feature);
+    Feature f = FromCppAPI(feature);
     if (f == Feature::InvalidEnum) {
         return nullptr;
     }
-    return &kFeatureNameAndInfoList[FromAPI(feature)];
+    return &kFeatureNameAndInfoList[FromCppAPI(feature)];
 }
 
 void MemoryDump::AddOwnerGUID(const char* name, uint64_t ownerGUID) {

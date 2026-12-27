@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_UI_TABS_GLIC_TAB_SUB_MENU_MODEL_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_UI_TABS_GLIC_TAB_SUB_MENU_MODEL_H_
 #define CHROME_BROWSER_UI_TABS_GLIC_TAB_SUB_MENU_MODEL_H_
 
 #include "base/memory/raw_ptr.h"

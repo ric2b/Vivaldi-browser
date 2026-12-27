@@ -41,6 +41,7 @@ declare_bool_flag(name = "tint_build_spv_writer", default = True)
 declare_bool_flag(name = "tint_build_wgsl_reader", default = True)
 declare_bool_flag(name = "tint_build_wgsl_writer", default = True)
 declare_bool_flag(name = "tint_build_null_writer", default = True)
+declare_bool_flag(name = "tint_build_fuzzers", default = False)
 declare_bool_flag(name = "tint_build_fuzzer_vulkan_support", default = False)
 declare_bool_flag(name = "tint_build_ir_binary", default = False)
 declare_bool_flag(name = "tint_build_mesa", default = False)
@@ -55,19 +56,6 @@ config_setting(
     values = {},
     visibility = ["//visibility:public"],
 )
-# 'tint_build_tintd' is not supported in the bazel build, so force it to always disabled.
-config_setting(
-    name = "tint_build_tintd_true",
-    values = {"define": "never_true=true"},
-    visibility = ["//visibility:public"],
-)
-config_setting(
-    name = "tint_build_tintd_false",
-    values = {},
-    visibility = ["//visibility:public"],
-)
-
-
 
 genrule(
     name = "generate_sources",

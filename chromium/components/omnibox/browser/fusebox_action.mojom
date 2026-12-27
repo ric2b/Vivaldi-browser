@@ -4,8 +4,29 @@
 
 module fusebox_action.mojom;
 
-import "components/omnibox/browser/searchbox.mojom";
 import "components/omnibox/composebox/composebox_query.mojom";
+
+// LINT.IfChange(SuggestInventory)
+// This enum is mapped to third_party/omnibox_proto/suggest_inventory.proto.
+enum SuggestInventory {
+  kDefault = 0,
+  kTravel = 1,
+  kAimTakeover = 2,
+  kImageGenTakeover = 3,
+  kConversationStarters = 4,
+  kAiHpCreateChip = 5,
+  kAiHpGetItDoneChip = 6,
+  kAiHpSimplifyChip = 7,
+  kAiHpIfl = 8,
+  kAiHpReservations = 9,
+  kBrainstorm = 10,
+  kHelpMeLearn = 11,
+  kWriteOrEdit = 12,
+  kAddFile = 13,
+  kAddTab = 14,
+  kAimImages = 15,
+};
+// LINT.ThenChange(//third_party/omnibox_proto/suggest_inventory.proto:SuggestInventory)
 
 // LINT.IfChange(QueryActionOverride)
 enum QueryActionOverride {
@@ -23,6 +44,7 @@ enum InputSource {
   kInputSourceFilePicker = 3,
   kInputSourceDrive = 4,
   kInputSourceTabPicker = 5,
+  kInputSourceVoice = 6,
 };
 
 enum SearchboxOverride {
@@ -30,6 +52,13 @@ enum SearchboxOverride {
   kUnspecified = 0,
   kRealbox = 1,
   kComposebox = 2,
+};
+
+// Maps to //third_party/omnibox_proto/searchbox_tutorial.proto.
+enum SearchboxTutorial {
+  kUnspecified = 0,
+  // Glow animation on the plus button to educate users.
+  kGlowPlusButton = 1,
 };
 
 // Actions for the Fusebox (a fusion of "Composebox" and "Searchbox"), which can
@@ -40,12 +69,11 @@ enum SearchboxOverride {
 // message in //third_party/omnibox_proto/suggest_template_info.proto. A null
 // field means this action does not specify the corresponding setting or
 // behavior, which is distinct from an explicit zero value.
-// TODO(crbug.com/539651790): Add more fields to FuseboxAction.
 struct FuseboxAction {
   // The tool to preselect, if specified.
   composebox_query.mojom.ToolMode? preselected_tool;
   // The suggestion inventory to show, if specified.
-  searchbox.mojom.SuggestInventory? preferred_inventory;
+  SuggestInventory? preferred_inventory;
   // The model mode to preselect, if specified.
   composebox_query.mojom.ModelMode? preselected_model;
   // How to handle the suggestion query, if specified.
@@ -55,4 +83,6 @@ struct FuseboxAction {
   // Whether and which searchbox to open, if specified.
   // Null means no override was provided.
   SearchboxOverride? searchbox_override;
+  // Whether and which searchbox tutorial experience to trigger, if specified.
+  SearchboxTutorial? searchbox_tutorial;
 };

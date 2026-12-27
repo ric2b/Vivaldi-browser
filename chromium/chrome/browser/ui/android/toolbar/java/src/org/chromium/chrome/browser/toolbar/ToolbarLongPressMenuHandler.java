@@ -89,6 +89,7 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
     private final BooleanSupplier mSuppressLongPressSupplier;
     private final Supplier<@Nullable GURL> mUrlSupplier;
     private final Supplier<ViewRectProvider> mUrlBarViewRectProviderSupplier;
+    private final boolean mIsBottomToolbarEnabled;
     private final @Nullable OnLongClickListener mOnLongClickListener;
     private final WindowAndroid mWindowAndroid;
     private final ActivityLifecycleDispatcher mLifecycleDispatcher;
@@ -134,11 +135,11 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
 
         mScreenWidthDp = context.getResources().getConfiguration().screenWidthDp;
 
-        boolean isBottomToolbarEnabled =
+        mIsBottomToolbarEnabled =
                 ToolbarPositionController.isToolbarPositionCustomizationEnabled(
                         context, isCustomTab);
         boolean isSttsEnabled = ChromeFeatureList.sSendTabToSelfExtraEntryPoints.isEnabled();
-        if (isBottomToolbarEnabled || isSttsEnabled) {
+        if (mIsBottomToolbarEnabled || isSttsEnabled) {
             mOnLongClickListener =
                     (view) -> {
                         if (mSuppressLongPressSupplier.getAsBoolean()) {
@@ -254,14 +255,16 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
     @VisibleForTesting
     ModelList buildMenuItems(boolean onTop) {
         ModelList itemList = new ModelList();
-        itemList.add(
-                new ListItemBuilder()
-                        .withTitleRes(
-                                onTop
-                                        ? R.string.toolbar_move_to_the_bottom
-                                        : R.string.toolbar_move_to_the_top)
-                        .withMenuId(MenuItemType.MOVE_ADDRESS_BAR_TO)
-                        .build());
+        if (mIsBottomToolbarEnabled) {
+            itemList.add(
+                    new ListItemBuilder()
+                            .withTitleRes(
+                                    onTop
+                                            ? R.string.toolbar_move_to_the_bottom
+                                            : R.string.toolbar_move_to_the_top)
+                            .withMenuId(MenuItemType.MOVE_ADDRESS_BAR_TO)
+                            .build());
+        }
         itemList.add(
                 new ListItemBuilder()
                         .withTitleRes(R.string.toolbar_copy_link)
@@ -269,8 +272,8 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
                         .build());
         maybeAddSendTabToSelf(itemList);
 
-        // Vivaldi VAB-7479
-        if(!BuildConfig.IS_VIVALDI) // VAB-12914 Disabled for now
+        // Vivaldi VAB-7479 | VAB-13029
+        ChromeFeatureList.isEnabled(ChromeFeatureList.VIVALDI_USE_NEW_URL_SANITIZER);
         itemList.add(
                 new ListItemBuilder()
                         .withTitleRes(R.string.copy_link_no_parameters_title)
@@ -389,8 +392,11 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
         }
     }
 
-    /** Removes all observers. */
+    /** Removes all observers and dismisses any showing popup menu. */
     public void destroy() {
+        if (mPopupMenu != null && mPopupMenu.isShowing()) {
+            mPopupMenu.dismiss();
+        }
         mLifecycleDispatcher.unregister(this);
     }
 
@@ -398,9 +404,9 @@ public class ToolbarLongPressMenuHandler implements ConfigurationChangedObserver
      Vivaldi Strips all parameters from the link and adds it to clipboard.
      */
     private void handleCopyLinkNoParameters() {
-        GURL url = mUrlSupplier.get() == null
-                ? GURL.emptyGURL()
-                : VivaldiUrlUtils.copyUrlWithoutParameters(mUrlSupplier.get());
+        GURL url = mUrlSupplier.get() == null ? GURL.emptyGURL()
+                                              : VivaldiUrlUtils.copyUrlWithoutParameters(
+                                                        mProfileSupplier.get(), mUrlSupplier.get());
         Clipboard.getInstance().copyUrlToClipboard(url);
     }
 }

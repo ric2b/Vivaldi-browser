@@ -405,7 +405,7 @@ message DataSourceDescriptor {
   // program to detect and disambiguate between different versions; if multiple
   // versions (from different producers) are specified for the same data source,
   // the service instantiates a dedicated ProtoVM for each.
-  optional VmProgram protovm_program = 10;
+  optional VmProgram protovm_program = 10 [lazy = true];
 
   // Optional specification about available GPU counters.
   optional GpuCounterDescriptor gpu_counter_descriptor = 5 [lazy = true];
@@ -881,6 +881,17 @@ message AndroidPolledStateConfig {
 }
 
 // End of protos/perfetto/config/android/android_polled_state_config.proto
+
+// Begin of protos/perfetto/config/android/android_process_state_config.proto
+
+// Configuration for the "android.process_state" data source.
+message AndroidProcessStateConfig {
+  // If true, dumps process name, start seq id, and start time in the snapshot.
+  // When false (default), these fields are omitted to save trace buffer space.
+  optional bool dump_process_metadata = 1;
+}
+
+// End of protos/perfetto/config/android/android_process_state_config.proto
 
 // Begin of protos/perfetto/config/android/android_sdk_sysprop_guard_config.proto
 
@@ -1412,6 +1423,27 @@ message ChromiumHistogramSamplesConfig {
 
 // End of protos/perfetto/config/chrome/histogram_samples.proto
 
+// Begin of protos/perfetto/config/chrome/sampling_heap_profiler.proto
+
+message ChromiumSamplingHeapProfilerConfig {
+  // Sampling interval in bytes.
+  optional uint64 sampling_interval_bytes = 1;
+
+  // Sampling interval in milliseconds.
+  optional uint32 sampling_interval_ms = 2;
+}
+
+// End of protos/perfetto/config/chrome/sampling_heap_profiler.proto
+
+// Begin of protos/perfetto/config/chrome/stack_sampling_profiler.proto
+
+message ChromiumStackSamplingProfilerConfig {
+  // Sampling interval in milliseconds.
+  optional uint32 sampling_interval_ms = 1;
+}
+
+// End of protos/perfetto/config/chrome/stack_sampling_profiler.proto
+
 // Begin of protos/perfetto/config/chrome/system_metrics.proto
 
 message ChromiumSystemMetricsConfig {
@@ -1472,6 +1504,17 @@ message EtwConfig {
   // Provides events relating to multiple kinds of IO including disk, cache, and
   // network.
   repeated string system_io_provider_events = 7;
+
+  // A debug ID that uniquely identifies an image (i.e., executable) for
+  // symbolization when stack sampling.
+  message DebugId {
+    // The full path to the image file.
+    optional string path = 1;
+    // The unique identifier for the image file.
+    optional string debug_id = 2;
+  }
+  // Debug IDs for images whose stack samples should be symbolized.
+  repeated DebugId stack_sampling_debug_ids = 8;
 }
 
 // End of protos/perfetto/config/etw/etw_config.proto
@@ -2417,7 +2460,54 @@ message HeapprofdConfig {
 
 // Begin of protos/perfetto/config/profiling/smaps_config.proto
 
-// Config for collecting /proc/pid/smaps.
+// Config for the "linux.smaps" data source, describes one-shot or periodic
+// /proc/pid/smaps collection.
+//
+// A valid config must specify at least one |target_cmdline|. Example:
+//
+// data_sources {
+//   config {
+//     name: "linux.smaps"
+//     process_smaps_config {
+//       scope {
+//         target_cmdline: "top"
+//         target_cmdline: "tmux"
+//       }
+//     }
+//   }
+// }
+message ProcessSmapsConfig {
+  // Which fields to record per process.
+  // If unset, defaults to {size, rss, anon, swap}, aggregated by path name.
+  optional SmapsConfig smaps_config = 1;
+
+  // Which processes to record. At least one field must be set.
+  message Scope {
+    // Command line allowlist, matched against the /proc/<pid>/cmdline (not the
+    // comm string).
+    //
+    // This field can specify a single wildcard (*), and the profiler will
+    // attempt to match it in two possible ways:
+    // * if the pattern starts with a '/', then it is matched against the first
+    //   segment of the cmdline (i.e. argv0). For example "/bin/e*" would match
+    //   "/bin/echo".
+    // * otherwise the pattern is matched against the part of argv0
+    //   corresponding to the binary name (this is unrelated to /proc/pid/exe).
+    //   For example "echo" would match "/bin/echo".
+    //
+    // Implementation note: at most 511 characters of cmdline are considered.
+    repeated string target_cmdline = 1;
+  }
+  optional Scope scope = 2;
+
+  // How often to recapture the smaps, including re-evaluating which processes
+  // match the |scope|. May be overridden by the implementation (at the time of
+  // writing, [1s, 24hr] range).
+  // If zero or unset, each process is captured only once at start.
+  optional uint32 read_period_ms = 3;
+}
+
+// Describes what to record from /proc/pid/smaps.
 message SmapsConfig {
   enum VmaField {
     VMA_FIELD_UNKNOWN = 0;
@@ -4793,7 +4883,7 @@ message TrackEventConfig {
 // Begin of protos/perfetto/config/data_source_config.proto
 
 // The configuration that is passed to each data source when starting tracing.
-// Next id: 143
+// Next id: 147
 message DataSourceConfig {
   enum SessionInitiator {
     SESSION_INITIATOR_UNSPECIFIED = 0;
@@ -5040,6 +5130,21 @@ message DataSourceConfig {
   // Data source name: android.display.video
   optional DisplayVideoConfig display_video_config = 142 [lazy = true];
 
+  // Data source name: org.chromium.sampler_profiler
+  optional ChromiumStackSamplingProfilerConfig
+      chromium_stack_sampling_profiler = 143 [lazy = true];
+
+  // Data source name: org.chromium.native_heap_profiler
+  optional ChromiumSamplingHeapProfilerConfig chromium_sampling_heap_profiler =
+      144 [lazy = true];
+
+  // Data source name: android.process_state
+  optional AndroidProcessStateConfig android_process_state_config = 145
+      [lazy = true];
+
+  // Data source name: linux.smaps
+  optional ProcessSmapsConfig process_smaps_config = 146 [lazy = true];
+
   // Data source name: qnx.kernel
   optional QnxConfig qnx_config = 150 [lazy = true];
 
@@ -5068,7 +5173,7 @@ message DataSourceConfig {
 // It contains the general config for the logging buffer(s) and the configs for
 // all the data source being enabled.
 //
-// Next id: 49.
+// Next id: 50.
 message TraceConfig {
   message BufferConfig {
     optional uint32 size_kb = 1;
@@ -6026,6 +6131,15 @@ message TraceConfig {
   //
   // Introduced in: perfetto v58.
   optional TraceAttributes trace_attributes = 48;
+
+  // Android-only. Not for general use. If set to true, writes trace chunks to a
+  // persistent file
+  // (/data/misc/perfetto-traces/persistent/$unique_session_name.tmp) that
+  // survives device reboots (e.g. during OTA updates or battery depletion).
+  //
+  // Introduced in: perfetto v59.
+  // Supported on: Android 26Q4+.
+  optional bool persist_trace_across_reboots = 49;
 }
 
 // End of protos/perfetto/config/trace_config.proto
@@ -6039,7 +6153,7 @@ message Utsname {
   optional string machine = 4;
 }
 
-// Next id: 18
+// Next id: 19
 message SystemInfo {
   optional Utsname utsname = 1;
   optional string android_build_fingerprint = 2;
@@ -6052,6 +6166,12 @@ message SystemInfo {
 
   // The SoC model from which trace is collected
   optional string android_soc_model = 9;
+
+  // Device tree compatible strings for Linux devices. This field is populated
+  // from the firmware file /sys/firmware/devicetree/base/compatible on the
+  // target device. The ordering matches the ordering in the device tree.
+  // Introduced after 26Q3 in Sept 2026 and is not supported on older versions.
+  repeated string device_tree_compatibles = 18;
 
   // The guest SoC model from which trace is collected in case of VMs
   optional string android_guest_soc_model = 13;
@@ -6169,6 +6289,14 @@ message TraceStats {
     // Num. chunks (!= packets) rewritten into the buffer. This means we rewrote
     // the same chunk with additional packets appended to the end.
     optional uint64 chunks_rewritten = 10;
+
+    // TraceBufferV2 only. Num. chunks that we moved to the write cursor
+    // instead of rewriting in place. We do this for scraped chunks that have
+    // been fully read: their old position can be so close to the write cursor
+    // that the packets we just recovered would be overwritten before any read.
+    //
+    // Introduced in v59 / Android 26Q3+.
+    optional uint64 chunks_relocated = 20;
 
     // Num. chunks overwritten before they have been read (i.e. loss of data).
     optional uint64 chunks_overwritten = 3;
@@ -6661,6 +6789,27 @@ message PixelModemTokenDatabase {
 }
 
 // End of protos/perfetto/trace/android/pixel_modem_events.proto
+
+// Begin of protos/perfetto/trace/android/recovered_trace_info.proto
+
+// Injected into TracePacket by perfetto post-reboot recovery to record
+// recovered trace metadata.
+message RecoveredTraceInfo {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_UNEXPECTED_REBOOT = 1;
+  }
+
+  optional Reason reason = 1;
+
+  // Raw trace file size (in bytes) on disk prior to post-reboot recovery.
+  optional uint64 original_file_size_bytes = 2;
+
+  // Amount of trailing corrupted/incomplete bytes truncated during recovery.
+  optional uint64 bytes_truncated = 3;
+}
+
+// End of protos/perfetto/trace/android/recovered_trace_info.proto
 
 // Begin of protos/perfetto/trace/android/user_list.proto
 
@@ -11176,6 +11325,21 @@ message SchedSwitchWithCtrsFtraceEvent {
 
 // End of protos/perfetto/trace/ftrace/perf_trace_counters.proto
 
+// Begin of protos/perfetto/trace/ftrace/pixel_metrics.proto
+
+message LongIrqFtraceEvent {
+  optional int32 irq = 1;
+  optional uint32 latency = 2;
+  optional uint32 count = 3;
+}
+message LongSoftirqFtraceEvent {
+  optional int32 vec_nr = 1;
+  optional uint32 latency = 2;
+  optional uint32 count = 3;
+}
+
+// End of protos/perfetto/trace/ftrace/pixel_metrics.proto
+
 // Begin of protos/perfetto/trace/ftrace/pixel_mm.proto
 
 message PixelMmKswapdWakeFtraceEvent {
@@ -11455,6 +11619,10 @@ message SchedWakeupTaskAttrFtraceEvent {
   optional uint64 task_util = 3;
   optional uint64 uclamp_min = 4;
   optional uint64 vruntime = 5;
+  optional uint64 sched_qos_user_defined_flag = 6;
+  optional uint32 rampup_multiplier = 7;
+  optional uint32 effect_rampup_multiplier = 8;
+  optional int32 tag_nice = 9;
 }
 message SchedGroupTrackerFtraceEvent {
   optional string comm = 1;
@@ -12820,6 +12988,8 @@ message FtraceEvent {
     DpuDispDpuLineUnderrunFtraceEvent dpu_disp_dpu_line_underrun = 613;
     PsciDomainIdleExitFtraceEvent psci_domain_idle_exit = 614;
     PsciDomainIdleEnterFtraceEvent psci_domain_idle_enter = 615;
+    LongIrqFtraceEvent long_irq = 616;
+    LongSoftirqFtraceEvent long_softirq = 617;
   }
 }
 
@@ -16320,6 +16490,22 @@ message ObfuscatedClass {
   // fields.
   repeated ObfuscatedMember obfuscated_members = 3;
   repeated ObfuscatedMember obfuscated_methods = 4;
+
+  // Information about a single class merged by optimization into this
+  // obfuscated class.
+  message MergedClass {
+    optional string name = 1;
+    optional int32 class_id = 2;
+    optional MergedClasses merged_classes = 3;
+  }
+
+  // Set of classes merged into this obfuscated class by optimization.
+  message MergedClasses {
+    optional string class_id_field_name = 1;
+    repeated MergedClass merged_classes = 2;
+  }
+
+  optional MergedClasses merged_classes = 5;
 }
 
 message DeobfuscationMapping {
@@ -18160,7 +18346,7 @@ message UiState {
 // See the [Buffers and Dataflow](/docs/concepts/buffers.md) doc for details.
 //
 // Next reserved id: 14 (up to 15).
-// Next id: 136.
+// Next id: 139.
 message TracePacket {
   // Encapsulates the state and configuration of the ProtoVM instances running
   // when the trace was snapshotted. This allows TP to re-instantiate the VMs
@@ -18338,6 +18524,10 @@ message TracePacket {
     AndroidUserList user_list = 123;
 
     SystemdJournaldEvent journald_event = 132;
+
+    // Injected into TracePacket by perfetto post-reboot recovery to record
+    // recovered trace metadata.
+    RecoveredTraceInfo recovered_trace_info = 138;
 
     // This field is only used for testing.
     // In previous versions of this proto this field had the id 268435455

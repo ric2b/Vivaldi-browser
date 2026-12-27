@@ -127,7 +127,7 @@ void SetInitializedModalHeight(BrowserWindowInterface* browser,
   }
 
   double height = args[0].GetDouble();
-  browser->GetFeatures().signin_view_controller()->SetModalSigninHeight(
+  SigninViewController::From(browser)->SetModalSigninHeight(
       static_cast<int>(height));
 }
 
@@ -148,9 +148,10 @@ void ClearProfileWithManagedAccounts(Profile* profile) {
 #endif
 
 std::string GetAccountPictureUrl(const AccountInfo& account_info) {
-  return account_info.account_image.IsEmpty()
-             ? std::string(profiles::GetPlaceholderAvatarIconUrl())
-             : webui::GetBitmapDataUrl(account_info.account_image.AsBitmap());
+  std::optional<gfx::Image> avatar_image = account_info.GetAvatarImage();
+  return avatar_image.has_value()
+             ? webui::GetBitmapDataUrl(avatar_image->AsBitmap())
+             : std::string(profiles::GetPlaceholderAvatarIconUrl());
 }
 
 }  // namespace signin

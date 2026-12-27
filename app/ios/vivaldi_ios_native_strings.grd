@@ -1077,85 +1077,196 @@ locale.  The strings in this file are specific to iOS.
       <!-- End Sync -->
       <!-- AD AND TRACKER BLOCKER -->
       <message name="IDS_IOS_PREFS_VIVALDI_AD_AND_TRACKER_BLOCKER" desc="Title for the ad and tracker blocker settings">
-        Tracker and Ad Blocking
-      </message>
-      <message name="IDS_IOS_TRACKER_SHIELD_ACCNAME" desc="The accessible name for the vivaldi tracker blocker shield button of the omnibox.">
-        Tracker and Ad Blocking
-      </message>
-      <message name="IDS_IOS_TRACKER_BLOCKED_TEXT" desc="Label for blocked tracker (singular) counter in the blocker popup window">
-        Tracker blocked
-      </message>
-      <message name="IDS_IOS_TRACKERS_BLOCKED_TEXT" desc="Label for blocked trackers counter in the blocker popup window">
-        Trackers blocked
-      </message>
-      <message name="IDS_IOS_AD_BLOCKED_TEXT" desc="Label for blocked ad (singular) counter in the blocker popup window">
-        Ad blocked
-      </message>
-      <message name="IDS_IOS_ADS_BLOCKED_TEXT" desc="Label for blocked ads counter in the blocker popup window">
-        Ads blocked
-      </message>
-      <message name="IDS_LEVEL_NO_BLOCKING" desc="Title for the No Blocking option in the blocker popup window">
-        No Blocking
-      </message>
-      <message name="IDS_LEVEL_NO_BLOCKING_DESCRIPTION" desc="Description for the No Blocking in the blocker popup window">
-        We don’t block any ads or trackers.
-      </message>
-      <message name="IDS_LEVEL_BLOCK_TRACKERS" desc="Title for the Block Trackers option in the blocker popup window">
-        Block Trackers
-      </message>
-      <message name="IDS_LEVEL_BLOCK_TRACKERS_DESCRIPTION" desc="Description for the Block Trackers in the blocker popup window">
-        Trackers are blocked, but not ads. Some sites may break.
-      </message>
-      <message name="IDS_LEVEL_BLOCK_TRACKERS_AND_ADS" desc="Title for the Block Trackers and Ads option in the blocker popup window">
-        Block Trackers and Ads
-      </message>
-      <message name="IDS_LEVEL_BLOCK_TRACKERS_AND_ADS_DESCRIPTION" desc="Description for the Block Trackers and Ads option in the blocker popup window">
-        Trackers and ads are blocked. Some sites may break.
+        Ad and Tracker Blocker
       </message>
       <message name="IDS_DEFAULT_LEVEL_LABEL" desc="Default level marker text for option">
         (Default)
       </message>
-      <message name="IDS_TRACKER_BLOCKED_TEXT" desc="Label for blocked tracker (singular) counter in the blocker popup window [2 LINES]">
-        Tracker\nblocked
+      <message name="IDS_VIVALDI_IOS_DEFAULT_BLOCKING_LEVEL" desc="Section title for choosing the default blocking level">
+        Default Blocking Level
       </message>
-      <message name="IDS_TRACKERS_BLOCKED_TEXT" desc="Label for blocked trackers counter in the blocker popup window [2 LINES]">
-        Trackers\nblocked
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL" desc="Section title for choosing the blocking level of a site exception">
+        Blocking level
       </message>
-      <message name="IDS_TRACKER_DETAILS" desc="Label for blocked tracker details spinner">
-        Tracker details
+      <message name="IDS_VIVALDI_IOS_CUSTOM_BLOCKING_LEVELS" desc="Title for the list of user-defined blocking levels">
+        Custom Blocking Levels
       </message>
-      <message name="IDS_AD_BLOCKED_TEXT" desc="Label for blocked ad (singular) counter in the blocker popup window [2 LINES]">
-        Ad\nblocked
+      <message name="IDS_VIVALDI_IOS_ADD_BLOCKING_LEVEL" desc="Button to create a custom blocking level">
+        Add Custom Blocking Level
       </message>
-      <message name="IDS_ADS_BLOCKED_TEXT" desc="Label for blocked ads counter in the blocker popup window [2 LINES]">
-        Ads\nblocked
+      <message name="IDS_VIVALDI_IOS_EDIT_BLOCKING_LEVEL" desc="Title for editing a custom blocking level">
+        Edit Custom Level
       </message>
-      <message name="IDS_AD_DETAILS" desc="Label for blocked ad details spinner">
-        Ad details
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_NAME" desc="Name field for a custom blocking level">
+        Level Name
       </message>
-      <message name="IDS_MANAGE_DEFAULT_SETTINGS" desc="Push button in the blocker popup window">
-        Manage Privacy Settings
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_DESCRIPTION" desc="Section title for the optional description of a custom blocking level">
+        Description
       </message>
-      <message name="IDS_BLOCK_PREF_CATEGORY_TRACKING_PROTECTION_LEVEL" desc="Blocker preference category: DEFAULT TRACKING PROTECTION LEVEL">
-        DEFAULT BLOCKING LEVEL
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_DESCRIPTION_OPTIONAL" desc="Placeholder for the optional description field of a custom blocking level">
+        Description (Optional)
       </message>
-      <message name="IDS_BLOCK_PREF_CATEGORY_EXCEPTIONS" desc="Blocker preference category: EXCEPTIONS">
-        EXCEPTIONS
+      <message name="IDS_VIVALDI_IOS_DELETE_BLOCKING_LEVEL" desc="Button to delete a custom blocking level">
+        Delete Custom Level
       </message>
-      <message name="IDS_BLOCK_PREF_MANAGE_BLOCKING_LEVEL_PER_SITE" desc="Blocker preference">
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_DELETE_MESSAGE" desc="Explains the effect of deleting a custom blocking level">
+        Sites using this level will use the default level.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_SAVE_FAILED" desc="Title shown when a custom blocking level cannot be saved">
+        Could Not Save Level
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_LOAD_FAILED" desc="Title shown when a blocking level cannot be loaded for editing">
+        Could Not Load Level
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_RESTORE_FAILED" desc="Title shown when a blocking level's defaults cannot be restored">
+        Could Not Restore Defaults
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_RESTORE_DRAFT_MESSAGE" desc="Confirmation explaining that restoring a blocking level's defaults applies immediately and discards unsaved edits">
+        This will restore the default list selections and blocking options for this level immediately. Unsaved changes will be discarded.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_LIMIT" desc="Explains the maximum number of selectable blocking levels">
+        You can have up to 13 blocking levels, including presets.
+      </message>
+      <message name="IDS_VIVALDI_IOS_CUSTOM_LEVEL_RULE_SOURCES" desc="Collapsible section title for imported blocker lists in a blocking level">
+        Custom Lists
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_REMOVE_FAILED" desc="Title shown when removing a custom blocking level fails">
+        Could Not Remove Level
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_LEVEL_REMOVE_FAILED_MESSAGE" desc="Message shown when a custom blocking level could not be removed">
+        The level could not be removed. Please try again.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_SUPPORT_VIVALDI" desc="Section title for settings that support Vivaldi's development">
+        Support Vivaldi
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_PARTNER_ADS_DESCRIPTION" desc="Explanation below the partner ads toggle in the blocker More page. This global setting applies to all blocking levels.">
+        This setting is global and will be applied for all blocking levels
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_DONATION_TITLE" desc="Headline of a donation card shown when partner ads are disabled">
+        You said no to ads. Our bills said hello.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_DONATION_DESCRIPTION" desc="Description of a donation card shown when partner ads are disabled">
+        Help keep Vivaldi alive with a small donation.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_DONATION_LINK" desc="Link in the blocker donation card that opens Vivaldi's donation page">
+        This way to donate
+      </message>
+      <message name="IDS_VIVALDI_IOS_ADD_CUSTOM_LIST" desc="Row and page title for adding or importing a custom blocker list">
+        Add List
+      </message>
+      <message name="IDS_VIVALDI_IOS_DOCUMENT_BLOCKING" desc="Label for enabling document blocking for a category or site exception">
+        Strict Content Blocking
+      </message>
+      <message name="IDS_VIVALDI_IOS_DOCUMENT_BLOCKING_DESCRIPTION" desc="Description for enabling document blocking for a category or site exception">
+        Allow blocking rules to block certain webpages entirely
+      </message>
+      <message name="IDS_VIVALDI_IOS_DOCUMENT_BLOCKED_DESCRIPTION" desc="Instructions below the heading on the iOS blocked-page warning. The shield icon in the address bar opens the site's blocker controls, where Strict Content Blocking can be turned off for this site.">
+        To open this page, tap the shield icon in the address bar, turn off Strict Content Blocking for this site, then reload the page.
+      </message>
+      <message name="IDS_VIVALDI_IOS_SAME_ORIGIN_BLOCKING" desc="Label for enabling same-origin request blocking">
+        Block Content from Same Domain
+      </message>
+      <message name="IDS_VIVALDI_IOS_SAME_ORIGIN_BLOCKING_DESCRIPTION" desc="Description for enabling same-origin request blocking">
+        Allow blocking rules to block content from the same domain
+      </message>
+      <message name="IDS_BLOCK_PREF_CATEGORY_OTHER" desc="Section title for other section of the blocker settings">
+        Other
+      </message>
+      <message name="IDS_BLOCK_PREF_ALLOW_PARTNER_ADS" desc="Label for the setting that allows ads from Vivaldi partners">
+        Allow ads from our partners
+      </message>
+      <message name="IDS_BLOCK_PREF_ADD_NEW_EXCEPTION" desc="Label for opening the form to add a per-site blocking exception">
+        Add New Exception
+      </message>
+      <message name="IDS_BLOCK_PREF_EDIT_EXCEPTION" desc="Title of the form for editing a per-site blocking exception">
+        Edit Exception
+      </message>
+      <message name="IDS_BLOCK_PREF_SAVE_EXCEPTION" desc="Button label that saves a new per-site blocking exception">
+        Save
+      </message>
+      <message name="IDS_BLOCK_PREF_MANAGE_BLOCKING_LEVEL_PER_SITE" desc="Label for opening per-site blocking settings">
         Manage blocking level per site
       </message>
-      <message name="IDS_BLOCK_PREF_CATEGORY_SOURCES" desc="Blocker preference category: SOURCES">
-        SOURCES
+      <message name="IDS_BLOCK_PREF_SOURCE_CATEGORY" desc="Label for selecting the category of a blocker list source">
+        Category
       </message>
-      <message name="IDS_BLOCK_PREF_MANAGE_TRACKER_BLOCKING_SOURCES" desc="Blocker preference">
-        Manage Tracker Blocking Sources
+      <message name="IDS_BLOCK_PREF_SOURCE_URL" desc="Section title for entering the URL of a custom blocker list">
+        URL
       </message>
-      <message name="IDS_BLOCK_PREF_MANAGE_AD_BLOCKING_SOURCES" desc="Blocker preference">
-        Manage Ad Blocking Sources
+      <message name="IDS_BLOCK_PREF_REGIONAL_BLOCKING_SOURCES" desc="Label for setting item that opens regional blocker lists">
+        Regional Lists
       </message>
-      <message name="IDS_ADD_NEW_SOURCE" desc="Add new source label">
-        Add New Source
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_INVALID_URL" desc="Alert shown when the URL entered for a custom blocker list is invalid">
+        Invalid URL
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_ADD_FAILED" desc="Alert shown when a custom blocker list could not be added">
+        Failed to add list
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_SELECT_FILE" desc="Button that opens Files to choose a local blocker list">
+        Choose from Files
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_LOCAL_FILE_HEADER" desc="Section header introducing the option to import a local blocker list">
+        Alternatively, select a local .txt file:
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_CLEAR_SELECTED_FILE" desc="Accessibility label for clearing a selected local blocker list file">
+        Remove selected file
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_OPTIONS" desc="Section title for advanced parsing options of a custom blocker list">
+        Rule options
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_ALLOW_ABP_SNIPPETS" desc="Option that allows a custom blocker list to use ABP snippet rules">
+        Allow list to use ABP snippet rules
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_ALLOW_ABP_SNIPPETS_DESCRIPTION" desc="Warning shown below the option that allows ABP snippet rules">
+        ABP snippet rules can be misused for malicious script injection.
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_PURE_HOSTNAME" desc="Option that treats plain hostnames in a custom blocker list as pure hostname rules">
+        Treat plain hostnames as a pure hostname rule
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_PURE_HOSTNAME_DESCRIPTION" desc="Explanation shown below the option for treating plain hostnames as pure hostname rules">
+        Disable this if the rule list expects to match hostnames in any part of the URL.
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_PURE_HOSTNAME_DOCUMENT_BLOCK" desc="Option that allows pure hostname rules to block navigation to matching pages">
+        Pure hostname document block
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_PURE_HOSTNAME_DOCUMENT_BLOCK_DESCRIPTION" desc="Explanation shown below the pure hostname document blocking option">
+        Rules that block all requests from a specific domain will also block web pages from the same domain.
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_WHOLE_DOCUMENT_ALLOW" desc="Option that applies document allow rules to all resources on matching pages">
+        Rules that allow the document type cause all resources to be allowed for matching pages
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_WHOLE_DOCUMENT_ALLOW_DESCRIPTION" desc="Explanation shown below the whole-document allow rule option">
+        This is the ABP behavior for document rules. The uBlock behavior is active regardless of this setting.
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_IMPORT_PREVIEW_TITLE" desc="Title of the preview shown before importing a local blocker list">
+        Import New Blocker List
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_VALID_RULES" desc="Label for the number of valid rules in a local blocker list">
+        Valid rules
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_INVALID_RULES" desc="Label for the number of invalid rules in a local blocker list">
+        Invalid rules
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_UNSUPPORTED_RULES" desc="Label for the number of unsupported rules in a local blocker list">
+        Unsupported rules
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_HOMEPAGE" desc="Label for the homepage declared by a blocker list">
+        Homepage
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_EXPIRES" desc="Label for the update interval declared by a blocker list">
+        Expires
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_LICENSE" desc="Label for the license declared by a blocker list">
+        License
+      </message>
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_VERSION" desc="Label for the version declared by a blocker list">
+        Version
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_EXCEPTION_INVALID_DOMAIN" desc="Alert shown when the domain entered for a blocking exception is invalid">
+        Invalid domain
+      </message>
+      <message name="IDS_VIVALDI_IOS_ADBLOCKER_URL_PLACEHOLDER" desc="Placeholder shown in the URL field when adding a blocker source or site exception">
+        Enter or paste URL here
       </message>
       <message name="IDS_AUTOFILL_IMPORT_URL_HINT" desc="Hint for the import blocker list url">
         Enter URL to import blocker rules
@@ -1173,22 +1284,34 @@ locale.  The strings in this file are specific to iOS.
         Import
       </message>
       <message name="IDS_VIVALDI_IOS_MANAGE_BLOCKER_SETTINGS" desc="Push button in the blocker popup window">
-        Manage Default Settings
-      </message>
-      <message name="IDS_VIVALDI_IOS_BLOCKING_TRACKERS" desc="Message to show in blocker summary when trackers blocking is active.">
-        Blocking Trackers
+        Blocker Settings
       </message>
       <message name="IDS_VIVALDI_IOS_BLOCKING_TRACKERS_ADS" desc="Message to show in blocker summary when trackers and ads blocking is active.">
-        Blocking Trackers and Ads
+        Ads and trackers are blocked
       </message>
       <message name="IDS_VIVALDI_IOS_BLOCKING_NONE" desc="Message to show in blocker summary when trackers and ads blocking is inactive.">
-        Enable trackers and ads blocking for faster and safer browsing
+        Ads and trackers are not blocked
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_OFF_DESCRIPTION" desc="Description of the Off blocking level in settings and onboarding, matching Desktop. This describes the selection rather than the current blocking status of a site.">
+        Disable the internal Ad and Tracker Blocker.
       </message>
       <message name="IDS_VIVALDI_IOS_UPDATE_DOMAIN" desc="Update domain label">
         Update
       </message>
       <message name="IDS_VIVALDI_IOS_REMOVE_DOMAIN" desc="Remove domain label">
         Remove
+      </message>
+      <message name="IDS_VIVALDI_IOS_REMOVE_ALL_BLOCKING_EXCEPTIONS" desc="Button that removes all per-site ad and tracker blocking exceptions">
+        Remove all exceptions
+      </message>
+      <message name="IDS_VIVALDI_IOS_REMOVE_ALL_BLOCKING_EXCEPTIONS_CONFIRMATION_TITLE" desc="Title of the confirmation alert shown before removing all per-site blocking exceptions">
+        Remove all exceptions?
+      </message>
+      <message name="IDS_VIVALDI_IOS_REMOVE_ALL_BLOCKING_EXCEPTIONS_CONFIRMATION_MESSAGE" desc="Message explaining that all per-site blocking exceptions will be removed">
+        This will remove all site-specific blocking exceptions.
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKING_EXCEPTIONS_EMPTY_STATE" desc="Message shown when the user has not added any per-site blocking exceptions">
+        No exceptions added
       </message>
       <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_DATE_UPDATED" desc="Blocker list date updated label in the summary of the preference entry">
         Updated: <ph name="DATE">$1</ph>
@@ -1202,6 +1325,27 @@ locale.  The strings in this file are specific to iOS.
       <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_NOT_FETCHED" desc="Blocker list not-fetched status">
         Not fetched
       </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_DOWNLOAD_FAILED" desc="Blocker list status shown when its latest download failed">
+        Failed to download
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_REPLACE_FAILED" desc="Blocker list status shown when the downloaded file could not replace its previous version">
+        Failed replacing previous file
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_FILE_NOT_FOUND" desc="Blocker list status shown when its local source file cannot be found">
+        File cannot be located
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_FILE_READ_ERROR" desc="Blocker list status shown when its source file cannot be read">
+        File cannot be read
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_FILE_UNSUPPORTED" desc="Blocker list status shown when its source uses an invalid or unsupported format">
+        Invalid format
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_FILE_TOO_BIG" desc="Blocker list status shown when its source exceeds the maximum supported file size">
+        The file is too big
+      </message>
+      <message name="IDS_VIVALDI_IOS_BLOCKER_LIST_FAILED_SAVING_PARSED_RULES" desc="Blocker list status shown when its compiled rules cannot be saved to the profile">
+        Cannot save to the profile
+      </message>
       <message name="IDS_VIVALDI_IOS_RULE_SOURCE_ENABLE" desc="Blocker lists context menu item to enable source">
         Enable
       </message>
@@ -1211,116 +1355,23 @@ locale.  The strings in this file are specific to iOS.
       <message name="IDS_VIVALDI_IOS_RULE_SOURCE_REMOVE" desc="Blocker lists context menu item to remove source">
         Remove
       </message>
-      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_RESTORE_LISTS" desc="Blocker lists context menu item to restore default sources">
-        Restore Built-in Lists
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_REFRESH" desc="Blocker lists context menu item to download the latest version of a source">
+        Refresh List
       </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ALLOW_VIVALDI_PARTNERS" desc="The origin of the blocking list source file">
-        Allow ads from our partners (support Vivaldi)
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_COPY_ORIGIN" desc="Blocker lists context menu item to copy the source URL">
+        Copy List Origin
       </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_VIVALDI_BLOCKLIST" desc="The origin of the blocking list source file">
-        <ph name="ORIGIN">$1</ph> (Blocks various annoyances)
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_VISIT_HOMEPAGE" desc="Blocker lists context menu item to open the source website">
+        Visit List Homepage
       </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_TYPE_COOKIE_WARNING" desc="The type of the blocking list source file">
-        Remove cookie warnings (<ph name="TYPE">$1</ph>)
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_RESTORE_LISTS" desc="Button and context menu item to restore a blocking level's default list selections and blocking options">
+        Restore to Default
       </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_TYPE_ANNOYANCES" desc="The origin of the blocking list source file">
-        Remove annoyances, can break sites (<ph name="ORIGIN">$1</ph>)
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_RESTORE_LISTS_CONFIRMATION_TITLE" desc="Title of the confirmation dialog shown before restoring a blocking level's defaults">
+        Restore to default?
       </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ARABIC" desc="The origin of the blocking list source file">
-        Arabic (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_BULGARIAN" desc="The origin of the blocking list source file">
-        Bulgarian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_CHINESE" desc="The origin of the blocking list source file">
-        Chinese (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_COLOMBIAN" desc="The origin of the blocking list source file">
-        Colombian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_CZECH_AND_SLOVAK" desc="The origin of the blocking list source file">
-        Czech and Slovak (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_DUTCH" desc="The origin of the blocking list source file">
-        Dutch (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ENGLISH" desc="The origin of the blocking list source file">
-        English (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ESTONIAN" desc="The origin of the blocking list source file">
-        Estonian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_FARSI" desc="The origin of the blocking list source file">
-        Farsi (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_FINNISH" desc="The origin of the blocking list source file">
-        Finnish (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_FRENCH" desc="The origin of the blocking list source file">
-        French (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_GERMAN" desc="The origin of the blocking list source file">
-        German (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_GREEK" desc="The origin of the blocking list source file">
-        Greek (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_HEBREW" desc="The origin of the blocking list source file">
-        Hebrew (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_HUNGARIAN" desc="The origin of the blocking list source file">
-        Hungarian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ICELANDIC" desc="The origin of the blocking list source file">
-        Icelandic (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_INDIAN" desc="The origin of the blocking list source file">
-        Indian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_INDONESIAN" desc="The origin of the blocking list source file">
-        Indonesian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ITALIAN" desc="The origin of the blocking list source file">
-        Italian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_JAPANESE" desc="The origin of the blocking list source file">
-        Japanese (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_KOREAN" desc="The origin of the blocking list source file">
-        Korean (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_LATVIAN" desc="The origin of the blocking list source file">
-        Latvian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_LITHUANIAN" desc="The origin of the blocking list source file">
-        Lithuanian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_NORDIC" desc="The origin of the blocking list source file">
-        Nordic (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_POLISH" desc="The origin of the blocking list source file">
-        Polish (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_PORTUGUESE" desc="The origin of the blocking list source file">
-        Portuguese (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_ROMANIAN" desc="The origin of the blocking list source file">
-        Romanian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_RUSSIAN" desc="The origin of the blocking list source file">
-        Russian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_SERBO_CROATIAN" desc="The origin of the blocking list source file">
-        Serbo-Croatian (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_SPANISH" desc="The origin of the blocking list source file">
-        Spanish (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_TURKISH" desc="The origin of the blocking list source file">
-        Turkish (<ph name="ORIGIN">$1</ph>)
-      </message>
-      <message name="IDS_VIVALDI_IOS_SOURCE_MAP_ORIGIN_VIETNAMESE" desc="The origin of the blocking list source file">
-        Vietnamese (<ph name="ORIGIN">$1</ph>)
+      <message name="IDS_VIVALDI_IOS_RULE_SOURCE_RESTORE_LISTS_CONFIRMATION_MESSAGE" desc="Confirmation explaining that a blocking level's list selections and blocking options will be restored to their defaults">
+        This will restore the default list selections and blocking options for this level.
       </message>
       <message name="IDS_IOS_VIVALDI_AD_AND_TRACKER_BLOCKER_APPLYING_SETTINGS" desc="Title for the ad and tracker blocker site settings in progress state">
         Applying New Blocker Settings...
@@ -1336,12 +1387,6 @@ locale.  The strings in this file are specific to iOS.
       </message>
       <message name="IDS_IOS_VIVALDI_AD_AND_TRACKER_BLOCKER_AD_EXCEPTIONS_EXPANDED_DESCRIPTION_GENERIC" desc="Description for the ad and tracker blocker Why am I seeing ads section when visited page is a partner URL.">
         We have a partnership with this site and exempt ads in the search result from being blocked by default. These ads generate revenue for Vivaldi if you interact with them.
-      </message>
-      <message name="IDS_IOS_VIVALDI_AD_AND_TRACKER_BLOCKER_STRICT_BLOCKING_SETTING_TITLE" desc="Title for strict block setting inside ad and tracker blocker">
-        Strict Blocking
-      </message>
-      <message name="IDS_IOS_VIVALDI_AD_AND_TRACKER_BLOCKER_STRICT_BLOCKING_SETTING_DETAIL" desc="Description for strict block setting inside ad and tracker blocker">
-        Allow blocking rules to block certain webpages.
       </message>
       <!-- END AD AND TRACKER BLOCKER -->
       <message name="IDS_VIVALDI_BOOKMARK_EMPTY_MESSAGE" desc="Message shown on the Bookmarks screen when there are no bookmarks">
@@ -1545,6 +1590,24 @@ locale.  The strings in this file are specific to iOS.
       <message name="IDS_IOS_TABS_SWIPE_TO_CLOSE_TAB_TITLE" desc="Title for Swipe to close tab option on tabs settings">
         Swipe to close tab
       </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_TITLE" desc="Title for [new tab position] settings in tabs settings">
+        New Tab Position
+      </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_FOOTER_CAPTION" desc="Footer caption for new tab position settings">
+        Select where new tabs open.
+      </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_AFTER_RELATED_TAB" desc="Title for [after related tab] option in new tab position settings">
+        After related tab
+      </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_AFTER_ACTIVE_TAB" desc="Title for [after active tab] option in new tab position settings">
+        After active tab
+      </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_AS_LAST_TAB" desc="Title for [as last tab] option in new tab position settings">
+        As last tab
+      </message>
+      <message name="IDS_IOS_TABS_NEW_TAB_POSITION_AS_TAB_STACK" desc="Title for [as tab stack with related tab] option in new tab position settings">
+        As tab stack with related tab
+      </message>
       <!-- END TABS SETTINGS -->
       <!--GENERAL SETTINGS -->
       <message name="IDS_IOS_GENERAL_SETTING_TITLE" desc="Title for General settings title">
@@ -1637,6 +1700,12 @@ locale.  The strings in this file are specific to iOS.
       <message name="IDS_IOS_READER_MODE_EXIT_READER_TITLE" desc="Title for reader view settings exit reader Button">
         Exit
       </message>
+      <message name="IDS_IOS_READER_MODE_INFO_MESSAGE" desc="Message shown when the Reader Mode information button in the address bar is tapped.">
+        You're viewing a webpage in Reader View.
+      </message>
+      <message name="IDS_IOS_READER_MODE_INFO_DISMISS_BUTTON" desc="Button that dismisses the Reader Mode information dialog.">
+        Dismiss
+      </message>
       <!--END READER MODE SETTINGS -->
       <!-- ADDRESSBAR SETTINGS -->
       <message name="IDS_IOS_PREFS_VIVALDI_ADDRESSBAR" desc="Title for the addressbar settings">
@@ -1698,6 +1767,15 @@ locale.  The strings in this file are specific to iOS.
       </message>
       <message name="IDS_IOS_ADDRESSBAR_PRIORITIZE_DIRECT_MATCH_TITLE" desc="Title for the prioritize direct match option for addressbar settings">
         Prioritize Direct Match
+      </message>
+      <message name="IDS_IOS_ADDRESSBAR_CALCULATOR_TITLE" desc="Title for the calculator suggestion option in address bar settings">
+        Calculator
+      </message>
+      <message name="IDS_IOS_ADDRESSBAR_CALCULATOR_DESCRIPTION" desc="Description for the calculator suggestion option in address bar settings">
+        Get instant calculation results as you type in the address bar, using the built-in local calculator.
+      </message>
+      <message name="IDS_IOS_ADDRESSBAR_CALCULATOR_COPIED_TO_CLIPBOARD" desc="Snackbar message shown after copying a calculator result from an address bar suggestion.">
+        Copied to clipboard
       </message>
       <message name="IDS_IOS_OMNIBOX_POPUP_DELETE_MATCH" desc="Label for the accessibility action for the address and search bar autocomplete suggestion. Using this will delete the match corresponding to the suggestion from autocomplete suggestions. [Read by Text-to-Speech]">
         Delete suggestion
@@ -1923,10 +2001,10 @@ locale.  The strings in this file are specific to iOS.
         Continue
       </message>
       <message name="IDS_VIVALDI_IOS_ONBOARDING_BLOCK_ADS_AND_TRACKERS_TITLE" desc="Title for the block ads and trackers page on onboarding flow">
-        Block Ads and Trackers
+        Pick your level of protection
       </message>
       <message name="IDS_VIVALDI_IOS_ONBOARDING_BLOCK_ADS_AND_TRACKERS_DESCRIPTION" desc="Description for the block ads and trackers page on onboarding flow">
-        Choose your preferred level of blocking.
+        The Ad and Tracker Blocker can be adjusted any time in Settings.
       </message>
       <message name="IDS_VIVALDI_IOS_ONBOARDING_TABS_TITLE" desc="Title for the tabs settings page on onboarding flow">
         Set your Tab style

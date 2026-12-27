@@ -12,8 +12,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -39,13 +37,8 @@ import org.chromium.ui.shadows.ShadowAppCompatResources;
 
 /** Test relating to {@link SignInPromoCoordinator} */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(
-        manifest = Config.NONE,
-        shadows = {ShadowAppCompatResources.class})
-@EnableFeatures({
-    SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-    SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-})
+@Config(shadows = {ShadowAppCompatResources.class})
+@EnableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
 public class SignInPromoCoordinatorUnitTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -72,11 +65,7 @@ public class SignInPromoCoordinatorUnitTest {
     }
 
     @Test
-    @SmallTest
-    @DisableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN,
-        SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT
-    })
+    @DisableFeatures(SigninFeatures.ENABLE_ACTIVITYLESS_SIGNIN_ALL_ENTRY_POINT)
     public void testOnCardClicked_legacy() {
         mSignInPromoCoordinator.onCardClicked();
 
@@ -86,7 +75,6 @@ public class SignInPromoCoordinatorUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testOnCardClicked() {
         mSignInPromoCoordinator.onCardClicked();
 
@@ -97,14 +85,12 @@ public class SignInPromoCoordinatorUnitTest {
     }
 
     @Test
-    @SmallTest
     public void testIsComplete_Completed() {
         when(mSetupListManager.isModuleCompleted(ModuleType.SIGN_IN_PROMO)).thenReturn(true);
         assertTrue(mSignInPromoCoordinator.isComplete());
     }
 
     @Test
-    @SmallTest
     public void testIsComplete_NotCompleted() {
         when(mSetupListManager.isModuleCompleted(ModuleType.SIGN_IN_PROMO)).thenReturn(false);
         assertFalse(mSignInPromoCoordinator.isComplete());

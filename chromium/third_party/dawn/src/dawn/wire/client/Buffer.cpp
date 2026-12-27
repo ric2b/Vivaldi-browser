@@ -39,21 +39,34 @@
 #include "src/dawn/wire/client/Device.h"
 #include "src/dawn/wire/client/EventManager.h"
 #include "src/utils/compiler.h"
+#include "src/utils/numeric.h"
 
 namespace dawn::wire::client {
+
+using MemoryHandleUse = MemoryTransferService::MemoryHandleUse;
+
 namespace {
 
 // Returns either an error buffer or null, depending on mappedAtCreation.
-[[nodiscard]] WGPUBuffer ReturnOOMAtClient(Device* device, const WGPUBufferDescriptor* descriptor) {
+[[nodiscard]] Buffer* ReturnOOMAtClient(Device* device, const BufferDescriptor* descriptor) {
     if (descriptor->mappedAtCreation) {
         return nullptr;
     }
-    WGPUBufferDescriptor errorBufferDescriptor = *descriptor;
-    WGPUDawnBufferDescriptorErrorInfoFromWireClient errorInfo = {};
-    errorInfo.chain.sType = WGPUSType_DawnBufferDescriptorErrorInfoFromWireClient;
-    errorInfo.outOfMemory = static_cast<WGPUBool>(true);
-    errorBufferDescriptor.nextInChain = &errorInfo.chain;
+    BufferDescriptor errorBufferDescriptor = *descriptor;
+    DawnBufferDescriptorErrorInfoFromWireClient errorInfo = {};
+    errorInfo.outOfMemory = true;
+    errorBufferDescriptor.nextInChain = &errorInfo;
     return device->APICreateErrorBuffer(&errorBufferDescriptor);
+}
+
+MemoryHandleUse GetMemoryHandleUse(const BufferDescriptor* descriptor) {
+    if (descriptor->usage & (wgpu::BufferUsage::MapRead | wgpu::BufferUsage::MapWrite)) {
+        return MemoryHandleUse::MappedBuffer;
+    }
+    if (descriptor->mappedAtCreation) {
+        return MemoryHandleUse::MappedAtCreationData;
+    }
+    return MemoryHandleUse::BulkData;
 }
 
 }  // anonymous namespace
@@ -74,12 +87,11 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
     EventType GetType() override { return kType; }
 
     WireResult ReadyHook(FutureID futureID,
-                         WGPUMapAsyncStatus status,
-                         WGPUStringView message,
-                         size_t readDataUpdateInfoLength = 0,
-                         const std::byte* readDataUpdateInfo = nullptr) {
+                         wgpu::MapAsyncStatus status,
+                         StringView message,
+                         Span<const std::byte> readDataUpdateInfo = {}) {
         auto FailRequest = [this](const char* message) -> WireResult {
-            mStatus = static_cast<WGPUMapAsyncStatus>(0);
+            mStatus = static_cast<wgpu::MapAsyncStatus>(0);
             mMessage = message;
             return WireResult::FatalError;
         };
@@ -89,9 +101,9 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
             // to some indeterministic results since the server and the user could race different
             // non-success results. That said, given that it's a non-success result, the race only
             // determines what the user sees as the error message and status.
-            if (status != WGPUMapAsyncStatus_Success) {
+            if (status != wgpu::MapAsyncStatus::Success) {
                 mStatus = status;
-                mMessage = ToString(message);
+                mMessage = message;
                 return WireResult::Success;
             }
 
@@ -107,12 +119,8 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
             }
             switch (*pending.type) {
                 case MapRequestType::Read: {
-                    // Update user map data with server returned data
-                    // TODO(https://crbug.com/526537254): Spanify the input API of
-                    // dawn::wire::client.
-                    Span<const std::byte> DAWN_UNSAFE_TODO(
-                        readDataUpdateInfoSpan(readDataUpdateInfo, readDataUpdateInfoLength));
-                    if (!state->memoryHandle->DeserializeDataUpdate(readDataUpdateInfoSpan,
+                    // Update user map data with server returned data.
+                    if (!state->memoryHandle->DeserializeDataUpdate(readDataUpdateInfo,
                                                                     pending.offset, pending.size)) {
                         return FailRequest("Failed to deserialize data returned from the server.");
                     }
@@ -134,30 +142,30 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
     void CompleteImpl(FutureID futureID, EventCompletionType completionType) override {
         auto Callback = [&]() {
             if (mCallback) {
-                mCallback(mStatus, ToOutputStringView(mMessage), mUserdata1.ExtractAsDangling(),
-                          mUserdata2.ExtractAsDangling());
+                mCallback(ToAPI(mStatus), ToOutputStringView(mMessage),
+                          mUserdata1.ExtractAsDangling(), mUserdata2.ExtractAsDangling());
             }
         };
 
         return mBuffer->mState.Use([&](auto state) {
             if (completionType == EventCompletionType::Shutdown) {
-                mStatus = WGPUMapAsyncStatus_CallbackCancelled;
+                mStatus = wgpu::MapAsyncStatus::CallbackCancelled;
                 mMessage = "A valid external Instance reference no longer exists.";
             }
 
             // The request has been cancelled before completion, return that result.
             if (!state->PendingRequestIs(futureID)) {
-                DAWN_ASSERT(mStatus != WGPUMapAsyncStatus_Success);
+                DAWN_ASSERT(mStatus != wgpu::MapAsyncStatus::Success);
                 return Callback();
             }
 
             // Device destruction/loss implicitly makes the map requests aborted.
             if (mBuffer->mDevice->IsDestroyed()) {
-                mStatus = WGPUMapAsyncStatus_Aborted;
+                mStatus = wgpu::MapAsyncStatus::Aborted;
                 mMessage = "The Device was lost before mapping was resolved.";
             }
 
-            if (mStatus == WGPUMapAsyncStatus_Success) {
+            if (mStatus == wgpu::MapAsyncStatus::Success) {
                 DAWN_ASSERT(state->pendingMapRequest && state->pendingMapRequest->type);
                 switch (*state->pendingMapRequest->type) {
                     case MapRequestType::Read:
@@ -179,7 +187,7 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
 
     // The response for the map async callback are implicitly protected by the mutex protecting the
     // map state in the Buffer.
-    WGPUMapAsyncStatus mStatus = WGPUMapAsyncStatus_Success;
+    wgpu::MapAsyncStatus mStatus = wgpu::MapAsyncStatus::Success;
     std::string mMessage;
 
     // Strong reference to the buffer for synchronization purposes.
@@ -187,16 +195,17 @@ class Buffer::MapAsyncEvent : public TrackedEvent {
 };
 
 // static
-WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor) {
+Buffer* Buffer::Create(Device* device, const BufferDescriptor* descriptor) {
     Client* wireClient = device->GetClient();
 
     bool fakeOOMAtWireClientMap = false;
-    for (const auto* chain = descriptor->nextInChain; chain != nullptr; chain = chain->next) {
+    for (const auto* chain = descriptor->nextInChain; chain != nullptr;
+         chain = chain->nextInChain) {
         switch (chain->sType) {
-            case WGPUSType_DawnFakeBufferOOMForTesting: {
+            case wgpu::SType::DawnFakeBufferOOMForTesting: {
                 auto oomForTesting =
-                    reinterpret_cast<const WGPUDawnFakeBufferOOMForTesting*>(chain);
-                fakeOOMAtWireClientMap = (oomForTesting->fakeOOMAtWireClientMap != 0u);
+                    reinterpret_cast<const wgpu::DawnFakeBufferOOMForTesting*>(chain);
+                fakeOOMAtWireClientMap = oomForTesting->fakeOOMAtWireClientMap;
             } break;
             default:
                 break;
@@ -204,9 +213,11 @@ WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor
     }
 
     // Handle client-side error cases.
-    bool mappableForWrite = (descriptor->usage & WGPUBufferUsage_MapWrite) != 0 ||
-                            wgpu::Bool(descriptor->mappedAtCreation);
-    bool mappable = mappableForWrite || (descriptor->usage & WGPUBufferUsage_MapRead) != 0;
+    bool mappableForWrite =
+        (descriptor->usage & wgpu::BufferUsage::MapWrite) != wgpu::BufferUsage::None ||
+        descriptor->mappedAtCreation;
+    bool mappable = mappableForWrite ||
+                    (descriptor->usage & wgpu::BufferUsage::MapRead) != wgpu::BufferUsage::None;
     if (mappable &&
         (descriptor->size >= std::numeric_limits<size_t>::max() || fakeOOMAtWireClientMap)) {
         return ReturnOOMAtClient(device, descriptor);
@@ -216,14 +227,16 @@ WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor
     std::shared_ptr<MemoryTransferService::MemoryHandle> memoryHandle = nullptr;
     size_t memoryHandleCreateInfoLength = 0;
     if (mappable) {
-        memoryHandle = wireClient->GetMemoryTransferService()->CreateMemoryHandle(descriptor->size);
+        MemoryHandleUse memoryHandleUse = GetMemoryHandleUse(descriptor);
+        memoryHandle = wireClient->GetMemoryTransferService()->CreateMemoryHandle(
+            checked_cast<size_t>(descriptor->size), memoryHandleUse);
         if (memoryHandle == nullptr) {
             return ReturnOOMAtClient(device, descriptor);
         }
         memoryHandleCreateInfoLength = memoryHandle->GetSerializeCreateSize();
 
         // Prevent uninitialized memory from being visible via GetMappedRange().
-        if (mappableForWrite) {
+        if (mappableForWrite && !memoryHandle->IsInitialized()) {
             std::ranges::fill(memoryHandle->GetData(), std::byte(0u));
         }
     }
@@ -235,11 +248,7 @@ WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor
 
     DeviceCreateBufferCmd cmd;
     cmd.deviceId = device->GetWireHandle(wireClient).id;
-    cmd.descriptor = descriptor;
-    // Set the pointer lengths, but the pointed-to data itself won't be serialized as usual (due
-    // to skip_serialize). Instead, the custom CommandExtensions below fill that memory.
-    cmd.memoryHandleCreateInfoLength = memoryHandleCreateInfoLength;
-    cmd.memoryHandleCreateInfo = nullptr;  // Skipped by skip_serialize.
+    cmd.descriptor = ToWireCmd(descriptor);
     cmd.result = buffer->GetWireHandle(wireClient);
 
     buffer->mState.Use([&](auto state) {
@@ -251,7 +260,7 @@ WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor
             // The buffer is mapped right now.
             state->mappedState = MapState::MappedAtCreation;
             state->mappedOffset = 0;
-            state->mappedSize = buffer->mSize;
+            state->mappedSize = checked_cast<size_t>(buffer->mSize);
 
             DAWN_ASSERT(state->memoryHandle != nullptr);
             state->mappedData = state->memoryHandle->GetData();
@@ -259,27 +268,27 @@ WGPUBuffer Buffer::Create(Device* device, const WGPUBufferDescriptor* descriptor
     });
 
     wireClient->SerializeCommand(
-        cmd,
+        std::move(cmd),
         // Extensions to replace fields skipped by skip_serialize.
-        CommandExtension{memoryHandleCreateInfoLength,
-                         [&](Span<volatile std::byte> serializeBuffer) {
-                             if (memoryHandle != nullptr) {
-                                 // Serialize the MemoryHandle into the space after the command.
-                                 memoryHandle->SerializeCreate(std::span(serializeBuffer));
-                             }
-                         }});
+        CommandExtension<&DeviceCreateBufferCmd::memoryHandleCreateInfo>{
+            memoryHandleCreateInfoLength, [&](Span<volatile std::byte> serializeBuffer) {
+                if (memoryHandle != nullptr) {
+                    // Serialize the MemoryHandle into the space after the command.
+                    memoryHandle->SerializeCreate(std::span(serializeBuffer));
+                }
+            }});
 
-    return ReturnToAPI(std::move(buffer));
+    return ReturnToAPI2(std::move(buffer));
 }
 
 // static
-WGPUBuffer Buffer::CreateError(Device* device, const WGPUBufferDescriptor* descriptor) {
+Buffer* Buffer::CreateError(Device* device, const BufferDescriptor* descriptor) {
     if (descriptor->mappedAtCreation) {
         // This codepath isn't used (at the time of this writing). Just return nullptr
         // (pretend there was a mapping OOM), so we don't have to bother mapping the ErrorBuffer
         // (would have to return nullptr anyway if there was actually an OOM).
-        std::string error = "mappedAtCreation is not implemented for CreateErrorBuffer";
-        device->HandleLogging(WGPULoggingType_Error, WGPUStringView{error.data(), error.size()});
+        device->HandleLogging(wgpu::LoggingType::Error,
+                              "mappedAtCreation is not implemented for CreateErrorBuffer");
         return nullptr;
     }
 
@@ -288,23 +297,24 @@ WGPUBuffer Buffer::CreateError(Device* device, const WGPUBufferDescriptor* descr
 
     DeviceCreateErrorBufferCmd cmd;
     cmd.self = ToAPI(device);
-    cmd.descriptor = descriptor;
+    cmd.descriptor = ToWireCmd(descriptor);
     cmd.result = buffer->GetWireHandle(client);
-    client->SerializeCommand(cmd);
+    client->SerializeCommand(std::move(cmd));
 
-    return ReturnToAPI(std::move(buffer));
+    return ReturnToAPI2(std::move(buffer));
 }
 
 Buffer::Buffer(const ObjectBaseParams& params,
                Ref<Instance> instance,
                Device* device,
-               const WGPUBufferDescriptor* descriptor)
+               const BufferDescriptor* descriptor)
     : RefCountedWithExternalCount<ObjectWithEventsBase>(params, std::move(instance)),
       mSize(descriptor->size),
-      mUsage(static_cast<wgpu::BufferUsage>(descriptor->usage)),
+      mUsage(descriptor->usage),
       mDestructMemoryHandleOnUnmap(
-          wgpu::Bool(descriptor->mappedAtCreation) &&
-          ((descriptor->usage & (WGPUBufferUsage_MapWrite | WGPUBufferUsage_MapRead)) == 0)),
+          descriptor->mappedAtCreation &&
+          ((descriptor->usage & (wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::MapRead)) ==
+           wgpu::BufferUsage::None)),
       mDevice(device) {}
 
 void Buffer::DeleteThis() {
@@ -313,7 +323,7 @@ void Buffer::DeleteThis() {
 }
 
 void Buffer::WillDropLastExternalRef() {
-    SetFutureStatus(WGPUMapAsyncStatus_Aborted,
+    SetFutureStatus(wgpu::MapAsyncStatus::Aborted,
                     "Buffer was destroyed before mapping was resolved.");
 }
 
@@ -321,7 +331,7 @@ ObjectType Buffer::GetObjectType() const {
     return ObjectType::Buffer;
 }
 
-void Buffer::SetFutureStatus(WGPUMapAsyncStatus status, std::string_view message) {
+void Buffer::SetFutureStatus(wgpu::MapAsyncStatus status, std::string_view message) {
     auto futureID = mState.Use([&](auto state) -> std::optional<FutureID> {
         if (!state->pendingMapRequest) {
             return std::nullopt;
@@ -335,8 +345,7 @@ void Buffer::SetFutureStatus(WGPUMapAsyncStatus status, std::string_view message
     if (!futureID) {
         return;
     }
-    auto wireStatus = GetEventManager().SetFutureReady<MapAsyncEvent>(*futureID, status,
-                                                                      ToOutputStringView(message));
+    auto wireStatus = GetEventManager().SetFutureReady<MapAsyncEvent>(*futureID, status, message);
     DAWN_CHECK(wireStatus == WireResult::Success);
 }
 
@@ -359,7 +368,7 @@ Future Buffer::APIMapAsync(wgpu::MapMode mode,
         // Handle the defaulting of size required by WebGPU.
         if (size == WGPU_WHOLE_MAP_SIZE) {
             if (offset <= mSize) {
-                size = mSize - offset;
+                size = checked_cast<size_t>(mSize - offset);
             } else {
                 // Send any valid size to the server as the mapping will be rejected anyway.
                 size = 0;
@@ -377,9 +386,9 @@ Future Buffer::APIMapAsync(wgpu::MapMode mode,
         return true;
     });
     if (!success) {
-        [[maybe_unused]] auto id = GetEventManager().SetFutureReady<MapAsyncEvent>(
-            futureIDInternal, WGPUMapAsyncStatus_Error,
-            ToOutputStringView("Buffer already has an outstanding map pending."));
+        std::ignore = GetEventManager().SetFutureReady<MapAsyncEvent>(
+            futureIDInternal, wgpu::MapAsyncStatus::Error,
+            "Buffer already has an outstanding map pending.");
         return {futureIDInternal};
     }
 
@@ -388,32 +397,30 @@ Future Buffer::APIMapAsync(wgpu::MapMode mode,
     cmd.bufferId = GetWireHandle(client).id;
     cmd.instanceId = GetInstance()->GetWireHandle(client).id;
     cmd.future = {futureIDInternal};
-    cmd.mode = ToAPI(mode);
+    cmd.mode = mode;
     cmd.offset = offset;
     cmd.size = size;
 
-    client->SerializeCommand(cmd);
+    client->SerializeCommand(std::move(cmd));
     return {futureIDInternal};
 }
 
 WireResult Client::DoBufferMapAsyncCallback(ObjectId instanceId,
-                                            WGPUFuture future,
-                                            WGPUMapAsyncStatus status,
-                                            WGPUStringView message,
-                                            size_t readDataUpdateInfoLength,
-                                            const std::byte* readDataUpdateInfo) {
+                                            Future future,
+                                            wgpu::MapAsyncStatus status,
+                                            StringView message,
+                                            Span<const std::byte> readDataUpdateInfo) {
     return SetFutureReady<Buffer::MapAsyncEvent>(instanceId, future.id, status, message,
-                                                 readDataUpdateInfoLength, readDataUpdateInfo);
+                                                 readDataUpdateInfo);
 }
 
 void* Buffer::APIGetMappedRange(size_t offset, size_t size) {
     return mState.Use([&](auto state) -> void* {
         if (!state->IsMappedForWriting()) {
             if (state->IsMappedForReading()) {
-                std::string error =
-                    "GetMappedRange: Mapping is read-only. Use GetConstMappedRange instead.";
-                mDevice->HandleLogging(WGPULoggingType_Error,
-                                       WGPUStringView{error.data(), error.size()});
+                mDevice->HandleLogging(
+                    wgpu::LoggingType::Error,
+                    "GetMappedRange: Mapping is read-only. Use GetConstMappedRange instead.");
             }
             return nullptr;
         }
@@ -430,29 +437,25 @@ const void* Buffer::APIGetConstMappedRange(size_t offset, size_t size) {
     });
 }
 
-WGPUStatus Buffer::APIWriteMappedRange(size_t offset, void const* data, size_t size) {
+wgpu::Status Buffer::APIWriteMappedRange(size_t offset, Span<const std::byte> data) {
     return mState.Use([&](auto state) {
-        auto dst = state->GetMappedRange(offset, size);
+        auto dst = state->GetMappedRange(offset, data.size());
         if (dst.data() == nullptr) {
-            return WGPUStatus_Error;
+            return wgpu::Status::Error;
         }
-        // TODO(https://crbug.com/526537254): Spanify the input API of dawn::wire::client.
-        Span<const std::byte> DAWN_UNSAFE_TODO(src(reinterpret_cast<const std::byte*>(data), size));
-        std::ranges::copy(src, dst.begin());
-        return WGPUStatus_Success;
+        dst.CopyFrom(data);
+        return wgpu::Status::Success;
     });
 }
 
-WGPUStatus Buffer::APIReadMappedRange(size_t offset, void* data, size_t size) {
+wgpu::Status Buffer::APIReadMappedRange(size_t offset, Span<std::byte> data) {
     return mState.Use([&](auto state) {
-        auto src = state->GetMappedRange(offset, size);
+        auto src = state->GetMappedRange(offset, data.size());
         if (src.data() == nullptr) {
-            return WGPUStatus_Error;
+            return wgpu::Status::Error;
         }
-        // TODO(https://crbug.com/526537254): Spanify the input API of dawn::wire::client.
-        Span<std::byte> DAWN_UNSAFE_TODO(dst(reinterpret_cast<std::byte*>(data), size));
-        std::ranges::copy(src, dst.begin());
-        return WGPUStatus_Success;
+        data.CopyFrom(src);
+        return wgpu::Status::Success;
     });
 }
 
@@ -498,44 +501,35 @@ void Buffer::APIUnmap() {
     });
 
     if (memoryHandle) {
-        size_t memoryDataUpdateInfoLength =
-            memoryHandle->GetSerializeDataUpdateSize(cmd.offset, cmd.size);
-
-        // Set the pointer length, but the pointed-to data itself won't be serialized as usual
-        // (due to skip_serialize). Instead, the custom CommandExtension below fills that
-        // memory.
-        cmd.dataUpdateInfoLength = memoryDataUpdateInfoLength;
-        cmd.dataUpdateInfo = nullptr;  // Skipped by skip_serialize.
-
-        client->SerializeCommand(cmd,
+        client->SerializeCommand(std::move(cmd),
                                  // Extensions to replace fields skipped by skip_serialize.
-                                 CommandExtension{memoryDataUpdateInfoLength,
-                                                  [&](Span<volatile std::byte> serializeBuffer) {
-                                                      memoryHandle->SerializeDataUpdate(
-                                                          serializeBuffer, cmd.offset, cmd.size);
-                                                  }});
+                                 CommandExtension<&BufferUpdateMappedDataCmd::dataUpdateInfo>{
+                                     memoryHandle->GetSerializeDataUpdateSize(cmd.offset, cmd.size),
+                                     [&](Span<volatile std::byte> serializeBuffer) {
+                                         memoryHandle->SerializeDataUpdate(serializeBuffer,
+                                                                           cmd.offset, cmd.size);
+                                     }});
     }
 
-    SetFutureStatus(WGPUMapAsyncStatus_Aborted, "Buffer was unmapped before mapping was resolved.");
+    SetFutureStatus(wgpu::MapAsyncStatus::Aborted,
+                    "Buffer was unmapped before mapping was resolved.");
 
     BufferUnmapCmd unmapCmd{};
     unmapCmd.self = ToAPI(this);
-    client->SerializeCommand(unmapCmd);
+    client->SerializeCommand(std::move(unmapCmd));
 }
 
 void Buffer::APIDestroy() {
     Client* client = GetClient();
 
     // Remove the current mapping and destroy MemoryHandle.
-    mState.Use([&](auto state) {
-        FreeMappedData(state);
-    });
-    SetFutureStatus(WGPUMapAsyncStatus_Aborted,
+    mState.Use([&](auto state) { FreeMappedData(state); });
+    SetFutureStatus(wgpu::MapAsyncStatus::Aborted,
                     "Buffer was destroyed before mapping was resolved.");
 
     BufferDestroyCmd cmd{};
     cmd.self = ToAPI(this);
-    client->SerializeCommand(cmd);
+    client->SerializeCommand(std::move(cmd));
 }
 
 wgpu::BufferUsage Buffer::APIGetUsage() const {
@@ -565,13 +559,6 @@ wgpu::BufferMapState Buffer::APIGetMapState() const {
 }
 
 void Buffer::FreeMappedData(GuardedState& state) {
-#ifdef DAWN_ENABLE_ASSERTS
-    // When in "debug" mode, 0xCA-out the mapped data when we free it so that in we can detect
-    // use-after-free of the mapped data. This is particularly useful for WebGPU test about the
-    // interaction of mapping and GC.
-    std::ranges::fill(state->mappedData, std::byte(0xCA));
-#endif  // DAWN_ENABLE_ASSERTS
-
     state->mappedOffset = 0;
     state->mappedSize = 0;
     state->mappedData = {};

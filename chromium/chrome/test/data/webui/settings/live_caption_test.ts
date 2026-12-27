@@ -4,12 +4,11 @@
 
 import 'chrome://settings/lazy_load.js';
 
-import {CaptionsBrowserProxyImpl} from 'chrome://settings/lazy_load.js';
+import {CaptionsBrowserProxyImpl, getLanguageHelperInstance, LanguageHelperImpl} from 'chrome://settings/lazy_load.js';
 import type {SettingsAddLanguagesDialogElement, SettingsLiveCaptionElement} from 'chrome://settings/lazy_load.js';
 import type {SettingsPrefsElement} from 'chrome://settings/settings.js';
 import {CrSettingsPrefs, loadTimeData, PrefsBrowserProxy, PrefService} from 'chrome://settings/settings.js';
 import {assertEquals, assertFalse, assertStringContains, assertStringExcludes, assertTrue} from 'chrome://webui-test/chai_assert.js';
-import {fakeDataBind} from 'chrome://webui-test/polymer_test_util.js';
 import {eventToPromise, isVisible, microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 import {getFakeLanguagePrefs} from './fake_language_settings_private.js';
@@ -76,10 +75,9 @@ suite('LiveCaptionSection', function() {
     document.body.appendChild(settingsPrefs);
     await CrSettingsPrefs.initialized;
 
-    const settingsLanguages = document.createElement('settings-languages');
-    settingsLanguages.prefs = settingsPrefs.prefs!;
-    fakeDataBind(settingsPrefs, settingsLanguages, 'prefs');
-    document.body.appendChild(settingsLanguages);
+    LanguageHelperImpl.resetInstanceForTesting();
+    const languageHelper = getLanguageHelperInstance();
+    await languageHelper.whenReady();
 
     // Set up test browser proxy.
     browserProxy = new TestCaptionsBrowserProxy();
@@ -87,8 +85,6 @@ suite('LiveCaptionSection', function() {
 
     liveCaptionSection = document.createElement('settings-live-caption');
     document.body.appendChild(liveCaptionSection);
-
-    return settingsLanguages.whenReady();
   });
 
   test('caption.enable toggle', function() {

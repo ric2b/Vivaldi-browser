@@ -15,7 +15,10 @@
 #include "base/memory/weak_ptr.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/time/time.h"
+#include "base/types/expected.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
+#include "chrome/browser/ui/webui/omnibox_everywhere/mojom/omnibox_everywhere.mojom-forward.h"
 #include "components/contextual_search/input_state_model.h"
 #include "components/omnibox/browser/searchbox.mojom.h"
 #include "components/omnibox/common/input_state.h"
@@ -38,6 +41,7 @@ class OmniboxController;
 class ContextualSearchboxHandler;
 class OmniboxContextMenuControllerPecBrowserTest;
 class OmniboxContextMenuControllerPecBrowserTestWithFlagsDisabled;
+class OmniboxEverywhereUI;
 
 namespace favicon_base {
 struct FaviconImageResult;
@@ -46,6 +50,10 @@ struct FaviconImageResult;
 namespace ui {
 class ImageModel;
 }  // namespace ui
+
+namespace lens {
+enum class MimeType;
+}  // namespace lens
 
 namespace omnibox {
 enum ToolMode : int;
@@ -56,7 +64,9 @@ class WebContents;
 }  // namespace content
 
 namespace contextual_search {
+class ContextualSearchSessionHandle;
 struct FileInfo;
+enum class ContextUploadErrorType;
 }  // namespace contextual_search
 
 class OmniboxContextMenuController;
@@ -83,10 +93,21 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
  public:
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kDeepResearchIdForTesting);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kFirstTabMenuItemIdForTesting);
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSecondTabMenuItemIdForTesting);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kImageUploadMenuItemIdForTesting);
   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kFileUploadMenuItemIdForTesting);
-  explicit OmniboxContextMenuController(OmniboxPopupFileSelector* file_selector,
-                                        content::WebContents* web_contents);
+  // Identifies the "Add tabs" / "Sharing n tabs" parent item that opens the
+  // shared tabs submenu. `kFirstTabMenuItemIdForTesting` lives inside that
+  // submenu, so tests must select this item first to make the tab rows
+  // reachable.
+  DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kSharedTabsSubmenuIdForTesting);
+  // If `contextual_searchbox_handler` is provided (primarily for dependency
+  // injection in unit tests), it will be used instead of looking up the active
+  // handler dynamically from `web_contents`.
+  explicit OmniboxContextMenuController(
+      OmniboxPopupFileSelector* file_selector,
+      content::WebContents* web_contents,
+      ContextualSearchboxHandler* contextual_searchbox_handler = nullptr);
   struct TabInfo {
     int tab_id;
     std::u16string title;
@@ -114,8 +135,9 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
       omnibox::ToolMode aim_tool_mode,
       const std::vector<contextual_search::FileInfo>& file_infos,
       int max_num_files,
-      OmniboxPopupState page_type) const;
+      OmniboxPopupState popup_state) const;
   bool IsCommandIdVisible(int command_id) const override;
+  std::u16string GetTooltipForCommandId(int command_id) const;
   void AddTabContext(const TabInfo& tab_info);
   static void UpdateSearchboxContext(
       content::WebContents* web_contents,
@@ -123,6 +145,16 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
       std::optional<omnibox::ToolMode> tool_mode,
       std::vector<searchbox::mojom::SearchContextAttachmentPtr> attachments =
           {});
+  // Handles adding file context selected from the file picker to either
+  // OmniboxEverywhereUI or SearchboxContextData / popup AIM handler.
+  static void AddFileContext(
+      content::WebContents* web_contents,
+      lens::MimeType mime_type,
+      const std::string& image_data_url,
+      const std::string& file_name,
+      const std::string& mime_string,
+      base::expected<base::UnguessableToken,
+                     contextual_search::ContextUploadErrorType> result);
   // Handles the response from the Drive picker upload flow. Updates the
   // searchbox context with files/errors. Ignores cancellations to preserve
   // existing contexts.
@@ -137,8 +169,18 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
   static OmniboxController* GetOmniboxController(
       content::WebContents* web_contents);
   static OmniboxPopupUI* GetOmniboxPopupUI(content::WebContents* web_contents);
+  static OmniboxEverywhereUI* GetOmniboxEverywhereUI(
+      content::WebContents* web_contents);
+  static ContextualSearchboxHandler* GetContextualSearchboxHandler(
+      content::WebContents* web_contents);
+  static contextual_search::ContextualSearchSessionHandle*
+  GetOrCreateContextualSessionHandle(content::WebContents* web_contents);
+
   std::optional<size_t> GetMaxTabSuggestions() const;
   bool IsTabCommandId(int command_id) const;
+
+  ContextualSearchboxHandler* GetComposeboxHandler() const;
+  ContextualSearchboxHandler* GetOmniboxHandler() const;
 
  private:
   friend class TabSimpleMenuModel;
@@ -176,6 +218,7 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
     bool enabled = false;
     std::u16string menu_label;
     ui::ImageModel menu_icon;
+    std::u16string tooltip;
   };
 
   // Initializes the various data structures needed to dynamically render the
@@ -208,6 +251,7 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
   // Gets the most recent tabs.
   virtual std::vector<OmniboxContextMenuController::TabInfo> GetRecentTabs()
       const;
+  std::u16string GetShareTabsTooltip() const;
   // Adds the tabs favicon to the menu.
   void AddTabFavicon(int command_id,
                      const GURL& url,
@@ -217,6 +261,7 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
       int command_id,
       const favicon_base::FaviconImageResult& image_result);
   void OnGetInputState(const std::optional<omnibox::InputState>& input_state);
+  void OnInputStateChanged(const omnibox::InputState& new_state);
 
   void UpdateSearchboxContextToolMode(omnibox::ToolMode tool_mode);
 
@@ -242,6 +287,7 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
   bool IsToolEnabled(omnibox::ToolMode tool) const;
   std::u16string GetMenuLabelForTool(omnibox::ToolMode tool) const;
   ui::ImageModel GetIconForTool(omnibox::ToolMode tool) const;
+  std::u16string GetTooltipForTool(omnibox::ToolMode tool) const;
 
   /* Helpers for ModelMode input_state fields. */
   const omnibox::ModelConfig* GetModelConfig(omnibox::ModelMode model) const;
@@ -249,17 +295,26 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
   bool IsModelEnabled(omnibox::ModelMode model) const;
   std::u16string GetMenuLabelForModel(omnibox::ModelMode model) const;
   ui::ImageModel GetIconForModel(omnibox::ModelMode model) const;
+  std::u16string GetTooltipForModel(omnibox::ModelMode model) const;
 
   OmniboxController* GetOmniboxController() const;
   OmniboxEditModel* GetEditModel();
-  void OpenAiMode(OmniboxEditModel::AimActivation activation);
+  void OpenAiMode(
+      OmniboxEditModel::AimActivation activation,
+      omnibox_everywhere::mojom::ComposeboxInitialStatePtr initial_state);
   virtual OmniboxPopupUI* GetOmniboxPopupUI() const;
-  virtual ContextualSearchboxHandler* GetSearchboxHandler() const;
+  virtual bool IsLoomnibox() const;
+  virtual ContextualSearchboxHandler* GetContextualSearchboxHandler() const;
+  contextual_search::ContextualSearchSessionHandle*
+  GetOrCreateContextualSessionHandle() const;
+  bool IsAimPopupOpen() const;
+  Profile* GetProfile() const;
 
   std::unique_ptr<TabSimpleMenuModel> menu_model_;
   std::unique_ptr<TabSimpleMenuModel> shared_tabs_menu_model_;
   base::WeakPtr<OmniboxPopupFileSelector> file_selector_;
   base::WeakPtr<content::WebContents> web_contents_;
+  raw_ptr<ContextualSearchboxHandler> contextual_searchbox_handler_ = nullptr;
   raw_ptr<OmniboxEditModel> edit_model_;
 
   // Needed for using FaviconService.
@@ -281,6 +336,8 @@ class OmniboxContextMenuController : public ui::SimpleMenuModel::Delegate {
 
   mutable std::optional<std::vector<OmniboxContextMenuController::TabInfo>>
       cached_recent_tabs_;
+
+  base::CallbackListSubscription input_state_subscription_;
 
   base::WeakPtrFactory<OmniboxContextMenuController> weak_ptr_factory_{this};
 };

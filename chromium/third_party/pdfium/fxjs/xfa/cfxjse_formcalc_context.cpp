@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "core/fxcrt/cfx_datetime.h"
+#include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/code_point_view.h"
 #include "core/fxcrt/compiler_specific.h"
@@ -1084,7 +1085,7 @@ v8::Local<v8::Value> GetExtractedValue(v8::Isolate* pIsolate,
 v8::Local<v8::Value> GetSimpleValue(
     const v8::FunctionCallbackInfo<v8::Value>& info,
     uint32_t index) {
-  DCHECK(index < static_cast<uint32_t>(info.Length()));
+  DCHECK_LT(index, static_cast<uint32_t>(info.Length()));
   return GetExtractedValue(info.GetIsolate(), info[index]);
 }
 
@@ -5086,7 +5087,7 @@ ByteString CFXJSE_FormCalcContext::GenerateSomExpression(ByteStringView bsName,
 }
 
 std::optional<WideTextBuffer> CFXJSE_FormCalcContext::Translate(
-    cppgc::Heap* pHeap,
+    FXGC_Heap* pHeap,
     WideStringView wsFormcalc) {
   if (wsFormcalc.IsEmpty()) {
     return WideTextBuffer();
@@ -5282,7 +5283,7 @@ bool CFXJSE_FormCalcContext::IsIsoDateFormat(ByteStringView bsData,
 
   int32_t iStyle = pData[4] == '-' ? 1 : 0;
   size_t iPosOff = iStyle == 0 ? 4 : 5;
-  if (!FXSYS_IsDecimalDigit(pData[iPosOff]) ||
+  if (iPosOff + 1 >= pData.size() || !FXSYS_IsDecimalDigit(pData[iPosOff]) ||
       !FXSYS_IsDecimalDigit(pData[iPosOff + 1])) {
     return false;
   }
@@ -5306,7 +5307,7 @@ bool CFXJSE_FormCalcContext::IsIsoDateFormat(ByteStringView bsData,
       return true;
     }
   }
-  if (!FXSYS_IsDecimalDigit(pData[iPosOff]) ||
+  if (iPosOff + 1 >= pData.size() || !FXSYS_IsDecimalDigit(pData[iPosOff]) ||
       !FXSYS_IsDecimalDigit(pData[iPosOff + 1])) {
     return false;
   }

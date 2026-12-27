@@ -377,6 +377,13 @@ class GPU_GLES2_EXPORT Texture final : public TextureBase {
     return face_infos_[0].level_infos.size();
   }
 
+  GLsizei NumMipLevels(size_t face_index = 0) const {
+    if (face_index < face_infos_.size()) {
+      return face_infos_[face_index].num_mip_levels;
+    }
+    return 0;
+  }
+
  private:
   friend class TextureManager;
   friend class TextureRef;
@@ -704,6 +711,8 @@ struct DecoderTextureState {
   bool unpack_alignment_workaround_with_unpack_buffer;
   bool unpack_overlapping_rows_separately_unpack_buffer;
   bool split_level_0_pbo_full_sub_image_2d;
+  bool upload_oversized_mip_levels_via_unpack_buffer;
+  bool use_tex_sub_image_for_client_data_npot_uploads;
 };
 
 // This class keeps track of the textures and their sizes so we can do NPOT and

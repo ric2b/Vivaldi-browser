@@ -8,13 +8,10 @@
 <translation id="1091252999271033193">‏يعني هذا أنّ Chromium سيطلب دائمًا استخدام الموقع الإلكتروني المتوافق مع الأجهزة الجوّالة.</translation>
 <translation id="1115463765356382667">‏يمكنك إكمال هذه الإجراءات المقترَحة أدناه للاستفادة إلى أقصى حدّ من Chromium.</translation>
 <translation id="1185134272377778587">‏لمحة عن Chromium</translation>
-<translation id="119044033865561140">‏يُرجى فتح Chromium على الفور عند استخدام جهاز iPad</translation>
-<translation id="1211450393895337634">‏أصبح فتح Chromium على جهاز iPad أسرع متى أردت تصفُّح الإنترنت.</translation>
 <translation id="1229234641991056119">‏يمكنك استخدام كلمات المرور والسجلّ والإشارات المرجعية وبطاقات الائتمان من Safari على Chromium</translation>
 <translation id="1257458525759135959">‏لحفظ الصور، يُرجى النقر على "الإعدادات" للسماح لمتصفّح Chromium بأن يضيف إلى صورك.</translation>
 <translation id="1260702988262336471">‏فتح قائمة Chromium</translation>
 <translation id="12739128458173458">‏لإرسال علامة التبويب هذه إلى جهاز آخر، عليك تسجيل الدخول إلى متصفِّح Chromium على كلا الجهازين.</translation>
-<translation id="1279797561821266129">‏يمكنك الوصول إلى Chromium بشكل أسرع من خلال شريط التطبيقات</translation>
 <translation id="1361748954329991663">‏إصدار Chromium قديم. في حال عدم توفُّر تحديث في <ph name="BEGIN_LINK" />متجر التطبيقات<ph name="END_LINK" />، قد يعني هذا أن جهازك لم يعد متوافقًا مع الإصدارات الجديدة من Chromium.</translation>
 <translation id="1383876407941801731">البحث</translation>
 <translation id="1423007117030725713">‏يمكنك بدء البحث في علامة تبويب جديدة على Chromium.</translation>
@@ -33,7 +30,6 @@
 <translation id="1553657876656159572">اطّلِع على خلاصة مخصَّصة لك تشمل محتوى عن الأخبار والرياضة والطقس وغير ذلك.</translation>
 <translation id="1561849081734670621">‏لإيقاف "وضع إلغاء الفتح الذكي" في Chromium، عليك إيقافه على جهاز iPhone.</translation>
 <translation id="1569258826720962327">‏استخدام "إجراءات Chrome" على نظام التشغيل iOS</translation>
-<translation id="1573441572176948907">‏ما رأيك بنقل Chromium إلى "شريط التطبيقات"؟</translation>
 <translation id="159029779861043703">‏يحمي Chromium بياناتك الحسّاسة باستخدام ميزة "التعرُّف على الوجه".</translation>
 <translation id="1591119736686995611">‏فتح شبكة علامات تبويب Chromium</translation>
 <translation id="16001233025397167">‏تحميك ميزة "التحقّق من الأمان" من عمليات اختراق البيانات والمواقع الإلكترونية غير الآمنة وغيرها من المشاكل. يمكنك تلقّي تنبيهات بشأن أي مشاكل تتعلّق بالخصوصية أو الأمان يرصدها Chromium.</translation>
@@ -57,6 +53,8 @@
 <translation id="1965068424387304464">‏نصيحة من Chromium: حفظ كلمات المرور أولوية</translation>
 <translation id="1992653360331625459">‏لديك كلمات مرور لهذه الحسابات في "مدير كلمات المرور في Google". وإذا اخترت استيراد إحدى كلمات المرور الموضَّحة أدناه، سيتم استبدال كلمة المرور الحالية بها.</translation>
 <translation id="2006345422933397527">‏تعذّر على Chromium البحث عن تحديثات. يُرجى التحقُّق من اتصال الإنترنت.</translation>
+<translation id="2025935492422922097">‏يعالج Chromium عناوين الصفحات وعناوين URL في مساحة خاصّة في السحابة الإلكترونية</translation>
+<translation id="2027881372245801507">‏لا يؤدي إيقاف الاقتراحات إلى التحكّم في معالجة Chromium لعناوين الصفحات وعناوين URL للميزات الأخرى. يمكنك إدارة إذن الوصول إلى هذه البيانات في <ph name="BEGIN_LINK" />إعدادات المزامنة<ph name="END_LINK" />.</translation>
 <translation id="2042889939382983733">‏عرض سجلّ Chromium</translation>
 <translation id="2052320862053429062">‏يتحقَّق Chromium بانتظام من كلمات مرورك ويقارنها بقوائم تم نشرها على الإنترنت. أثناء هذه العملية، يتم تشفير كلمات المرور وأسماء المستخدمين حتى لا يتمكّن أي طرف آخر من الاطّلاع عليها، بما في ذلك Google.</translation>
 <translation id="2059365270911640413">‏إنهاء عملية إعداد Chromium</translation>
@@ -64,6 +62,7 @@
 <translation id="2168593389981132306">‏تحسين أداء متصفِّح Chromium</translation>
 <translation id="2178608107313874732">‏يتعذر على Chromium استخدام الكاميرا في الوقت الحالي</translation>
 <translation id="2195025571279539885">‏هل ترغب في أن يعرض Chromium ترجمة صفحات <ph name="LANGUAGE_NAME" /> من الموقع الإلكتروني هذا في المرة القادمة؟</translation>
+<translation id="2200643763959651131">‏يمكنك ضبط Chromium كمتصفّح تلقائي لتجنّب نسخ الروابط من التطبيقات الأخرى.</translation>
 <translation id="22313767259766852">‏هذا العنوان محفوظ حاليًا في Chromium. لاستخدامه في جميع منتجات Google، عليك حفظه في حسابك على Google‏، <ph name="USER_EMAIL" />.</translation>
 <translation id="2236584955986023187">‏يعني هذا أنّ Chromium سيطلب دائمًا استخدام الموقع الإلكتروني المتوافق مع الكمبيوتر المكتبي.</translation>
 <translation id="2245694534483711162">‏قد يستخدم Gemini موقعك الجغرافي الدقيق، وذلك استنادًا إلى الإذن الذي منحته لمتصفّح Chromium</translation>
@@ -86,38 +85,39 @@
 <translation id="2485774047568879945">‏ننصحك بضبط Chromium كمتصفّح تلقائي لمشاركة الروابط وفتحها بسهولة</translation>
 <translation id="2512597191798760956">‏اضغط مع الاستمرار على رمز Chromium وانقر على "تعديل الشاشة الرئيسية" (Edit home screen)</translation>
 <translation id="2517624234762908348">‏مزامنة بيانات Chromium</translation>
-<translation id="2575968074225731646">‏يمكنك الوصول إلى Chromium بشكل أسرع من خلال "شريط التطبيقات" على iPhone.</translation>
 <translation id="2592940277904433508">‏مواصلة استخدام Chromium</translation>
 <translation id="2601766165676560303">‏مظهر Chromium على أجهزة iPhone وiPad</translation>
 <translation id="2607609479243848905">‏في حال نسيت عبارة المرور أو أردت تغيير هذه الإعدادات، يمكنك <ph name="BEGIN_LINK" />حذف بيانات Chromium في حسابك<ph name="END_LINK" />.</translation>
 <translation id="2640367368802736659">‏نصيحة عن Chromium: يمكنك البحث عما يظهر أمامك باستخدام "عدسة Google"</translation>
 <translation id="2650312721222849884">‏للاطّلاع على علامات التبويب من أي جهاز تستخدم فيه Chromium، فعِّل المزامنة.</translation>
 <translation id="2684230048001240293">‏يمكنك ضبط Chromium كمتصفّح تلقائي لمزامنة كل من علامات التبويب وكلمات المرور ومعلومات الدفع على جميع أجهزتك.</translation>
-<translation id="2729836253097154631">‏تسجيل الدخول إلى Chromium يتيح لك الوصول إلى بياناتك</translation>
 <translation id="2730884209570016437">‏يتعذر على Chromium استخدام الكاميرا نظرًا لأنها قيد الاستخدام من قِبل تطبيق آخر</translation>
-<translation id="2742952311155593352">‏أوشكت على الانتهاء من إعداد Chromium.</translation>
 <translation id="2798503587425057129">‏فتح قائمة القراءة في Chromium</translation>
 <translation id="28276745681323897">‏يمكنك <ph name="BEGIN_LINK" />إدارة بيانات Chromium التي يتم حفظها<ph name="END_LINK" /> في حسابك على Google.
 
 وللوصول إلى الإعدادات الإضافية التي تستخدم البيانات لتحسين تجربة استخدام Chromium، انتقِل إلى <ph name="BEGIN_LINK" />خدمات Google<ph name="END_LINK" />.</translation>
 <translation id="2832168932648876507">‏يؤدي هذا الاختصار إلى البحث باستخدام الصوت في متصفِّح Chromium.</translation>
 <translation id="2843571538056574338">‏استخدام Chromium للملء التلقائي</translation>
+<translation id="2844923129028437362">‏يمكنك الآن تجنُّب عناء النسخ وضبط Chromium كمتصفّحك التلقائي على iOS.</translation>
 <translation id="2918709798697875261">‏تطلُب مؤسستك منك البقاء في وضع تسجيل الخروج من Chromium.</translation>
 <translation id="2942241131342758843">‏يمكنك استخدام Chromium كمتصفّح تلقائي لفتح الروابط والبحث من خلال التطبيقات المصغَّرة وملء كلمات المرور تلقائيًا في التطبيقات الأخرى.</translation>
 <translation id="2977470724722393594">‏Chromium محدّث</translation>
 <translation id="3044857325852340337">‏تم حذف بيانات Chromium</translation>
 <translation id="3054480780637153380">‏افتح إعدادات Chromium في نظام التشغيل iOS، ثم انقر على "تطبيق المتصفِّح التلقائي" واختَر Chromium.</translation>
+<translation id="3072591112723064972">‏يمكنك ضبط Chromium كمتصفّح تلقائي لفتح الروابط هنا على الفور.</translation>
 <translation id="3115956258722352278">‏هل تريد أن يكون Chromium المتصفِّح التلقائي؟</translation>
 <translation id="3180939591219927904">‏يجب تفعيل خيار "قفل علامات التبويب في وضع التصفّح المتخفي عند إغلاق Chromium"</translation>
+<translation id="3239426886813624481">‏لمشاركة موقعك الجغرافي مع المواقع الإلكترونية، يمكنك النقر على "الإعدادات" للسماح لمتصفّح Chromium باستخدام موقعك الجغرافي.</translation>
 <translation id="327628223428512207">‏يُرجى إدخال عبارة المرور لحفظ كلمة المرور هذه ومزامنة بيانات Chromium على جميع أجهزتك</translation>
 <translation id="328933489847748230">{count,plural, =1{‏يتم الآن عرض نافذة واحدة في Chromium.}zero{‏يتم الآن عرض {count} نافذة في Chromium.}two{‏يتم الآن عرض نافذتَين ({count}) في Chromium.}few{‏يتم الآن عرض {count} نوافذ في Chromium.}many{‏يتم الآن عرض {count} نافذة في Chromium.}other{‏يتم الآن عرض {count} نافذة في Chromium.}}</translation>
+<translation id="3344204225393848305">‏ضبط Chromium كمتصفّح تلقائي</translation>
 <translation id="3344973607274501920">‏تعذّر على متصفِّح Chromium التحقُّق من كلمات المرور. يُرجى التحقُّق من اتصال الإنترنت.</translation>
 <translation id="3366305173356742781">‏بيانات Chromium في حسابك</translation>
 <translation id="3387107508582892610">{THRESHOLD,plural, =1{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقة واحدة ({THRESHOLD}). ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}zero{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}two{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقتَين ({THRESHOLD}). ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}few{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقائق. ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}many{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}other{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. ويمكن أن يشمل ذلك بيانات السجلّ والملء التلقائي.}}</translation>
 <translation id="3410395242749598859">‏لم يتم حفظ بعض بيانات Chromium في <ph name="EMAIL" /> إلى الآن.
 يُرجى الانتظار بضع دقائق قبل تبديل الحسابات. إذا بدّلت الحساب الآن، فسيتم حذف هذه البيانات.</translation>
-<translation id="3420586870838853527">‏نصيحة عن Chromium: ميزة "الحماية المحسّنة للتصفّح الآمن" تحميك على الإنترنت</translation>
 <translation id="3440830787838130530">‏يتيح لك "مدير كلمات المرور في Google" الآن مشاركة أي كلمة مرور مع مجموعة عائلتك بسهولة وأمان</translation>
+<translation id="3445351634096573377">‏يمكنك فتح الروابط من الرسائل والمستندات مباشرةً في Chromium.</translation>
 <translation id="3472200483164753384">‏غير متاح على Chromium Canary</translation>
 <translation id="347967311580159871">‏للوصول إلى الإعدادات الإضافية التي تستخدم البيانات لتحسين تجربة استخدام Chromium، انتقِل إلى <ph name="BEGIN_LINK" />خدمات Google<ph name="END_LINK" />.</translation>
 <translation id="3512168799938877162">‏لم تتم مشاركة كلمة المرور. يُرجى التحقّق من اتصالك بالإنترنت وأنّك سجَّلت الدخول إلى Chromium. ثم أعِد المحاولة.</translation>
@@ -145,8 +145,10 @@
 <translation id="3855938650519180865">‏الميزات الجديدة في Chromium</translation>
 <translation id="3886689467633467988">‏يمكنك تسجيل الدخول إلى هذا الموقع الإلكتروني وإلى Chromium للحصول على إشاراتك المرجعية وغيرها على جميع أجهزتك.</translation>
 <translation id="3949514465204582407">‏نصيحة من Chromium: يمكنك الوصول إلى كلمات المرور في أي تطبيق</translation>
+<translation id="3983298990898629929">‏يمكنك ضبط Chromium كمتصفّح تلقائي لفتح الروابط بنقرة واحدة</translation>
 <translation id="4005283307739974863">‏يؤدي هذا الاختصار إلى فتح صفحة "التحقّق من الأمان" وإجرائه في Chromium.</translation>
 <translation id="4043291146360695975">يتم حفظ كلمات المرور في "مدير كلمات المرور" على هذا الجهاز فقط.</translation>
+<translation id="4046625794029820944">‏لا داعي لنسخ عناوين URL، فما عليك سوى ضبط Chromium كمتصفّح تلقائي لتحميل الصفحات مباشرةً.</translation>
 <translation id="4066426933127344530">‏استخدام Chromium بشكل تلقائي</translation>
 <translation id="4087314024407094071">‏يؤدي هذا الاختصار إلى فتح الإعدادات في Chromium.</translation>
 <translation id="4099085513035183040">‏غير متاح على الإصدار التجريبي من Chromium</translation>
@@ -181,7 +183,6 @@
 <translation id="4790638144988730920">‏مواصلة استخدام بيانات Chromium في حسابك على Google</translation>
 <translation id="4828317641996116749">‏تعذّر على متصفِّح Chromium التحقُّق من جميع كلمات المرور. يُرجى إعادة المحاولة لاحقًا.</translation>
 <translation id="4856138222358683580">‏إجراءات Chromium</translation>
-<translation id="4869706986935301458">‏يُرجى فتح Chromium على الفور عند استخدام هاتف iPhone</translation>
 <translation id="4904452304169763785">‏تتعلّق هذه التنبيهات بشأن أي مشاكل في الخصوصية أو الأمان يرصدها Chromium.</translation>
 <translation id="4962295957157529683">‏يجب إكمال ما كنت تفعله في نافذة Chromium المفتوحة الأخرى.</translation>
 <translation id="4985291216379576555">‏بلا اتصال بالإنترنت، يتعذّر على Chromium البحث عن تحديثات.</translation>
@@ -196,7 +197,6 @@
 <translation id="5131565040785979529">‏يدير نطاق مؤسستك <ph name="DOMAIN" /> الحساب الذي سجَّلت الدخول إليه وطريقة استخدامك لمتصفِّح Chromium.</translation>
 <translation id="5134464247000681876">‏يمكنك فتح الروابط من Gmail و"خرائط Google" وYouTube وتطبيقات أخرى في Chromium</translation>
 <translation id="5203244847421322551">‏بإمكانك الآن حفظ كلمات المرور وملؤها تلقائيًا في Chromium</translation>
-<translation id="5218806323985098884">‏‫Chromium يأتيك بميزات جديدة</translation>
 <translation id="5224391634244552924">‏ما مِن كلمات مرور محفوظة. لا يستطيع Chromium التحقُّق من كلمات المرور إلا عند حفظها.</translation>
 <translation id="5259423875997548710">‏يؤدي هذا الاختصار إلى البحث عن العناصر المرئية في Chromium.</translation>
 <translation id="5284913972719948193">‏يمكنك استيراد بياناتك لاستخدام كلمات المرور والسجلّ والإشارات المرجعية وبطاقات الائتمان على Chromium</translation>
@@ -229,6 +229,7 @@
 
         ويتم حفظ مفاتيح المرور في "مدير كلمات المرور"، ما يتيح لك استخدامها في Chromium على أي جهاز.</translation>
 <translation id="575593940213760950">تم حفظ كلمة المرور في "مدير كلمة المرور" للحساب الحساب <ph name="EMAIL" /></translation>
+<translation id="5786958731263984543">‏يمكنك الآن تجنّب عناء النسخ وفتح الروابط مباشرةً في Chromium.</translation>
 <translation id="584550191241316896">‏تم تسجيل الدخول إلى Chromium</translation>
 <translation id="5862307444128926510">‏مرحبًا بك في Chromium</translation>
 <translation id="5889847953983052353">‏عند تفعيل هذا الخيار:
@@ -240,6 +241,7 @@
     • في حال تعطُّل متصفِّح Chromium، قد تشتمل تفاصيل التعطُّل على بعض المعلومات الشخصية.
 
   • في حال مزامنة السجلّ مع حسابك على Google، قد تتضمّن المقاييس أيضًا معلومات عن عناوين URL التي تنتقل إليها.<ph name="END_INDENT" /></translation>
+<translation id="5908771460212301718">‏يمكنك إكمال المهام السريعة واكتشاف طرق للاستفادة إلى أقصى حدّ من Chromium كالتالي:</translation>
 <translation id="5932787118589620366">‏يؤدي هذا الاختصار إلى حذف بيانات التصفّح في Chromium.</translation>
 <translation id="593808800391107017">‏يمكنك تلقّي تنبيهات بشأن أي مشاكل تتعلّق بالخصوصية أو الأمان يرصدها Chromium تلقائيًا.</translation>
 <translation id="5951593919357934226">‏يمكنك الاستفادة إلى أقصى حدّ من Chromium.</translation>
@@ -248,10 +250,12 @@
 <translation id="6104024151682120539">‏فتح في Chromium</translation>
 <translation id="61109258320235597">‏عليك إدخال عبارة المرور لاستخدام بيانات Chromium وحفظها في حسابك على Google.</translation>
 <translation id="6132149203299792222">‏يمكنك تسجيل الدخول باستخدام حسابك على Google لمزامنة كلمات المرور والإشارات المرجعية وغير ذلك.</translation>
+<translation id="6139490926154511684">‏يمكنك ضبط Chromium كمتصفّح تلقائي لفتح الروابط بنقرة واحدة بدلاً من نسخها.</translation>
 <translation id="6148377327556085395">‏إضافة الإشارات المرجعية إلى Chromium</translation>
 <translation id="6154098560469640583">‏يؤدي هذا الإعداد إلى فتح Chromium عند النقر على الروابط في الرسائل والمستندات والتطبيقات الأخرى.</translation>
 <translation id="6157162508956739031">‏يمكنك تسجيل الدخول بسرعة إلى التطبيقات والمواقع الإلكترونية من خلال ملء كلمات المرور ومفاتيح المرور تلقائيًا من Chromium</translation>
 <translation id="6170619162539716595">‏يرجى السماح لمتصفِّح Chromium باستخدام "خرائط Google" لإعلامك بالاتجاهات مع معلومات محلية عن العناوين التي تم رصدها.</translation>
+<translation id="6170834619568075230">‏يمكنك استخدام "عدسة Google" في Chromium للبحث عن أي محتوى يظهر لك</translation>
 <translation id="6244277266078678766">سيتم حفظ البيانات في "مدير كلمات المرور" ضِمن حساب <ph name="USER_EMAIL" /></translation>
 <translation id="6268381023930128611">‏هل تريد الخروج من Chromium؟</translation>
 <translation id="6301717043141881464">‏للوصول بسهولة إلى كلمات المرور المحفوظة واستخدامها في تطبيقاتك الأخرى، ما عليك سوى استخدام ميزة "الملء التلقائي" في Chromium</translation>
@@ -269,10 +273,11 @@
 <translation id="6566303693324540692">‏نصيحة عن Chromium: يمكنك نقله إلى الشاشة الرئيسية</translation>
 <translation id="6574750762636192517">‏إدارة كلمات المرور في Chromium</translation>
 <translation id="6590232959690355435">‏يؤدي هذا الاختصار إلى فتح صفحة "سجلّ Chromium".</translation>
-<translation id="6649269674808477353">‏أصبح فتح Chromium على هاتف iPhone أسرع متى أردت تصفُّح الإنترنت.</translation>
 <translation id="6674470628873622334">‏يؤدي هذا الاختصار إلى فتح علامة تبويب جديدة في وضع التصفُّح المتخفي في Chromium.</translation>
 <translation id="6680609900732453726">‏للحفاظ على خصوصية بيانات التصفُّح المتخفي، ننصحك بتفعيل خيار مصادقة الجهاز عند إغلاق Chromium</translation>
+<translation id="6696512128741076907">‏يمكنك ضبط Chromium كمتصفّح تلقائي لفتح الروابط على الفور من التطبيقات الأخرى.</translation>
 <translation id="6752854822223394465">‏تعمل مؤسستك حاليًا على إعداد Chromium...</translation>
+<translation id="6777348401413221846">‏فيديو بملء الشاشة حول طريقة ضبط Chromium كمتصفِّح تلقائي: يُرجى فتح إعدادات Chromium في نظام التشغيل iOS، ثم النقر على "تطبيق المتصفِّح التلقائي" (Default Browser App) واختيار Chromium.</translation>
 <translation id="6794054469102824109">‏يؤدي هذا الاختصار إلى فتح لعبة الديناصور في Chromium.</translation>
 <translation id="6820823224820483452">‏تعذّر على متصفِّح Chromium التحقُّق من جميع كلمات المرور. يُرجى إعادة المحاولة غدًا.</translation>
 <translation id="6830782797004194206">‏يمكنك تسجيل الدخول بشكل أسرع باستخدام ميزة "الملء التلقائي" في Chromium</translation>
@@ -281,9 +286,11 @@
 <translation id="6852799557929001644">‏يمكنك الوصول إلى كلمات مرورك على Chromium وغيرها في التطبيقات الأخرى على هذا الجهاز.</translation>
 <translation id="6887138405044152640">‏لإرسال علامة التبويب هذه إلى جهاز آخر، عليك تسجيل الدخول إلى Chromium على ذلك الجهاز.</translation>
 <translation id="6911341667534646387">‏مواصلة استخدام بيانات Chromium في حسابك على Google</translation>
+<translation id="6992760259282302305">‏استخدام Chromium كمتصفّح تلقائي</translation>
 <translation id="7018284295775193585">‏يتعذّر تحديث Chromium.</translation>
 <translation id="7055269218854630176">‏يدير نطاق مؤسستك <ph name="DOMAIN" /> الحساب الذي تسجِّل الدخول إليه وطريقة استخدامك لمتصفِّح Chromium. ويمكن لمشرفك إعداد ميزات معيّنة أو حظرها.</translation>
 <translation id="7099326575020694068">‏يتعذر على Chromium استخدام الكاميرا في وضع تقسيم العرض</translation>
+<translation id="7110290529575835890">‏يمكنك فتح الروابط مباشرةً في Chromium في المرة القادمة بدون نسخ عناوين URL أولاً.</translation>
 <translation id="7165402419892018581">‏اختيار Chromium للاستفادة من ميزة "الملء التلقائي"</translation>
 <translation id="7175400662502680481">‏تم الكشف عن كلمة المرور الخاصة بك في عملية اختراق للبيانات، لذلك ينصح "مدير كلمات المرور في Google" بتغييرها الآن.</translation>
 <translation id="7185731475720473450">‏لن يتم تشفير طُرق الدفع والعناوين. ولن تتم مزامنة سجلّ التصفُّح من Chromium.
@@ -300,8 +307,8 @@
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7395825497086981028">سيتم حفظ كلمة المرور في "مدير كلمات المرور" لعنوان البريد الإلكتروني <ph name="EMAIL" />.</translation>
 <translation id="7434848749522628428">سيتم حفظ مفتاح المرور هذا في "مدير كلمات المرور" ضمن الحساب <ph name="USER_EMAIL" /></translation>
+<translation id="7453822113116681031">‏يمكنك جعل Chromium المتصفّح التلقائي لفتح الروابط بنقرة واحدة</translation>
 <translation id="7504829997542308412">‏فتح Chromium</translation>
-<translation id="7507535968973352823">‏يُرجى وضع Chromium في المنطقة السفلية للوصول إليه في أي وقت</translation>
 <translation id="7531461704633548377">‏من Chromium</translation>
 <translation id="7554983317097061001">‏نصيحة من Chromium: انقُل Chromium إلى شريط التطبيقات</translation>
 <translation id="7576863740961052505">‏إدارة إعدادات Chromium</translation>
@@ -312,6 +319,7 @@
 <translation id="7762622637388462191">‏يمكنك قفل علامات التبويب في وضع التصفُّح المتخفي عند مغادرة Chromium أو التبديل إلى تطبيق مختلف.</translation>
 <translation id="7763454117143368771">‏يمكنك استخدام Chromium كمتصفّح تلقائي لحماية نفسك من المواقع الإلكترونية الضارة وحماية كلمات المرور الخاصة بك.</translation>
 <translation id="7784950022329154821">‏قفل علامات التبويب في وضع التصفّح المتخفي عند إغلاق Chromium</translation>
+<translation id="7798616345453618228">‏يمكنك ضبط Chromium كمتصفّح تلقائي لفتح المحتوى على الويب تلقائيًا.</translation>
 <translation id="78025249032851484">‏إصدار Chromium الحالي قديم.</translation>
 <translation id="784098351033299289">‏يستخدم Chromium "خرائط Google" لإعلامك بالاتجاهات مع معلومات محلية عن روابط الخرائط</translation>
 <translation id="7859018312476869945">‏عند الكتابة في شريط العناوين أو مربّع البحث، يرسل Chromium ما تكتبه إلى محرك البحث التلقائي للحصول على اقتراحات أفضل. يتم إيقاف هذا الإعداد في "وضع التصفّح المتخفي".</translation>
@@ -321,7 +329,6 @@
 <translation id="7934404985878918282">‏الاطّلاع على قائمة القراءة في Chromium</translation>
 <translation id="7935734571048689933">‏متصفِّح Chromium مُدار</translation>
 <translation id="7951793218148208717">‏يؤدي هذا الاختصار إلى فتح علامة تبويب جديدة في Chromium.</translation>
-<translation id="7957726318578167662">‏يمكنك استخدام Chromium بكل سهولة عند النقر على الروابط في الرسائل أو التطبيقات الأخرى.</translation>
 <translation id="7980860476903281594">‏يشارك Chromium موقعك الجغرافي مع المواقع الإلكترونية التي تسمح بها.</translation>
 <translation id="7994322153108931467">‏للحصول على نصائح مفيدة حول استخدام Chromium، يمكنك تفعيل الإشعارات في إعدادات أجهزة iOS.</translation>
 <translation id="7997159823054171568">‏ضبط Chromium كمتصفِّح تلقائي</translation>
@@ -330,6 +337,7 @@
 <translation id="8014091604604659473">‏تمّ تسجيل الخروج من Chromium</translation>
 <translation id="8104697640054703121">‏الحصول على أعلى مستويات الحماية من المواقع الإلكترونية الخطيرة في Chromium</translation>
 <translation id="8119542592987737574">‏يمكنك الوصول إلى Chromium بشكل أسرع من خلال شريط التطبيقات في الشاشة الرئيسية على هاتف iPhone.</translation>
+<translation id="8119553494985516751">‏يمكنك فتح الروابط بشكل أسرع عند ضبط Chromium ليكون المتصفّح التلقائي</translation>
 <translation id="8164086860209325020">‏الانتقال إلى إعدادات Chromium</translation>
 <translation id="8197822717502700527">‏يمكنك الآن الاستفادة بشكل أفضل من Chromium على جهازك.</translation>
 <translation id="8236210361418193126">الاستيراد إلى "مدير كلمات المرور"</translation>
@@ -339,17 +347,19 @@
 <translation id="8385503371191508165">بدء حفظ مفاتيح المرور باستخدام "مدير كلمات المرور"</translation>
 <translation id="8390323835464055390">‏مع ميزة "الملء التلقائي" في Chromium، أصبح تسجيل الدخول إلى أي تطبيق سهلاً باستخدام كلمات المرور ومفاتيح المرور المحفوظة</translation>
 <translation id="8409374867500149834">‏يوفِّر لك Chromium أعلى مستوى من الحماية ضد المواقع الإلكترونية الضارة.</translation>
+<translation id="8428449554948979733">‏إخفاء خيار "استخدام Chromium كمتصفّح تلقائي"</translation>
 <translation id="8543509361021925846">{THRESHOLD,plural, =1{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقة واحدة ({THRESHOLD}). سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}zero{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}two{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقتَين ({THRESHOLD}). سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}few{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقائق. سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}many{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}other{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة. سيتم حذف البيانات التي تم حفظها على هذا الجهاز فقط أثناء تسجيل دخولك. ويمكن أن يشمل ذلك السجلّ وكلمات المرور.}}</translation>
 <translation id="8586442755830160949">‏حقوق الطبع والنشر لعام <ph name="YEAR" /> لصالح The Chromium Authors. جميع الحقوق محفوظة.</translation>
 <translation id="8602103377623855616">‏صفحة Chromium</translation>
 <translation id="865600487977764604">‏يوفّر لك هذا الوضع حماية في Chromium، ويمكن استخدامه لتحسين مستوى أمانك في تطبيقات Google الأخرى عندما تكون مسجِّلاً دخولك.</translation>
 <translation id="8663480472502753423">‏تحديث متصفِّح Chromium باستمرار</translation>
 <translation id="8685813584220679697">‏يُرجى تسجيل الدخول إلى هذا الموقع الإلكتروني وإلى Chromium.</translation>
+<translation id="8697693743327341604">‏إذا اخترت أحد الاقتراحات أو تجاهلته، فسيعرض لك Chromium اقتراحات أكثر صلة في المستقبل بناءً عليه.</translation>
+<translation id="869832267508702259">‏يمكنك ضبط Chromium كمتصفّح تلقائي للحصول على معلومات Gemini أينما تصفّحت</translation>
 <translation id="8698780336333802489">‏الاستيراد إلى Chromium</translation>
 <translation id="8730503818204408000">‏يؤدي هذا الاختصار إلى فتح إعدادات Chromium لضبطه كمتصفِّح تلقائي.</translation>
 <translation id="8754966941001340678">‏يقترح Chromium استخدام مستوى الحماية المحسَّنة</translation>
 <translation id="8759037115129007407">‏لا يمكن لأفراد عائلتك تلقّي كلمات المرور الآن. اطلب منهم تحديث تطبيق Chromium ومزامنة كلمات المرور لديهم. <ph name="BEGIN_LINK" />مزيد من المعلومات<ph name="END_LINK" /></translation>
-<translation id="8769418653786388149">‏‫Chromium معك في أي مكان</translation>
 <translation id="8776843108004031667">‏ستتم إزالة هذا الحساب بالإضافة إلى أي بيانات لم يتم حفظها من Chromium.</translation>
 <translation id="8793333988063379360">‏يمكنك العثور على إعدادات Chromium والمزيد هنا</translation>
 <translation id="8805148242934787134">‏ضبط Chromium كمتصفِّح تلقائي</translation>
@@ -358,7 +368,6 @@
 <translation id="8860548555286245440">‏فتح عناوين URL في وضع التصفُّح المتخفي من Chromium</translation>
 <translation id="8880024619507699923">‏تطلُب المؤسسة منك تسجيل الدخول لاستخدام Chromium. <ph name="BEGIN_LINK" />مزيد من المعلومات<ph name="END_LINK" /></translation>
 <translation id="8900052431807804054">‏الحصول على أعلى مستويات الأمان في Chromium</translation>
-<translation id="8908791447256515663">‏يمكنك الوصول إلى Chromium بشكل أسرع من خلال "شريط التطبيقات" على iPad.</translation>
 <translation id="8925569192291721236">‏يمكنك متابعة آخر أخبار تتبّع الأسعار ونصائح Chromium.</translation>
 <translation id="8939412301975414416">‏للحصول على ميزات أمان الأطفال في Chromium، يمكنك إما استخدام حساب Google تم إعداده لطفل أو استخدام Chromium بدون حساب.</translation>
 <translation id="8950326149985259075">{THRESHOLD,plural, =1{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقة واحدة ({THRESHOLD}).}zero{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة.}two{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة دقيقتَين ({THRESHOLD}).}few{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقائق.}many{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة.}other{‏يحدث هذا الإجراء في حال عدم استخدام Chromium لمدة {THRESHOLD} دقيقة.}}</translation>
@@ -377,6 +386,7 @@
 <translation id="9177628952266852500">‏‫<ph name="EMAIL" />. متصفِّح Chromium مُدار.</translation>
 <translation id="921174536258924340">‏تعذّر على متصفِّح Chromium التحقُّق من جميع كلمات المرور. يُرجى إعادة المحاولة غدًا أو <ph name="BEGIN_LINK" />التحقُّق من كلمات المرور في حسابك على Google<ph name="END_LINK" />.</translation>
 <translation id="924957577793602335">‏إضافة لمستك الخاصة إلى Chromium</translation>
+<translation id="925642420047255224">‏يمكنك استخدام Chromium عند النقر على الروابط في الرسائل والمستندات والتطبيقات الأخرى في أي وقت</translation>
 <translation id="981812233959540767">‏تشغيل لعبة الديناصور في Chromium</translation>
 <translation id="985602178874221306">The Chromium Authors</translation>
 <translation id="986520777495807752">‏ضبط Chromium كمتصفِّح تلقائي</translation>

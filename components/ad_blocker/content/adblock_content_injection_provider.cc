@@ -8,6 +8,7 @@
 #include "components/ad_blocker/content/index/adblock_rules_index.h"
 #include "components/ad_blocker/content/simple_index_base_query.h"
 #include "components/ad_blocker/content/utils.h"
+#include "components/ad_blocker/core/types.h"
 #include "components/ad_blocker/public/content/adblock_rule_service.h"
 #include "components/ad_blocker/public/core/adblock_request_filter_rule_types.h"
 #include "components/content_injection/content_injection_service.h"
@@ -40,6 +41,7 @@ content_injection::mojom::InjectionsForFramePtr
 ContentInjectionProvider::GetInjectionsForFrame(
     const GURL& url,
     content::RenderFrameHost* frame) {
+  CHECK(frame);
   auto result = content_injection::mojom::InjectionsForFrame::New();
 
   if (!url.SchemeIsHTTPOrHTTPS())
@@ -47,78 +49,84 @@ ContentInjectionProvider::GetInjectionsForFrame(
 
   std::string stylesheet;
 
-  for (auto group : {RuleGroup::kTrackingRules, RuleGroup::kAdBlockingRules}) {
-    RulesIndex* rule_index = rule_service_->GetRuleIndex(group);
-    if (!rule_index) {
-      continue;
-    }
+  const RulesIndex* rule_index = rule_service_->GetRuleIndex();
+  if (!rule_index) {
+    return result;
+  }
 
-    const ActivationResults* activations = nullptr;
-    // The url we get here comes from the blink document its ref part may have
-    // been removed.
-    if (url.GetWithoutRef() == frame->GetLastCommittedURL().GetWithoutRef()) {
-      activations = &DocumentState::GetActivations(group, frame);
-    } else {
-      for (base::SafeRef<content::NavigationHandle> navigation_handle :
-           frame->GetPendingCommitCrossDocumentNavigations()) {
-        if (navigation_handle->GetURL().GetWithoutRef() ==
-            url.GetWithoutRef()) {
-          activations =
-              &NavigationTrackerImpl::GetForNavigationHandle(*navigation_handle)
-                   ->GetActivations(group);
-        }
+  const ActivationStates* activations = nullptr;
+
+  // The url we get here comes from the blink document its ref part may have
+  // been removed.
+  if (url.GetWithoutRef() == frame->GetLastCommittedURL().GetWithoutRef()) {
+    activations = &DocumentState::GetActivations(frame);
+  } else {
+    for (base::SafeRef<content::NavigationHandle> navigation_handle :
+         frame->GetPendingCommitCrossDocumentNavigations()) {
+      if (navigation_handle->GetURL().GetWithoutRef() == url.GetWithoutRef()) {
+        activations =
+            &NavigationTrackerImpl::GetForNavigationHandle(*navigation_handle)
+                 ->GetActivations();
       }
     }
+  }
 
-    DCHECK(activations) << "Contact julien if you find a wayn to hit this";
-    if (!activations) {
+  std::optional<ActivationStatesImpl> temp_activations;
+  if (!activations) {
+    if (!CanFilterUrl(url, false)) {
+      activations = &RuleServiceImpl::GetDefaultActivations();
+    } else {
       // Somehow, we are getting activations for a document for which the
       // url doesn't match this frame. Unclear how this happens.
       content::RenderFrameHost* parent = frame->GetParent();
-      activations = &rule_index->FindActivations(
-          SimpleIndexBaseQuery(url, parent ? parent->GetLastCommittedOrigin()
-                                           : url::Origin::Create(url)));
+      url::Origin origin =
+          parent ? parent->GetLastCommittedOrigin() : url::Origin::Create(url);
+      BlockingCategories active_categories = ToBlockingCategories(
+          rule_service_->GetRuleManager()->GetBlockingCategoriesForOrigin(
+              origin));
+      temp_activations.emplace(
+          active_categories,
+          &rule_index->FindActivations(active_categories,
+                                       SimpleIndexBaseQuery(url, origin)),
+          nullptr);
+      activations = &*temp_activations;
     }
-    CHECK(activations);
+  }
+  CHECK(activations);
 
-    const bool disable_specific_cosmetic_rules =
-        activations->by_type[ActivationType::kSpecificHide].IsDecision(
-            RuleDecision::kPass);
-    const bool disable_generic_cosmetic_rules =
-        activations->by_type[ActivationType::kGenericHide].IsDecision(
-            RuleDecision::kPass);
-    if (activations->IsDocumentDecision(RuleDecision::kPass) ||
-        (disable_generic_cosmetic_rules && disable_specific_cosmetic_rules)) {
-      continue;
-    }
+  BlockingCategories active_categories = activations->GetActiveCategories();
+  BlockingCategories generic_hide_categories =
+      activations->HasActivationDecision(ActivationType::kGenericHide,
+                                         RuleDecision::kPass);
+  RulesIndex::InjectionData injection_data =
+      rule_index->GetInjectionDataForOrigin(
+          url::Origin::Create(url), active_categories,
+          activations->HasActivationDecision(ActivationType::kSpecificHide,
+                                             RuleDecision::kPass),
+          generic_hide_categories);
 
-    RulesIndex::InjectionData injection_data =
-        rule_index->GetInjectionDataForOrigin(url::Origin::Create(url),
-                                              disable_specific_cosmetic_rules,
-                                              disable_generic_cosmetic_rules);
-    if (!disable_generic_cosmetic_rules) {
-      stylesheet += rule_index->GetDefaultStylesheet();
-    }
-    stylesheet += injection_data.stylesheet;
+  BlockingCategories default_stylesheet_categories = active_categories;
+  default_stylesheet_categories.RemoveAll(generic_hide_categories);
+  stylesheet += rule_index->GetDefaultStylesheet(default_stylesheet_categories);
+  stylesheet += injection_data.stylesheet;
 
-    for (auto& injection : injection_data.scriptlet_injections) {
-      auto enabled_injection =
-          content_injection::mojom::EnabledStaticInjection::New();
-      enabled_injection->key =
-          std::string(kContentInjectionPrefix) + injection.first;
-      // uBO uses 1-based placeholders, but the content-injection implementation
-      // takes 0-based placeholders for simplicity.
-      // Therefore, we insert an empty placeholder so that the remaining
-      // placeholders match the 1-based index.
-      // abp and adg both use a single placeholder which we chose to number as
-      // 1 to match this scheme.
-      enabled_injection->placeholder_replacements.push_back(std::string());
-      for (auto& placeholder_replacement : injection.second) {
-        enabled_injection->placeholder_replacements.push_back(
-            std::move(placeholder_replacement));
-      }
-      result->static_injections.push_back(std::move(enabled_injection));
+  for (auto& injection : injection_data.scriptlet_injections) {
+    auto enabled_injection =
+        content_injection::mojom::EnabledStaticInjection::New();
+    enabled_injection->key =
+        std::string(kContentInjectionPrefix) + injection.first;
+    // uBO uses 1-based placeholders, but the content-injection implementation
+    // takes 0-based placeholders for simplicity.
+    // Therefore, we insert an empty placeholder so that the remaining
+    // placeholders match the 1-based index.
+    // abp and adg both use a single placeholder which we chose to number as
+    // 1 to match this scheme.
+    enabled_injection->placeholder_replacements.push_back(std::string());
+    for (auto& placeholder_replacement : injection.second) {
+      enabled_injection->placeholder_replacements.push_back(
+          std::move(placeholder_replacement));
     }
+    result->static_injections.push_back(std::move(enabled_injection));
   }
 
   if (!stylesheet.empty()) {

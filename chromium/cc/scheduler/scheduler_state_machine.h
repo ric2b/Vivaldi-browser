@@ -260,6 +260,10 @@ class CC_EXPORT SchedulerStateMachine {
   // SetCriticalBeginMainFrameToActivateIsFast.
   bool ImplLatencyTakesPriority() const;
 
+  // Notifies that we have received an input event. This is used for
+  // unthrottling.
+  void NotifyInputEvent();
+
   // Indicates that a new begin main frame flow needs to be performed, either
   // to pull updates from the main thread to the impl, or to push deltas from
   // the impl thread to main.
@@ -269,7 +273,7 @@ class CC_EXPORT SchedulerStateMachine {
   // of the interval since the last one. This is to be used in cases where
   // `SetThrottleMainFrames()` has been called, and we have an "urgent" update
   // that should not wait more than necessary.
-  void SetNeedsBeginMainFrame(bool now);
+  void SetNeedsBeginMainFrame(bool now, bool unthrottled = false);
   void SetUrgentBeginMainFramePending();
   bool needs_begin_main_frame() const { return needs_begin_main_frame_; }
 
@@ -382,6 +386,10 @@ class CC_EXPORT SchedulerStateMachine {
 
   void SetRequestHighFramerate(bool flag);
 
+  int consecutive_no_damage_main_frames() const {
+    return consecutive_no_damage_main_frames_;
+  }
+
  protected:
   bool BeginFrameRequiredForAction() const;
   bool BeginFrameNeededForVideo() const;
@@ -476,10 +484,7 @@ class CC_EXPORT SchedulerStateMachine {
 
   int consecutive_checkerboard_animations_ = 0;
   int consecutive_no_damage_main_frames_ = 0;
-  const int repeated_no_damage_frame_throttling_threshold1_;
-  const int repeated_no_damage_frame_throttling_threshold2_;
-  const int repeated_no_damage_frame_throttling_factor1_;
-  const int repeated_no_damage_frame_throttling_factor2_;
+  const bool throttle_repeated_no_damage_frames_ = false;
   int pending_submit_frames_ = 0;
   int submit_frames_with_current_layer_tree_frame_sink_ = 0;
   bool needs_redraw_ = false;

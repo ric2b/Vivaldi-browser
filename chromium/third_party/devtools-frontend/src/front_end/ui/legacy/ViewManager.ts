@@ -39,7 +39,7 @@ import {type AnyWidget, VBox, type Widget} from './Widget.js';
 
 const UIStrings = {
   /**
-   * @description Aria label for the tab panel view container
+   * @description Accessible label for a panel view container.
    * @example {Sensors} PH1
    */
   sPanel: '{PH1} panel',
@@ -173,7 +173,7 @@ export interface EventTypes {
 }
 
 export class ViewManager extends Common.ObjectWrapper.ObjectWrapper<EventTypes> {
-  readonly views = new Map<string, View>();
+  readonly views: Map<string, View> = new Map<string, View>();
   private readonly locationNameByViewId = new Map<string, string>();
   private readonly locationOverrideSetting: Common.Settings.Setting<Record<string, string>>;
 

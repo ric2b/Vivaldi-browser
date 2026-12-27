@@ -12,6 +12,7 @@
 #include "ash/accelerators/accelerator_prefs_delegate.h"
 #include "ash/constants/ash_features.h"
 #include "ash/constants/ash_switches.h"
+#include "ash/constants/chrome_switches.h"
 #include "ash/game_dashboard/game_dashboard_delegate.h"
 #include "ash/public/cpp/app_types_util.h"
 #include "ash/public/cpp/new_window_delegate.h"
@@ -36,8 +37,6 @@
 #include "chrome/browser/ash/arc/arc_util.h"
 #include "chrome/browser/ash/arc/locked_fullscreen/arc_locked_fullscreen_manager.h"
 #include "chrome/browser/ash/arc/session/arc_service_launcher.h"
-#include "chrome/browser/ash/browser_delegate/browser_controller.h"
-#include "chrome/browser/ash/browser_delegate/browser_delegate.h"
 #include "chrome/browser/ash/file_manager/path_util.h"
 #include "chrome/browser/ash/multidevice_setup/multidevice_setup_service_factory.h"
 #include "chrome/browser/ash/scanner/chrome_scanner_delegate.h"
@@ -66,20 +65,14 @@
 #include "chrome/browser/ui/ash/shell_delegate/tab_scrubber.h"
 #include "chrome/browser/ui/ash/user_education/chrome_user_education_delegate.h"
 #include "chrome/browser/ui/ash/wm/coral_delegate_impl.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
-#include "chrome/browser/ui/browser_window.h"
-#include "chrome/browser/ui/chrome_pages.h"
-#include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
-#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/webui/ash/diagnostics_dialog/diagnostics_dialog.h"
 #include "chrome/browser/web_applications/web_app_provider.h"
 #include "chrome/common/chrome_paths.h"
-#include "chrome/common/chrome_switches.h"
 #include "chromeos/ash/components/audio/system_sounds_delegate_impl.h"
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"
+#include "chromeos/ash/components/browser_delegate/browser_controller.h"
+#include "chromeos/ash/components/browser_delegate/browser_delegate.h"
 #include "chromeos/ash/components/channel/channel_info.h"
 #include "chromeos/ash/components/specialized_features/feedback.h"
 #include "chromeos/ash/experiences/clipboard/clipboard_history_controller_delegate_impl.h"
@@ -96,11 +89,13 @@
 #include "content/public/browser/device_service.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/media_session_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "extensions/browser/app_window/app_window.h"
 #include "extensions/browser/app_window/app_window_registry.h"
 #include "extensions/common/constants.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "ui/aura/client/aura_constants.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
@@ -421,7 +416,7 @@ bool ChromeShellDelegate::IsLoggingRedirectDisabled() const {
   }
 
   return base::CommandLine::ForCurrentProcess()->HasSwitch(
-      switches::kDisableLoggingRedirect);
+      ash::switches::kDisableLoggingRedirect);
 }
 
 base::FilePath ChromeShellDelegate::GetPrimaryUserDownloadsFolder() const {
@@ -531,8 +526,7 @@ void ChromeShellDelegate::ForceSkipWarningUserOnClose(
     ash::BrowserDelegate* browser =
         ash::BrowserController::GetInstance()->GetBrowserForWindow(window);
     if (browser) {
-      UnloadController::From(&browser->GetBrowser())
-          ->set_force_skip_warning_user_on_close(true);
+      browser->SetSkipWarningUserOnClose(true);
     }
   }
 }
@@ -627,5 +621,5 @@ void ChromeShellDelegate::OpenMultitaskingSettings() {
 
 bool ChromeShellDelegate::IsNoFirstRunSwitchOn() const {
   return base::CommandLine::ForCurrentProcess()->HasSwitch(
-      ::switches::kNoFirstRun);
+      ash::chrome_switches::kNoFirstRun);
 }

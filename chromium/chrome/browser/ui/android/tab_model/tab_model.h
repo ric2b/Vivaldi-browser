@@ -58,7 +58,7 @@ class TabModel : public TabListInterface {
   // LINT.ThenChange(//chrome/browser/tabmodel/android/java/src/org/chromium/chrome/browser/tabmodel/TabList.java:INVALID_TAB_INDEX)
 
   // GENERATED_JAVA_ENUM_PACKAGE: org.chromium.chrome.browser.tabmodel
-  enum class TabModelType {
+  enum class TabModelType : uint8_t {
     // A standard tab model that contains tabs from a profile.
     kStandard,
     // An empty tab model that contains no tabs.
@@ -96,8 +96,7 @@ class TabModel : public TabListInterface {
     // - Tabs opened via a keyboard shortcut.
     FROM_CHROME_UI,
     // Opened during the restoration process on startup or when merging two
-    //  instances of
-    // Chrome in Android N+ multi-instance mode.
+    // instances of Chrome in Android N+ multi-instance mode.
     FROM_RESTORE,
     // Opened from the long press context menu. Will be brought to the
     // foreground.
@@ -158,7 +157,10 @@ class TabModel : public TabListInterface {
     // Used for tab pre-warming where the reason for tab creation is not yet
     // known.
     UNSET,
-    // Used when creating a tab to keep synced tab groups up to date.
+    // Used when opening a tab in the background at an explicit index (e.g., to
+    // keep synced tab groups up to date, or for tabs received via Send Tab to
+    // Self). This does not trigger adjacency logic in Java, allowing the
+    // requested position to be respected.
     FROM_SYNC_BACKGROUND,
     // Open most recent tab in foregroud, used by ctrl-shift-t to restore
     // most recently closed tab or tabs.
@@ -189,6 +191,11 @@ class TabModel : public TabListInterface {
     FROM_TIPS_NOTIFICATIONS,
     // Open tab using the TabListInterface API in the background.
     FROM_TAB_LIST_INTERFACE_BACKGROUND,
+    // Opened to load the first URL specified in the session startup URLs user
+    // preference.
+    FROM_SESSION_STARTUP_WITH_URLS_PREF,
+    // Opened to load an omnibox search query in a new tab in the background.
+    FROM_OMNIBOX_BACKGROUND,
     // Must be last.
     SIZE
   };
@@ -328,9 +335,12 @@ class TabModel : public TabListInterface {
       base::PassKey<tabs_api::AndroidTabStripModelAdapter>) = 0;
 
   chrome::android::ActivityType activity_type() const { return activity_type_; }
-  const std::optional<chrome::android::CustomTabProfileType>&
-  custom_tab_profile_type() const {
-    return custom_tab_profile_type_;
+  std::optional<chrome::android::CustomTabProfileType> custom_tab_profile_type()
+      const {
+    if (has_custom_tab_profile_type_) {
+      return custom_tab_profile_type_value_;
+    }
+    return std::nullopt;
   }
   TabModelType GetTabModelType() const { return tab_model_type_; }
   bool IsEmptyRegularModelForEphemeralOrIncognitoCct() const;
@@ -357,12 +367,6 @@ class TabModel : public TabListInterface {
   void SetSessionId(SessionID sessionId);
 
  private:
-  raw_ptr<Profile, DanglingUntriaged> profile_;
-
-  chrome::android::ActivityType activity_type_;
-  std::optional<chrome::android::CustomTabProfileType> custom_tab_profile_type_;
-  TabModelType tab_model_type_;
-
   // The LiveTabContext associated with TabModel.
   // Used to restore closed tabs through the TabRestoreService.
   std::unique_ptr<AndroidLiveTabContext> live_tab_context_;
@@ -371,10 +375,18 @@ class TabModel : public TabListInterface {
   std::unique_ptr<browser_sync::SyncedWindowDelegateAndroid>
       synced_window_delegate_;
 
+  raw_ptr<Profile, DanglingUntriaged> profile_;
+
   // Unique identifier of this TabModel for session restore. This id is only
   // unique within the current session, and is not guaranteed to be unique
   // across sessions.
   SessionID session_id_;
+
+  chrome::android::ActivityType activity_type_;
+  TabModelType tab_model_type_;
+  chrome::android::CustomTabProfileType custom_tab_profile_type_value_ =
+      chrome::android::CustomTabProfileType::kRegular;
+  bool has_custom_tab_profile_type_ = false;
 
   // Records metrics about which percentage of syncable tabs are actually
   // synced.

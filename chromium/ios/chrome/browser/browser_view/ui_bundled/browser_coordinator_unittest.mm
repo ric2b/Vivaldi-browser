@@ -38,7 +38,7 @@
 #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
 #import "ios/chrome/browser/ntp/ui_bundled/new_tab_page_coordinator.h"
 #import "ios/chrome/browser/omnibox/model/omnibox_focus/omnibox_focus_browser_agent.h"
-#import "ios/chrome/browser/save_to_photos/ui_bundled/save_to_photos_coordinator.h"
+#import "ios/chrome/browser/reader_mode/model/reader_mode_browser_agent_delegate.h"
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_sync_service_factory.h"
 #import "ios/chrome/browser/search_engines/model/template_url_service_factory.h"
 #import "ios/chrome/browser/segmentation_platform/model/segmentation_platform_service_factory.h"
@@ -49,22 +49,19 @@
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_manager_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list_observer.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_opener.h"
-#import "ios/chrome/browser/shared/public/commands/activity_service_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
+#import "ios/chrome/browser/shared/public/commands/find_in_page_commands.h"
 #import "ios/chrome/browser/shared/public/commands/gemini_commands.h"
 #import "ios/chrome/browser/shared/public/commands/help_commands.h"
 #import "ios/chrome/browser/shared/public/commands/promos_manager_commands.h"
-#import "ios/chrome/browser/shared/public/commands/save_image_to_photos_command.h"
-#import "ios/chrome/browser/shared/public/commands/save_to_photos_commands.h"
+#import "ios/chrome/browser/shared/public/commands/reader_mode_options_commands.h"
 #import "ios/chrome/browser/shared/public/commands/scene_commands.h"
+#import "ios/chrome/browser/shared/public/commands/scene_sign_in_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/sync_presenter_commands.h"
-#import "ios/chrome/browser/sharing/ui_bundled/sharing_coordinator.h"
-#import "ios/chrome/browser/sharing/ui_bundled/sharing_params.h"
 #import "ios/chrome/browser/signin/model/authentication_service.h"
 #import "ios/chrome/browser/signin/model/authentication_service_factory.h"
-#import "ios/chrome/browser/signin/model/fake_authentication_service_delegate.h"
 #import "ios/chrome/browser/start_surface/ui_bundled/start_surface_recent_tab_browser_agent.h"
 #import "ios/chrome/browser/sync/model/sync_error_browser_agent.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
@@ -118,8 +115,7 @@ class BrowserCoordinatorTest : public PlatformTest {
         ios::BookmarkModelFactory::GetDefaultFactory());
     test_profile_builder.AddTestingFactory(
         AuthenticationServiceFactory::GetInstance(),
-        AuthenticationServiceFactory::GetFactoryWithDelegate(
-            std::make_unique<FakeAuthenticationServiceDelegate>()));
+        AuthenticationServiceFactory::GetDefaultFactory());
     test_profile_builder.AddTestingFactory(
         segmentation_platform::SegmentationPlatformServiceFactory::
             GetInstance(),
@@ -180,9 +176,13 @@ class BrowserCoordinatorTest : public PlatformTest {
     // to SettingsCommands, that needs to be mocked and dispatched
     // as well.
     mock_scene_handler_ = OCMProtocolMock(@protocol(SceneCommands));
+    id mock_scene_signin_handler =
+        OCMProtocolMock(@protocol(SceneSignInCommands));
     id mock_settings_handler = OCMProtocolMock(@protocol(SettingsCommands));
     [dispatcher startDispatchingToTarget:mock_scene_handler_
                              forProtocol:@protocol(SceneCommands)];
+    [dispatcher startDispatchingToTarget:mock_scene_signin_handler
+                             forProtocol:@protocol(SceneSignInCommands)];
     [dispatcher startDispatchingToTarget:mock_settings_handler
                              forProtocol:@protocol(SettingsCommands)];
 
@@ -291,102 +291,6 @@ TEST_F(BrowserCoordinatorTest, ShowDownloadsFolder) {
   [browser_coordinator stop];
 }
 
-// Tests showDownloadsFolder shows download list UI when feature is enabled.
-TEST_F(BrowserCoordinatorTest, ShowDownloadList) {
-  base::test::ScopedFeatureList feature_list;
-  feature_list.InitAndEnableFeature(kDownloadList);
-
-  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
-  [browser_coordinator start];
-
-  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id<BrowserCoordinatorCommands> handler =
-      HandlerForProtocol(dispatcher, BrowserCoordinatorCommands);
-
-  // When the download list feature is enabled, showDownloadsFolder should
-  // present the download list UI instead of opening Files.app.
-  [handler showDownloadsFolder];
-
-  // Verify that the download list coordinator was created.
-  EXPECT_NE(browser_coordinator.downloadListCoordinator, nil);
-
-  [browser_coordinator stop];
-}
-
-// Tests that `-showShareSheet` is leaving fullscreen and starting the share
-// coordinator.
-TEST_F(BrowserCoordinatorTest, ShowShareSheet) {
-  TestFullscreenController* controller =
-      TestFullscreenController::FromBrowser(browser_.get());
-
-  controller->EnterFullscreen();
-  ASSERT_EQ(0.0, controller->GetProgress());
-
-  UIView* source = [[UIView alloc] init];
-
-  id classMock = OCMClassMock([SharingCoordinator class]);
-  SharingCoordinator* mockSharingCoordinator = classMock;
-  OCMExpect([classMock alloc]).andReturn(classMock);
-  OCMExpect([[classMock ignoringNonObjectArgs]
-                initWithBaseViewController:[OCMArg any]
-                                   browser:browser_.get()
-                                    params:[OCMArg any]
-                                sourceItem:source])
-      .andReturn(mockSharingCoordinator);
-  OCMExpect([mockSharingCoordinator start]);
-
-  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
-  [browser_coordinator start];
-  [browser_coordinator showShareSheetFromShareButton:source];
-
-  // Check that fullscreen is exited.
-  EXPECT_EQ(1.0, controller->GetProgress());
-
-  [browser_coordinator stop];
-
-  // Check that -start has been called.
-  EXPECT_OCMOCK_VERIFY(classMock);
-}
-
-// Tests that `-showShareSheetForChromeApp` is instantiating the
-// SharingCoordinator with SharingParams where scenario is ShareChrome, leaving
-// fullscreen and starting the share coordinator.
-TEST_F(BrowserCoordinatorTest, ShowShareSheetForChromeApp) {
-  TestFullscreenController* controller =
-      TestFullscreenController::FromBrowser(browser_.get());
-
-  controller->EnterFullscreen();
-  ASSERT_EQ(0.0, controller->GetProgress());
-
-  id expectShareChromeScenarioArg =
-      [OCMArg checkWithBlock:^BOOL(SharingParams* params) {
-        return params.scenario == SharingScenario::ShareChrome;
-      }];
-
-  id classMock = OCMClassMock([SharingCoordinator class]);
-  SharingCoordinator* mockSharingCoordinator = classMock;
-  OCMExpect([classMock alloc]).andReturn(classMock);
-  OCMExpect([[classMock ignoringNonObjectArgs]
-                initWithBaseViewController:[OCMArg any]
-                                   browser:browser_.get()
-                                    params:expectShareChromeScenarioArg
-                                sourceItem:[OCMArg any]])
-      .andReturn(mockSharingCoordinator);
-  OCMExpect([mockSharingCoordinator start]);
-
-  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
-  [browser_coordinator start];
-  [browser_coordinator showShareSheetForChromeApp];
-
-  // Check that fullscreen is exited.
-  EXPECT_EQ(1.0, controller->GetProgress());
-
-  [browser_coordinator stop];
-
-  // Check that -start has been called.
-  EXPECT_OCMOCK_VERIFY(classMock);
-}
-
 // Tests that BrowserCoordinator properly implements
 // the NewTabPageTabHelperDelegate protocol.
 TEST_F(BrowserCoordinatorTest, NewTabPageTabHelperDelegate) {
@@ -423,66 +327,6 @@ TEST_F(BrowserCoordinatorTest, NewTabPageTabHelperDelegate) {
   }
 }
 
-// Tests that BrowserCoordinator starts and stops the SaveToPhotosCoordinator
-// properly when SaveToPhotosCommands are issued.
-
-TEST_F(BrowserCoordinatorTest, StartsAndStopsSaveToPhotosCoordinator) {
-  // Mock the SaveToPhotosCoordinator class.
-  id mockSaveToPhotosCoordinator =
-      OCMStrictClassMock([SaveToPhotosCoordinator class]);
-
-  // Start the BrowserCoordinator.
-  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
-  [browser_coordinator start];
-
-  // At rest, check the SaveToPhotosCoordinator is nil.
-  EXPECT_EQ(browser_coordinator.saveToPhotosCoordinator, nil);
-
-  CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
-  id<SaveToPhotosCommands> handler =
-      HandlerForProtocol(dispatcher, SaveToPhotosCommands);
-
-  // Insert a web state into the Browser.
-  InsertWebState();
-
-  GURL fakeImageURL("http://www.example.com/image.jpg");
-  web::Referrer fakeImageReferrer;
-  web::WebState* webState = GetActiveWebState();
-  SaveImageToPhotosCommand* command = [[SaveImageToPhotosCommand alloc]
-      initWithImageURL:fakeImageURL
-              referrer:fakeImageReferrer
-              webState:webState
-               frameID:"fake_frame_id"
-           frameOrigin:url::Origin::Create(GURL("http://chromium.test/"))];
-
-  // Tests that -[BrowserCoordinator saveImageToPhotos:] starts the
-  // SaveToPhotosCoordinator.
-  OCMExpect([mockSaveToPhotosCoordinator alloc])
-      .andReturn(mockSaveToPhotosCoordinator);
-  OCMExpect([[mockSaveToPhotosCoordinator ignoringNonObjectArgs]
-                initWithBaseViewController:browser_coordinator.viewController
-                                   browser:browser_.get()
-                                  imageURL:command.imageURL
-                                  referrer:command.referrer
-                                  webState:command.webState.get()
-                                   frameID:command.frameID
-                               frameOrigin:command.frameOrigin])
-      .andReturn(mockSaveToPhotosCoordinator);
-  OCMExpect([(SaveToPhotosCoordinator*)mockSaveToPhotosCoordinator start]);
-  [handler saveImageToPhotos:command];
-  EXPECT_OCMOCK_VERIFY(mockSaveToPhotosCoordinator);
-  EXPECT_NE(browser_coordinator.saveToPhotosCoordinator, nil);
-
-  // Tests that -[BrowserCoordinator stopSaveToPhotos:] stops the
-  // SaveToPhotosCoordinator.
-  OCMExpect([mockSaveToPhotosCoordinator stop]);
-  [handler stopSaveToPhotos];
-  EXPECT_OCMOCK_VERIFY(mockSaveToPhotosCoordinator);
-  EXPECT_EQ(browser_coordinator.saveToPhotosCoordinator, nil);
-
-  [browser_coordinator stop];
-}
-
 // Tests that the `-showDefaultBrowserPromoAfterRemindMeLater` command does not
 // crash.
 TEST_F(BrowserCoordinatorTest, ShowDefaultBrowserPromoAfterRemindMeLater) {
@@ -508,6 +352,19 @@ TEST_F(BrowserCoordinatorTest,
   [browser_coordinator start];
 
   [browser_coordinator overscrollActionRefresh:overscroll_actions_controller];
+
+  [browser_coordinator stop];
+}
+
+// Tests that the BrowserCoordinator early returns from `hideFindUI` if it
+// doesn't have an active web state.
+TEST_F(BrowserCoordinatorTest, NoCrashOnHideFindUIWithNoActiveWebState) {
+  BrowserCoordinator* browser_coordinator = GetBrowserCoordinator();
+  [browser_coordinator start];
+
+  id<FindInPageCommands> handler =
+      HandlerForProtocol(browser_->GetCommandDispatcher(), FindInPageCommands);
+  [handler hideFindUI];
 
   [browser_coordinator stop];
 }
@@ -724,4 +581,31 @@ TEST_F(BrowserCoordinatorTest, ShowBookmarksLimitExceededHelp) {
   EXPECT_OCMOCK_VERIFY((OCMockObject*)mock_scene_handler_);
 
   [browser_coordinator stop];
+}
+
+// Tests that stopping BrowserCoordinator also stops the child
+// ReaderModeCoordinator so that deallocating BrowserCoordinator does not crash.
+TEST_F(BrowserCoordinatorTest, StopChildCoordinatorsStopsReaderMode) {
+  @autoreleasepool {
+    BrowserCoordinator* browser_coordinator = [[BrowserCoordinator alloc]
+        initWithBaseViewController:base_view_controller_
+                           browser:browser_.get()];
+    [browser_coordinator start];
+
+    id<ReaderModeBrowserAgentDelegate> reader_mode_delegate =
+        static_cast<id<ReaderModeBrowserAgentDelegate>>(browser_coordinator);
+    [reader_mode_delegate readerModeBrowserAgent:nil showContentAnimated:NO];
+
+    CommandDispatcher* dispatcher = browser_->GetCommandDispatcher();
+    EXPECT_TRUE([dispatcher
+        dispatchingForProtocol:@protocol(ReaderModeOptionsCommands)]);
+
+    [browser_coordinator stop];
+
+    EXPECT_FALSE([dispatcher
+        dispatchingForProtocol:@protocol(ReaderModeOptionsCommands)]);
+
+    WebNavigationBrowserAgent::FromBrowser(browser_.get())->SetDelegate(nil);
+    browser_coordinator = nil;
+  }
 }

@@ -18,13 +18,15 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "build/chromeos_buildflags.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/net/stub_resolver_config_reader.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
@@ -55,6 +57,8 @@
 #include "net/cookies/cookie_constants.h"
 #include "net/cookies/cookie_inclusion_status.h"
 #include "net/dns/mock_host_resolver.h"
+#include "net/first_party_sets/first_party_set_metadata.h"
+#include "net/first_party_sets/first_party_sets_context_config.h"
 #include "net/net_buildflags.h"
 #include "sandbox/policy/features.h"
 #include "services/network/public/cpp/features.h"
@@ -645,7 +649,7 @@ class SystemNetworkContextManagerHttpNegotiateHeader
   }
 
   content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
  protected:
@@ -764,7 +768,7 @@ class SystemNetworkContextManagerWithFirstPartySetComponentBrowserTest
     base::test::TestFuture<net::FirstPartySetMetadata> future;
     net::SchemefulSite site(GURL("https://a.test"));
     content::FirstPartySetsHandler::GetInstance()->ComputeFirstPartySetMetadata(
-        site, site, net::FirstPartySetsContextConfig(), future.GetCallback());
+        site, site, future.GetCallback());
     ASSERT_TRUE(future.Wait());
   }
 
@@ -804,7 +808,7 @@ class SystemNetworkContextManagerWithFirstPartySetComponentBrowserTest
   }
 
   content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
  private:
@@ -879,13 +883,9 @@ IN_PROC_BROWSER_TEST_F(
 
   const GURL url_b_cross_site(https_server()->GetURL(
       kHostB, "/cross_site_iframe_factory.html?b.test(a.test)"));
-  // Since the sites are in the same Related Website Sets, we're expecting the
-  // EXCLUDE_THIRD_PARTY_BLOCKED_WITHIN_FIRST_PARTY_SET exclusion reason.
   const net::CookieInclusionStatus expected_third_party_inclusion_status =
       net::CookieInclusionStatus::MakeFromReasonsForTesting(
           {net::CookieInclusionStatus::ExclusionReason::
-               EXCLUDE_THIRD_PARTY_BLOCKED_WITHIN_FIRST_PARTY_SET,
-           net::CookieInclusionStatus::ExclusionReason::
                EXCLUDE_THIRD_PARTY_PHASEOUT},
           {net::CookieInclusionStatus::WarningReason::WARN_PORT_MISMATCH});
   const CookieAccess expected_third_party_access{

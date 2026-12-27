@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//components/signin/features.gni")
+
 assert(is_win || is_mac || is_linux || is_chromeos)
 
 source_set("delete_address_profile_dialog_view") {
@@ -15,4 +17,260 @@ source_set("delete_address_profile_dialog_view") {
     "//ui/base",
     "//ui/views",
   ]
+}
+
+source_set("address_editor_view") {
+  public = [ "address_editor_view.h" ]
+  sources = [ "address_editor_view.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//components/autofill/core/browser",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+  deps = [
+    "//chrome/browser/ui/views:layout_provider",
+    "//components/strings:components_strings",
+    "//ui/base",
+    "//ui/color",
+  ]
+}
+
+source_set("autofill_location_bar_bubble") {
+  public = [ "autofill_location_bar_bubble.h" ]
+  sources = [ "autofill_location_bar_bubble.cc" ]
+  public_deps = [
+    "//chrome/browser/ui/autofill",
+    "//chrome/browser/ui/views/location_bar",
+    "//ui/base/metadata",
+  ]
+}
+
+source_set("autofill_bubble_utils") {
+  public = [ "autofill_bubble_utils.h" ]
+  sources = [ "autofill_bubble_utils.cc" ]
+  public_deps = [
+    "//components/autofill/core/browser:legal_message_line",
+    "//ui/views",
+  ]
+  deps = [
+    "//chrome/browser/ui/views:layout_provider",
+    "//components/strings:components_strings",
+    "//components/vector_icons",
+    "//ui/base",
+    "//ui/base:features",
+  ]
+}
+
+source_set("address_bubble_base_view") {
+  public = [ "address_bubble_base_view.h" ]
+  sources = [ "address_bubble_base_view.cc" ]
+  public_deps = [
+    ":autofill_location_bar_bubble",
+    "//chrome/browser/ui/autofill",
+    "//ui/base/metadata",
+  ]
+}
+
+source_set("edit_address_profile_view") {
+  public = [ "edit_address_profile_view.h" ]
+  sources = [ "edit_address_profile_view.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//components/autofill/core/browser",
+    "//ui/views",
+  ]
+  deps = [
+    ":address_editor_view",
+    "//chrome/browser/autofill",
+    "//chrome/browser/ui/tabs:tabs_public",
+    "//chrome/browser/ui/views:layout_provider",
+    "//components/constrained_window",
+    "//components/strings:components_strings",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/mojom",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/views",
+  ]
+}
+
+source_set("save_address_profile_view") {
+  public = [ "save_address_profile_view.h" ]
+  sources = [ "save_address_profile_view.cc" ]
+  public_deps = [
+    ":address_bubble_base_view",
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//chrome/browser/ui/views/location_bar",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+  deps = [
+    ":autofill_bubble_utils",
+    "//chrome/app/vector_icons",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/hats",
+    "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/accessibility",
+    "//components/strings:components_strings",
+    "//components/vector_icons",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/color",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("update_address_profile_view") {
+  public = [ "update_address_profile_view.h" ]
+  sources = [ "update_address_profile_view.cc" ]
+  public_deps = [
+    ":address_bubble_base_view",
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//chrome/browser/ui/views/location_bar",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+  deps = [
+    ":autofill_bubble_utils",
+    "//chrome/app/vector_icons",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/ui/views:layout_provider",
+    "//components/autofill/core/browser",
+    "//components/strings:components_strings",
+    "//components/vector_icons",
+    "//ui/base",
+    "//ui/color",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+if (enable_dice_support) {
+  source_set("address_sign_in_promo_view") {
+    public = [ "address_sign_in_promo_view.h" ]
+    sources = [ "address_sign_in_promo_view.cc" ]
+    public_deps = [
+      ":address_bubble_base_view",
+      "//chrome/browser/ui/autofill",
+      "//ui/base/metadata",
+    ]
+    deps = [
+      "//chrome/browser:resources",
+      "//chrome/browser/signin",
+      "//chrome/browser/ui/signin",
+      "//components/signin/public/base",
+      "//components/strings:components_strings",
+      "//ui/base",
+      "//ui/views",
+    ]
+  }
+}
+
+source_set("autofill_field_promo_view_impl") {
+  public = [ "autofill_field_promo_view_impl.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("autofill_field_promo_view_impl_impl") {
+  sources = [ "autofill_field_promo_view_impl.cc" ]
+  public_deps = [
+    ":autofill_field_promo_view_impl",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/views/autofill/popup",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("at_memory_promo_bubble_view") {
+  public = [ "at_memory_promo_bubble_view.h" ]
+  public_deps = [
+    ":autofill_location_bar_bubble",
+    "//components/user_education/common",
+    "//ui/base/metadata",
+  ]
+}
+
+source_set("at_memory_promo_bubble_view_impl") {
+  sources = [ "at_memory_promo_bubble_view.cc" ]
+  public_deps = [
+    ":at_memory_promo_bubble_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    "//base",
+    "//chrome/app/theme:theme_resources",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/actions:actions_headers",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/frame:toolbar_button_provider",
+    "//chrome/browser/ui/views/user_education",
+    "//components/personal_context/core",
+    "//components/strings:components_strings",
+    "//components/user_education/common",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/views",
+  ]
+}
+
+source_set("autofill_bubble_handler_impl") {
+  public = [ "autofill_bubble_handler_impl.h" ]
+  sources = [ "autofill_bubble_handler_impl.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/autofill",
+    "//components/autofill/core/browser",
+    "//components/signin/public/base:signin_buildflags",
+    "//ui/views",
+  ]
+  deps = [
+    ":save_address_profile_view",
+    ":update_address_profile_view",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui/views:bubble_anchor_util_views",
+    "//chrome/browser/ui/views/autofill/autofill_ai",
+    "//chrome/browser/ui/views/autofill/payments:filled_card_information_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:manage_saved_iban_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:mandatory_reauth_confirmation_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:mandatory_reauth_opt_in_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:offer_notification_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:omnibox_autofill_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:payments_churned_users_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:save_card_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:save_card_manage_cards_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:save_card_offer_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:save_iban_bubble_view",
+    "//chrome/browser/ui/views/autofill/payments:save_payment_method_and_virtual_card_enroll_confirmation_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:virtual_card_enroll_bubble_views",
+    "//chrome/browser/ui/views/autofill/payments:wallet_reminder_notice_bubble_view",
+    "//chrome/browser/ui/views/frame:toolbar_button_provider",
+    "//ui/base",
+  ]
+
+  if (enable_dice_support) {
+    deps += [ ":address_sign_in_promo_view" ]
+  }
 }

@@ -4,55 +4,48 @@
 
 package org.chromium.chrome.browser.tasks.tab_management.vertical_tabs;
 
-import static androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID;
-import static androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.UNSET;
-
-import android.animation.ObjectAnimator;
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.Color;
-import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.InsetDrawable;
+import android.text.TextUtils;
 import android.view.MotionEvent;
-import android.view.TouchDelegate;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.animation.LinearInterpolator;
 import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.ColorInt;
+import androidx.annotation.StringRes;
 import androidx.annotation.VisibleForTesting;
-import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.view.ViewCompat;
 import androidx.core.widget.ImageViewCompat;
 
-import com.google.android.material.progressindicator.CircularProgressIndicator;
-
 import org.chromium.base.DeviceInfo;
+import org.chromium.base.Token;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.R.string;
-import org.chromium.chrome.browser.actor.ui.ActorUiTabController.UiTabState;
-import org.chromium.chrome.browser.actor.ui.TabIndicatorStatus;
 import org.chromium.chrome.browser.incognito.IncognitoUtils;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.tab.TabUtils;
 import org.chromium.chrome.browser.tab_ui.TabCardThemeUtil;
 import org.chromium.chrome.browser.tasks.tab_management.TabActionButtonData;
+import org.chromium.chrome.browser.tasks.tab_management.TabActionListener;
 import org.chromium.chrome.browser.tasks.tab_management.TabListViewBinderUtils;
 import org.chromium.chrome.browser.tasks.tab_management.TabProperties;
 import org.chromium.chrome.browser.tasks.tab_management.TabUiThemeUtil;
-import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabHoverCardController.TabHoverCardListener;
+import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabHoverController.TabHoverListener;
 import org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabListProperties.RailCollapseState;
 import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
 import org.chromium.chrome.tab_ui.R;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.styles.SemanticColorUtils;
+import org.chromium.components.browser_ui.util.TextResolver;
+import org.chromium.components.browser_ui.util.motion.MotionEventInfo;
 import org.chromium.components.tab_groups.TabGroupColorPickerUtils;
-import org.chromium.ui.base.DeviceFormFactor;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.base.ViewUtils;
 import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -62,71 +55,43 @@ import org.chromium.ui.modelutil.PropertyModel;
 class TabVerticalViewBinder {
     private static final float ROTATION_COLLAPSED = 0f;
     private static final float ROTATION_EXPANDED = 180f;
-    private static final float ACTUATION_SPINNER_ROTATION_DEGREES = 360f;
-    private static final long ACTUATION_SPINNER_DURATION_MS = 2000L;
     @VisibleForTesting static final long CHEVRON_ANIMATION_DURATION_MS = 200L;
 
+    private static boolean isTablet(Context context) {
+        return VerticalTabUtils.isTablet(context);
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Public Entry-Point Binders
+    // ---------------------------------------------------------------------------------------------
 
     /**
      * Binds PropertyModel properties of a standard tab item to the row's ViewGroup elements.
      *
      * @param model the model containing the tab properties.
-     * @param view the root ViewGroup representing the standard tab row item.
+     * @param view the root VerticalTabItemLayout representing the standard tab row item.
      * @param propertyKey the specific property key to bind, or null to bind all properties.
      */
-    public static void bindTab(PropertyModel model, ViewGroup view, PropertyKey propertyKey) {
-
-        bindCommonProperties(model, view, propertyKey);
+    static void bindTab(PropertyModel model, VerticalTabItemLayout view, PropertyKey propertyKey) {
+        bindTabCommonProperties(model, view, propertyKey);
 
         if (TabProperties.TITLE == propertyKey) {
             updateTitle(R.id.tab_title, model, view);
+            updateParentPadding(model, view, /* isHeader= */ false);
         } else if (TabProperties.IS_SELECTED == propertyKey
+                || TabProperties.IS_MULTI_SELECTED == propertyKey
                 || TabProperties.IS_INCOGNITO == propertyKey) {
             updateRegularColors(model, view);
-            updateIcons(model, view);
+            updateParentPadding(model, view, /* isHeader= */ false);
         } else if (TabProperties.TAB_ACTION_BUTTON_DATA == propertyKey) {
-            View actionButton = view.findViewById(R.id.action_button);
-            if (actionButton != null) {
-                TabListViewBinderUtils.bindActionButton(
-                        model, actionButton, model.get(TabProperties.TAB_ACTION_BUTTON_DATA));
-            }
+            TabListViewBinderUtils.bindActionButton(
+                    model, view.getActionButton(), model.get(TabProperties.TAB_ACTION_BUTTON_DATA));
             updateIcons(model, view);
         } else if (TabProperties.TAB_GROUP_ID == propertyKey) {
             updateChildRowPadding(model, view);
-        } else if (TabProperties.CONTENT_DESCRIPTION_TEXT_RESOLVER == propertyKey) {
-            TabListViewBinderUtils.updateContentDescription(model, view);
-        } else if (TabProperties.ACCESSIBILITY_DELEGATE == propertyKey) {
-            view.setAccessibilityDelegate(model.get(TabProperties.ACCESSIBILITY_DELEGATE));
-        } else if (TabProperties.ACTION_BUTTON_DESCRIPTION_TEXT_RESOLVER == propertyKey) {
-            @Nullable View actionButton = view.findViewById(R.id.action_button);
-            if (actionButton != null) {
-                TabListViewBinderUtils.updateActionButtonContentDescription(model, actionButton);
-            }
-        } else if (TabProperties.MEDIA_INDICATOR == propertyKey) {
-            ImageView mediaIndicator = view.findViewById(R.id.media_indicator_icon);
-            if (mediaIndicator != null) {
-                @MediaState int mediaState = model.get(TabProperties.MEDIA_INDICATOR);
-                if (mediaState != MediaState.NONE) {
-                    mediaIndicator.setImageResource(TabUtils.getMediaIndicatorDrawable(mediaState));
-                }
-            }
-            updateIcons(model, view);
-        } else if (TabProperties.ACTOR_UI_STATE == propertyKey) {
-            TabListViewBinderUtils.setupActorIndicator(model, view);
-            updateIcons(model, view);
-        } else if (TabProperties.IS_GLIC_ACTIVE == propertyKey) {
-            boolean isGlicActive = TabListViewBinderUtils.setupGlicIndicator(model, view);
-            updateGlicIndicatorBar(isGlicActive, view);
         } else if (TabProperties.RAIL_COLLAPSE_STATE == propertyKey) {
-            updateTabItemSize(
-                    model,
-                    view,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
             updateTitle(R.id.tab_title, model, view);
-            updateChildRowPadding(model, view);
-            updateParentPadding(model, view);
+            updateParentPadding(model, view, /* isHeader= */ false);
             updateIcons(model, view);
         }
     }
@@ -135,31 +100,22 @@ class TabVerticalViewBinder {
      * Binds PropertyModel properties of a compact, icon-only pinned tab row to the view elements.
      *
      * @param model the model containing the tab properties.
-     * @param view the root ViewGroup representing the pinned tab row item.
+     * @param view the root VerticalTabItemLayout representing the pinned tab row item. It must
+     *     already have been switched to pinned display by {@link
+     *     VerticalTabItemLayout#configureAsPinnedTab()}, which the view factory that creates pinned
+     *     rows does once per view.
      * @param propertyKey the specific property key to bind, or null to bind all properties.
      */
-    public static void bindPinnedTab(PropertyModel model, ViewGroup view, PropertyKey propertyKey) {
-        if (view.getId() == R.id.hidden_pinned_tab) {
-            return;
-        }
-        bindCommonProperties(model, view, propertyKey);
+    static void bindPinnedTab(
+            PropertyModel model, VerticalTabItemLayout view, @Nullable PropertyKey propertyKey) {
+        bindTabCommonProperties(model, view, propertyKey);
 
-        if (TabProperties.TITLE == propertyKey) {
-            view.setContentDescription(model.get(TabProperties.TITLE));
+        if (TabProperties.TITLE == propertyKey || TabProperties.IS_PINNED == propertyKey) {
+            updateContentDescription(model, view);
         } else if (TabProperties.IS_SELECTED == propertyKey
+                || TabProperties.IS_MULTI_SELECTED == propertyKey
                 || TabProperties.IS_INCOGNITO == propertyKey) {
             updatePinnedColors(model, view);
-        } else if (TabProperties.RAIL_COLLAPSE_STATE == propertyKey) {
-            Resources resources = view.getContext().getResources();
-            updateTabItemSize(
-                    model,
-                    view,
-                    resources.getDimensionPixelSize(R.dimen.vertical_tab_pinned_item_width),
-                    resources.getDimensionPixelSize(R.dimen.vertical_tab_pinned_item_height));
-            updateChildRowPadding(model, view);
-        } else if (TabProperties.IS_GLIC_ACTIVE == propertyKey) {
-            boolean isGlicActive = TabListViewBinderUtils.setupGlicIndicator(model, view);
-            updateGlicIndicatorBar(isGlicActive, view);
         }
     }
 
@@ -170,64 +126,176 @@ class TabVerticalViewBinder {
      * @param view the root ViewGroup representing the tab group header row item.
      * @param propertyKey the specific property key to bind.
      */
-    public static void bindTabGroupHeader(
-            PropertyModel model, ViewGroup view, PropertyKey propertyKey) {
+    static void bindTabGroupHeader(PropertyModel model, ViewGroup view, PropertyKey propertyKey) {
         bindCommonProperties(model, view, propertyKey);
 
         if (TabProperties.TITLE == propertyKey) {
             updateTitle(R.id.group_title, model, view);
+            updateParentPadding(model, view, /* isHeader= */ true);
         } else if (TabProperties.TAB_GROUP_CARD_COLOR == propertyKey
                 || TabProperties.IS_INCOGNITO == propertyKey) {
             updateGroupHeaderColors(model, view);
-        } else if (TabProperties.CONTENT_DESCRIPTION_TEXT_RESOLVER == propertyKey) {
-            TabListViewBinderUtils.updateContentDescription(model, view);
-            updateAccessibilityDelegate(model, view);
         } else if (TabProperties.IS_COLLAPSED == propertyKey) {
             updateChevronRotation(model, view);
-            TabListViewBinderUtils.updateContentDescription(model, view);
-            updateAccessibilityDelegate(model, view);
+            updateContentDescription(model, view);
         } else if (TabProperties.RAIL_COLLAPSE_STATE == propertyKey) {
-            updateTabItemSize(
-                    model,
-                    view,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            int itemHeight = getTabItemHeight(view.getContext());
+            updateTabItemSize(model, view, ViewGroup.LayoutParams.MATCH_PARENT, itemHeight);
             updateTitle(R.id.group_title, model, view);
             updateChildRowPadding(model, view);
+            updateParentPadding(model, view, /* isHeader= */ true);
+            updateGroupHeaderIcons(model, view, view.isHovered());
+        } else if (TabProperties.TAB_ACTION_BUTTON_DATA == propertyKey) {
+            View menuButton = view.findViewById(R.id.menu_button);
+            if (menuButton != null) {
+                TabListViewBinderUtils.bindActionButton(
+                        model, menuButton, model.get(TabProperties.TAB_ACTION_BUTTON_DATA));
+            }
+            setupTabGroupHeaderHoverListener(model, view);
         }
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Tab Dimension Helpers
+    // ---------------------------------------------------------------------------------------------
+
+    static int getTabItemHeight(Context context) {
+        return context.getResources()
+                .getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_item_height_tablet
+                                : R.dimen.vertical_tab_item_height);
+    }
+
+    static int getPinnedItemHeight(Context context) {
+        return context.getResources()
+                .getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_pinned_item_height_tablet
+                                : R.dimen.vertical_tab_pinned_item_height);
+    }
+
+    static int getPinnedItemMinWidth(Context context) {
+        return context.getResources()
+                .getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_pinned_item_min_width_tablet
+                                : R.dimen.vertical_tab_pinned_item_min_width);
+    }
+
+    /** Returns the tab height for the row type. */
+    private static int getRowHeight(VerticalTabItemLayout view) {
+        Context context = view.getContext();
+        return view.isPinned() ? getPinnedItemHeight(context) : getTabItemHeight(context);
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Common Property Binding Helpers
+    // ---------------------------------------------------------------------------------------------
 
     /**
-     * Binds common property keys shared by all tab row views, preventing duplicate routing logic.
+     * Binds property keys shared by every row type, including tab group headers.
      *
      * @param model the model containing the tab properties.
-     * @param view the root ViewGroup representing the tab row item.
+     * @param view the root ViewGroup representing the row item.
      * @param propertyKey the specific property key to bind.
      */
     private static void bindCommonProperties(
-            PropertyModel model, ViewGroup view, PropertyKey propertyKey) {
-        if (TabProperties.FAVICON_FETCHER == propertyKey) {
-            updateFaviconImage(model, view);
-        } else if (TabProperties.IS_LOADING == propertyKey) {
-            updateIcons(model, view);
-        } else if (TabProperties.TAB_CLICK_LISTENER == propertyKey) {
-            TabListViewBinderUtils.setNullableClickListener(
-                    model.get(TabProperties.TAB_CLICK_LISTENER), view, model);
+            PropertyModel model, ViewGroup view, @Nullable PropertyKey propertyKey) {
+        if (view.getVisibility() != View.VISIBLE) {
+            view.setVisibility(View.VISIBLE);
+        }
+        if (view.getAlpha() != 1.0f) {
+            view.setAlpha(1.0f);
+        }
+        // Since TAB_CONTEXT_CLICK_LISTENER is now disabled for Vertical Tabs, consume context
+        // clicks at the child tab item level so performContextClick() does not bubble up to the
+        // parent RecyclerView's context click listener. Tab item right-clicks are handled via the
+        // RecyclerView's onInterceptTouchEvent.
+        view.setOnContextClickListener(v -> true);
+
+        if (TabProperties.TAB_CLICK_LISTENER == propertyKey) {
+            setNullableClickListener(model.get(TabProperties.TAB_CLICK_LISTENER), view, model);
         } else if (TabProperties.TAB_LONG_CLICK_LISTENER == propertyKey) {
             TabListViewBinderUtils.setNullableLongClickListener(
                     model.get(TabProperties.TAB_LONG_CLICK_LISTENER), view, model);
         } else if (TabProperties.TAB_CONTEXT_CLICK_LISTENER == propertyKey) {
             TabListViewBinderUtils.setNullableContextClickListener(
                     model.get(TabProperties.TAB_CONTEXT_CLICK_LISTENER), view, model);
+        } else if (TabProperties.CONTENT_DESCRIPTION_TEXT_RESOLVER == propertyKey) {
+            updateContentDescription(model, view);
+        } else if (TabProperties.ACCESSIBILITY_DELEGATE == propertyKey) {
+            view.setAccessibilityDelegate(model.get(TabProperties.ACCESSIBILITY_DELEGATE));
+        } else if (TabProperties.ACTION_BUTTON_DESCRIPTION_TEXT_RESOLVER == propertyKey) {
+            View button = view.findViewById(R.id.action_button);
+            if (button == null) button = view.findViewById(R.id.menu_button);
+            if (button != null) {
+                TabListViewBinderUtils.updateActionButtonContentDescription(model, button);
+            }
         }
     }
 
-    // Icon Update Helpers.
-    // Icons priority when rail is collapsed: action > ai > media > loading > favicon
+    /**
+     * Binds property keys shared by the standard and pinned tabs, on top of {@link
+     * #bindCommonProperties}.
+     *
+     * @param model the model containing the tab properties.
+     * @param view the root VerticalTabItemLayout representing the tab item.
+     * @param propertyKey the specific property key to bind.
+     */
+    private static void bindTabCommonProperties(
+            PropertyModel model, VerticalTabItemLayout view, @Nullable PropertyKey propertyKey) {
+        bindCommonProperties(model, view, propertyKey);
 
-    private static void updateFaviconImage(PropertyModel model, ViewGroup view) {
+        if (TabProperties.FAVICON_FETCHER == propertyKey) {
+            updateFaviconImage(model, view);
+        } else if (TabProperties.IS_LOADING == propertyKey) {
+            updateIcons(model, view);
+        } else if (TabProperties.ALERT_STATE == propertyKey) {
+            updateTabAlertIndicator(model, view);
+            updateIcons(model, view);
+            updateContentDescription(model, view);
+        } else if (TabProperties.IS_GLIC_ACTIVE == propertyKey) {
+            updateGlicIndicatorBar(model, view);
+        } else if (TabProperties.RAIL_COLLAPSE_STATE == propertyKey) {
+            updateTabItemSize(model, view, ViewGroup.LayoutParams.MATCH_PARENT, getRowHeight(view));
+            updateChildRowPadding(model, view);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Click Listener Helpers
+    // ---------------------------------------------------------------------------------------------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private static void setNullableClickListener(
+            @Nullable TabActionListener listener, View view, PropertyModel propertyModel) {
+        if (listener == null) {
+            view.setOnTouchListener(null);
+            view.setOnClickListener(null);
+        } else {
+            // A passive tracker that records the last MotionEvent state but does not consume the
+            // touch. This ensures standard Android view ripples and other touch handling remain
+            // fully intact.
+            final MotionEventInfo[] lastMotion = new MotionEventInfo[1];
+            view.setOnTouchListener(
+                    (View _, MotionEvent event) -> {
+                        lastMotion[0] = MotionEventInfo.fromMotionEvent(event);
+                        return false;
+                    });
+
+            view.setOnClickListener(
+                    (View _) ->
+                            listener.run(
+                                    view, propertyModel.get(TabProperties.TAB_ID), lastMotion[0]));
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Icon Update Helpers.
+    // ---------------------------------------------------------------------------------------------
+
+    private static void updateFaviconImage(PropertyModel model, VerticalTabItemLayout view) {
         @Nullable ImageView faviconView = view.findViewById(R.id.tab_favicon);
         if (faviconView == null) return;
 
@@ -235,290 +303,197 @@ class TabVerticalViewBinder {
         updateIcons(model, view);
     }
 
-    private static void updateIcons(PropertyModel model, ViewGroup view) {
+    private static void updateIcons(PropertyModel model, VerticalTabItemLayout view) {
         updateIcons(model, view, view.isHovered());
     }
 
-    // TODO(crbug.com/527641177): Add icons for pinned tab and check priorities.
-    private static void updateIcons(PropertyModel model, ViewGroup view, boolean isHovered) {
+    private static void updateIcons(
+            PropertyModel model, VerticalTabItemLayout view, boolean isHovered) {
         boolean isRailCollapsed =
                 model.get(TabProperties.RAIL_COLLAPSE_STATE) == RailCollapseState.COLLAPSED;
+        boolean isPinned = isPinned(model, view);
+        boolean isIconCompact = isRailCollapsed || isPinned;
         boolean isSelected = model.get(TabProperties.IS_SELECTED);
 
         View actionButton = view.findViewById(R.id.action_button);
-        View actuationSpark = view.findViewById(R.id.actuation_spark);
-        ImageView actuationSpinner = view.findViewById(R.id.actuation_spinner);
-        ImageView mediaIndicator = view.findViewById(R.id.media_indicator_icon);
-        CircularProgressIndicator spinner = view.findViewById(R.id.tab_loading_spinner);
-        ImageView faviconView = view.findViewById(R.id.tab_favicon);
+        View alertIndicator = view.findViewById(R.id.alert_indicator_icon);
+        View loadingSpinner = view.findViewById(R.id.tab_loading_spinner);
+        View faviconView = view.findViewById(R.id.tab_favicon);
 
         // 1. Resolve independent "wanted" states
         TabActionButtonData actionData = model.get(TabProperties.TAB_ACTION_BUTTON_DATA);
         // Close button is always visible on touch devices, but only visible on select/hover on
-        // desktop.
+        // desktop. Pinned tabs never show a close button.
         boolean actionWanted =
-                actionButton != null
+                !isPinned
+                        && actionButton != null
                         && actionData != null
-                        && (isRailCollapsed
+                        && (isIconCompact
                                 ? (isSelected && (!DeviceInfo.isDesktop() || isHovered))
                                 : (!DeviceInfo.isDesktop() || isSelected || isHovered));
-        @Nullable UiTabState actorState = model.get(TabProperties.ACTOR_UI_STATE);
-        boolean actorActuationWanted =
-                actuationSpark != null
-                        && actuationSpinner != null
-                        && actorState != null
-                        && actorState.tabIndicator != TabIndicatorStatus.NONE;
-        @MediaState int mediaState = model.get(TabProperties.MEDIA_INDICATOR);
-        boolean mediaWanted = mediaIndicator != null && mediaState != MediaState.NONE;
-        boolean loadingWanted = spinner != null && model.get(TabProperties.IS_LOADING);
+        @TabAlert
+        int alertState =
+                model.containsKey(TabProperties.ALERT_STATE)
+                        ? model.get(TabProperties.ALERT_STATE)
+                        : TabAlert.NONE;
+        boolean alertWanted = alertIndicator != null && alertState != TabAlert.NONE;
+        boolean loadingWanted = loadingSpinner != null && model.get(TabProperties.IS_LOADING);
         boolean faviconWanted =
                 faviconView != null
                         && model.get(TabProperties.FAVICON_FETCHER) != null
                         && !loadingWanted;
 
-        // 2. Apply priority rules for collapsed state
-        if (isRailCollapsed) {
+        // 2. Apply priority rules for collapsed state.
+        // Priority: Close > Tab Alert (Recording/Sharing > Actor > Audio/PiP) > Loading/Favicon.
+        if (isIconCompact) {
             if (actionWanted) {
-                actorActuationWanted = false;
-                mediaWanted = false;
+                alertWanted = false;
                 loadingWanted = false;
                 faviconWanted = false;
-            } else if (actorActuationWanted) {
-                mediaWanted = false;
-                loadingWanted = false;
-                faviconWanted = false;
-            } else if (mediaWanted) {
+            } else if (alertWanted) {
                 loadingWanted = false;
                 faviconWanted = false;
             }
         }
 
         // 3. Apply to views, handle animations/bindings and view constraints
-
-        // Action Button
-        if (actionButton != null) {
-            updateViewConstraints(
-                    actionButton,
-                    isRailCollapsed,
-                    UNSET,
-                    UNSET,
-                    PARENT_ID,
-                    /* marginStartDimenId= */ 0,
-                    /* marginEndDimenId= */ 0);
-            actionButton.setVisibility(actionWanted ? View.VISIBLE : View.GONE);
-            if (DeviceFormFactor.isTablet() && !DeviceInfo.isDesktop()) {
-                setActionButtonTouchDelegate(view, actionButton, actionWanted);
-            }
-        }
-
-        // Actor Actuation Indicator Icons
-        if (actuationSpark != null && actuationSpinner != null) {
-            updateActorAnimations(model, actuationSpark, actuationSpinner, actorActuationWanted);
-            updateViewConstraints(
-                    actuationSpark,
-                    isRailCollapsed,
-                    UNSET,
-                    R.id.media_indicator_icon,
-                    UNSET,
-                    /* marginStartDimenId= */ 0,
-                    /* marginEndDimenId= */ R.dimen.vertical_tab_item_media_indicator_margin_end);
-        }
-
-        // Media Indicator
-        if (mediaIndicator != null) {
-            updateViewConstraints(
-                    mediaIndicator,
-                    isRailCollapsed,
-                    UNSET,
-                    R.id.action_button,
-                    UNSET,
-                    /* marginStartDimenId= */ 0,
-                    /* marginEndDimenId= */ R.dimen.vertical_tab_item_media_indicator_margin_end);
-            mediaIndicator.setVisibility(mediaWanted ? View.VISIBLE : View.GONE);
-        }
-
-        // Favicon container constraints (loading spinner or tab favicon)
-        View faviconContainer = view.findViewById(R.id.favicon_container);
-        if (faviconContainer != null && (loadingWanted || faviconWanted)) {
-            updateViewConstraints(
-                    faviconContainer,
-                    isRailCollapsed,
-                    PARENT_ID,
-                    UNSET,
-                    UNSET,
-                    /* marginStartDimenId= */ R.dimen.vertical_tab_item_padding_horizontal,
-                    /* marginEndDimenId= */ 0);
-        }
-
-        // Loading Spinner
-        if (spinner != null) {
-            if (loadingWanted) {
-                boolean isIncognito = isIncognito(model);
-                int spinnerColor =
-                        isIncognito
-                                ? view.getContext().getColor(R.color.default_icon_color_blue_light)
-                                : SemanticColorUtils.getDefaultIconColorAccent1(view.getContext());
-                spinner.setIndicatorColor(spinnerColor);
-                spinner.show();
-            } else {
-                spinner.setVisibility(View.GONE);
-            }
-        }
-
-        // Favicon
-        if (faviconView != null) {
-            faviconView.setVisibility(faviconWanted ? View.VISIBLE : View.GONE);
-        }
+        @ColorInt
+        int spinnerColor =
+                loadingWanted
+                        ? getLoadingSpinnerColor(model, view.getContext())
+                        : Color.TRANSPARENT;
+        view.updateIconDisplay(
+                isIconCompact,
+                /* showActionButton= */ actionWanted,
+                /* showAlertIndicator= */ alertWanted,
+                /* isDynamicActorAlert= */ false, // Vivaldi: The actor alerts are disabled.
+                /* showLoading= */ loadingWanted,
+                spinnerColor,
+                /* showFavicon= */ faviconWanted);
     }
 
-    private static void setActionButtonTouchDelegate(
-            ViewGroup view, View actionButton, boolean actionWanted) {
-        if (!actionWanted) {
-            view.setTouchDelegate(null);
-            return;
-        }
-
-        view.post(
-                () -> {
-                    if (!actionButton.isAttachedToWindow()
-                            || actionButton.getVisibility() != View.VISIBLE) {
-                        view.setTouchDelegate(null);
-                        return;
-                    }
-
-                    Rect rect = new Rect();
-                    actionButton.getHitRect(rect);
-                    Resources res = view.getResources();
-                    int minTouchTargetWidthPx =
-                            res.getDimensionPixelSize(R.dimen.min_touch_target_size);
-                    int minTouchTargetHeightPx =
-                            res.getDimensionPixelSize(
-                                    R.dimen.vertical_tab_action_button_touch_target_height);
-
-                    if (rect.width() < minTouchTargetWidthPx) {
-                        int deltaX = (minTouchTargetWidthPx - rect.width()) / 2;
-                        rect.left -= deltaX;
-                        rect.right += deltaX;
-                    }
-                    if (rect.height() < minTouchTargetHeightPx) {
-                        int deltaY = (minTouchTargetHeightPx - rect.height()) / 2;
-                        rect.top -= deltaY;
-                        rect.bottom += deltaY;
-                    }
-                    view.setTouchDelegate(new TouchDelegate(rect, actionButton));
-                });
+    private static @ColorInt int getLoadingSpinnerColor(PropertyModel model, Context context) {
+        return isIncognito(model)
+                ? context.getColor(R.color.default_icon_color_blue_light)
+                : SemanticColorUtils.getDefaultIconColorAccent1(context);
     }
 
     /** Updates the visibility of the Glic indicator bar on the tab row. */
-    private static void updateGlicIndicatorBar(boolean isGlicActive, View view) {
+    private static void updateGlicIndicatorBar(PropertyModel model, View view) {
         View glicIndicatorView = view.findViewById(R.id.ai_indicator);
         if (glicIndicatorView == null) return;
 
+        boolean isGlicActive =
+                model.containsKey(TabProperties.IS_GLIC_ACTIVE)
+                        && model.get(TabProperties.IS_GLIC_ACTIVE);
         glicIndicatorView.setVisibility(isGlicActive ? View.VISIBLE : View.GONE);
     }
 
-    private static void updateActorAnimations(
-            PropertyModel model,
-            View actuationSpark,
-            ImageView actuationSpinner,
-            boolean actorActuationWanted) {
-        @Nullable UiTabState state = model.get(TabProperties.ACTOR_UI_STATE);
-        boolean isDynamic =
-                actorActuationWanted
-                        && state != null
-                        && state.tabIndicator == TabIndicatorStatus.DYNAMIC;
-
-        ObjectAnimator animator = (ObjectAnimator) actuationSpinner.getTag(R.id.actuation_spinner);
-
-        if (isDynamic) {
-            actuationSpark.setVisibility(View.VISIBLE);
-            actuationSpinner.setVisibility(View.VISIBLE);
-
-            if (animator == null) {
-                animator =
-                        ObjectAnimator.ofFloat(
-                                actuationSpinner,
-                                View.ROTATION,
-                                0f,
-                                ACTUATION_SPINNER_ROTATION_DEGREES);
-                animator.setDuration(ACTUATION_SPINNER_DURATION_MS);
-                animator.setRepeatCount(ObjectAnimator.INFINITE);
-                animator.setInterpolator(new LinearInterpolator());
-                actuationSpinner.setTag(R.id.actuation_spinner, animator);
-
-                // Cancel the animator when the view is recycled to prevent infinite background
-                // execution and memory leaks.
-                ViewUtils.cancelAnimatorOnDetach(actuationSpinner, R.id.actuation_spinner);
+    /**
+     * Updates the tab alert indicator icon drawable based on the current alert state of the tab.
+     *
+     * @param model the model containing the tab properties.
+     * @param view the root ViewGroup representing the tab row item.
+     */
+    private static void updateTabAlertIndicator(PropertyModel model, ViewGroup view) {
+        ImageView alertIndicator = view.findViewById(R.id.alert_indicator_icon);
+        if (alertIndicator != null) {
+            @TabAlert
+            int alertState =
+                    model.containsKey(TabProperties.ALERT_STATE)
+                            ? model.get(TabProperties.ALERT_STATE)
+                            : TabAlert.NONE;
+            if (alertState != TabAlert.NONE) {
+                alertIndicator.setImageResource(TabUtils.getTabAlertDrawable(alertState));
             }
-            if (!animator.isRunning()) {
-                animator.start();
-            }
-        } else {
-            if (animator != null && animator.isRunning()) {
-                animator.cancel();
-            }
-            actuationSpark.setVisibility(View.GONE);
-            actuationSpinner.setVisibility(View.GONE);
-        }
-    }
-
-    private static void updateViewConstraints(
-            View view,
-            boolean isRailCollapsed,
-            int startToStart,
-            int endToStart,
-            int endToEnd,
-            int marginStartDimenId,
-            int marginEndDimenId) {
-        if (isRailCollapsed) {
-            configureConstraints(
-                    view,
-                    /* startToStart= */ PARENT_ID,
-                    /* endToStart= */ UNSET,
-                    /* endToEnd= */ PARENT_ID,
-                    /* marginStartDimenId= */ 0,
-                    /* marginEndDimenId= */ 0);
-        } else {
-            configureConstraints(
-                    view, startToStart, endToStart, endToEnd, marginStartDimenId, marginEndDimenId);
-        }
-    }
-
-    private static void configureConstraints(
-            View view,
-            int startToStart,
-            int endToStart,
-            int endToEnd,
-            int marginStartDimenId,
-            int marginEndDimenId) {
-        if (view.getLayoutParams() instanceof ConstraintLayout.LayoutParams params) {
-            Resources resources = view.getResources();
-            int marginStart =
-                    marginStartDimenId != 0
-                            ? resources.getDimensionPixelSize(marginStartDimenId)
+            boolean isDynamicActorAlert = false; // Vivaldi: The actor alerts are disabled.
+            Resources res = view.getResources();
+            int iconSize =
+                    res.getDimensionPixelSize(
+                            isDynamicActorAlert
+                                    ? R.dimen.vertical_tab_item_actuation_icon_size
+                                    : R.dimen.vertical_tab_item_icon_size);
+            int iconPadding =
+                    isDynamicActorAlert
+                            ? res.getDimensionPixelSize(
+                                    R.dimen.vertical_tab_item_actuation_icon_padding)
                             : 0;
-            int marginEnd =
-                    marginEndDimenId != 0 ? resources.getDimensionPixelSize(marginEndDimenId) : 0;
-
-            if (params.startToStart == startToStart
-                    && params.endToStart == endToStart
-                    && params.endToEnd == endToEnd
-                    && params.getMarginStart() == marginStart
-                    && params.getMarginEnd() == marginEnd) {
-                return;
+            ViewGroup.LayoutParams params = alertIndicator.getLayoutParams();
+            if (params.width != iconSize || params.height != iconSize) {
+                params.width = iconSize;
+                params.height = iconSize;
+                alertIndicator.setLayoutParams(params);
             }
+            alertIndicator.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
 
-            params.startToStart = startToStart;
-            params.startToEnd = ConstraintLayout.LayoutParams.UNSET;
-            params.endToStart = endToStart;
-            params.endToEnd = endToEnd;
-            params.setMarginStart(marginStart);
-            params.setMarginEnd(marginEnd);
-            view.setLayoutParams(params);
+            updateTabAlertIndicatorTint(model, view);
+        }
+    }
+
+    private static void updateTabAlertIndicatorTint(PropertyModel model, ViewGroup view) {
+        ImageView alertIndicator = view.findViewById(R.id.alert_indicator_icon);
+        if (alertIndicator != null) {
+            @TabAlert
+            int alertState =
+                    model.containsKey(TabProperties.ALERT_STATE)
+                            ? model.get(TabProperties.ALERT_STATE)
+                            : TabAlert.NONE;
+            boolean isIncognito = isIncognito(model);
+            boolean isSelected = model.get(TabProperties.IS_SELECTED);
+            Context context = view.getContext();
+
+            @ColorInt
+            int defaultIconColor =
+                    getActionButtonTintList(context, isSelected, isIncognito).getDefaultColor();
+
+            ImageViewCompat.setImageTintList(
+                    alertIndicator,
+                    ColorStateList.valueOf(
+                            TabUtils.getTabAlertTintColor(context, alertState, defaultIconColor)));
         }
     }
 
     // Row-Specific Layout Color Binder Helpers
+
+    /**
+     * Updates the selected visual/accessibility state, background color tints, website favicon, and
+     * alert indicator for both standard and pinned vertical tab rows.
+     *
+     * <p>If active tab selection or multi-selection is enabled on this tab row, resolves and
+     * mutates the background drawable with the selection color matching the current incognito
+     * state. Otherwise, reverts the background color to the provided default background tint.
+     *
+     * @param model the model containing the tab properties.
+     * @param view the root ViewGroup representing the tab row item.
+     * @param defaultBgColor the background tint to restore when this tab is neither active nor
+     *     multi-selected.
+     */
+    private static void updateSelectionAndBackground(
+            PropertyModel model,
+            VerticalTabItemLayout view,
+            @Nullable ColorStateList defaultBgColor) {
+        boolean isSelected = model.get(TabProperties.IS_SELECTED);
+        boolean isMultiSelected = model.get(TabProperties.IS_MULTI_SELECTED);
+        boolean isIncognito = isIncognito(model);
+        Context context = view.getContext();
+        view.setSelected(isSelected || isMultiSelected);
+
+        ColorStateList tintList;
+        if (isSelected || isMultiSelected) {
+            tintList = getBackgroundTintList(context, isSelected, isMultiSelected, isIncognito);
+        } else {
+            tintList = defaultBgColor;
+        }
+
+        @Nullable Drawable bg = view.getBackground();
+        if (bg != null) {
+            bg.mutate();
+            ViewCompat.setBackgroundTintList(view, tintList);
+        }
+        updateFaviconImage(model, view);
+        updateTabAlertIndicatorTint(model, view);
+        setupTabHoverListener(model, view, /* defaultBackgroundColor= */ tintList);
+    }
 
     /**
      * Updates the selection state, background tint, text colors, and action button tints for a
@@ -530,34 +505,19 @@ class TabVerticalViewBinder {
      * When selected, a dark surface tint is applied with high-contrast text and icon colors.
      *
      * @param model the model containing the tab properties.
-     * @param view the root ViewGroup representing the standard tab row item.
+     * @param view the root VerticalTabItemLayout representing the standard tab row item.
      */
-    private static void updateRegularColors(PropertyModel model, ViewGroup view) {
+    private static void updateRegularColors(PropertyModel model, VerticalTabItemLayout view) {
+        updateSelectionAndBackground(model, view, ColorStateList.valueOf(Color.TRANSPARENT));
+        updateBackgroundInsets(view);
+
         boolean isSelected = model.get(TabProperties.IS_SELECTED);
         boolean isIncognito = isIncognito(model);
         Context context = view.getContext();
-        view.setSelected(isSelected);
 
-        @Nullable Drawable bg = view.getBackground();
-        if (bg != null) {
-            bg.mutate();
-            ViewCompat.setBackgroundTintList(
-                    view, getBackgroundTintList(context, isSelected, isIncognito));
-        }
-
-        TextView titleView = view.findViewById(R.id.tab_title);
-        titleView.setTextColor(getTextColor(context, isSelected, isIncognito));
-
-        @Nullable ImageView actionButton = view.findViewById(R.id.action_button);
-        if (actionButton != null) {
-            ImageViewCompat.setImageTintList(
-                    actionButton, getActionButtonTintList(context, isSelected, isIncognito));
-        }
-        updateFaviconImage(model, view);
-        setupTabHoverListener(
-                model,
-                view,
-                /* defaultBackgroundColor= */ ColorStateList.valueOf(Color.TRANSPARENT));
+        view.getTitleView().setTextColor(getTextColor(context, isSelected, isIncognito));
+        ImageViewCompat.setImageTintList(
+                view.getActionButton(), getActionButtonTintList(context, isSelected, isIncognito));
     }
 
     /**
@@ -570,32 +530,17 @@ class TabVerticalViewBinder {
      * without dynamic colors, and selected pinned tabs use the dark surface background tint.
      *
      * @param model the model containing the tab properties.
-     * @param view the root ViewGroup representing the pinned tab row item.
+     * @param view the root VerticalTabItemLayout representing the pinned tab row item.
      */
-    private static void updatePinnedColors(PropertyModel model, ViewGroup view) {
-        boolean isSelected = model.get(TabProperties.IS_SELECTED);
+    private static void updatePinnedColors(PropertyModel model, VerticalTabItemLayout view) {
         boolean isIncognito = isIncognito(model);
-        Context context = view.getContext();
-        view.setSelected(isSelected);
-
-        @Nullable Drawable bg = view.getBackground();
         @Nullable ColorStateList defaultBackgroundColor =
                 isIncognito
                         ? ColorStateList.valueOf(
-                                context.getColor(R.color.gm3_baseline_surface_container_high_dark))
+                                view.getContext()
+                                        .getColor(R.color.gm3_baseline_surface_container_high_dark))
                         : null;
-        if (bg != null) {
-            bg.mutate();
-            ColorStateList tintList;
-            if (isSelected) {
-                tintList = getBackgroundTintList(context, /* isSelected= */ true, isIncognito);
-            } else {
-                tintList = defaultBackgroundColor;
-            }
-            ViewCompat.setBackgroundTintList(view, tintList);
-        }
-        updateFaviconImage(model, view);
-        setupTabHoverListener(model, view, defaultBackgroundColor);
+        updateSelectionAndBackground(model, view, defaultBackgroundColor);
     }
 
     /**
@@ -614,6 +559,7 @@ class TabVerticalViewBinder {
         @Nullable Integer colorId = model.get(TabProperties.TAB_GROUP_CARD_COLOR);
         boolean isIncognito = isIncognito(model);
         Context context = view.getContext();
+        updateBackgroundInsets(view);
 
         @Nullable Drawable bg = view.getBackground();
         if (bg == null || (colorId == null && !isIncognito)) {
@@ -627,6 +573,7 @@ class TabVerticalViewBinder {
                         : TabCardThemeUtil.getCardViewBackgroundColor(
                                 context, isIncognito, /* isSelected= */ false, /* colorId= */ null);
         ViewCompat.setBackgroundTintList(view, ColorStateList.valueOf(backgroundColor));
+        view.invalidate();
 
         @ColorInt
         int foregroundColor =
@@ -646,6 +593,13 @@ class TabVerticalViewBinder {
             ImageViewCompat.setImageTintList(
                     expandChevron, ColorStateList.valueOf(foregroundColor));
         }
+
+        @Nullable ImageView menuButton = view.findViewById(R.id.menu_button);
+        if (menuButton != null) {
+            ImageViewCompat.setImageTintList(menuButton, ColorStateList.valueOf(foregroundColor));
+        }
+
+        view.setForegroundTintList(ColorStateList.valueOf(foregroundColor));
     }
 
     private static void updateTabItemSize(
@@ -656,17 +610,30 @@ class TabVerticalViewBinder {
         ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params == null) return;
 
-        int collapsedSize =
-                context.getResources()
-                        .getDimensionPixelSize(R.dimen.vertical_tab_item_collapsed_size);
-        int width = isRailCollapsed ? collapsedSize : expandedWidth;
-        int height = isRailCollapsed ? collapsedSize : expandedHeight;
+        int width = isRailCollapsed ? getCollapsedTabItemWidth(context) : expandedWidth;
+        int height = isRailCollapsed ? getCollapsedTabItemHeight(context) : expandedHeight;
 
         if (params.width != width || params.height != height) {
             params.width = width;
             params.height = height;
             view.setLayoutParams(params);
         }
+    }
+
+    private static int getCollapsedTabItemWidth(Context context) {
+        return context.getResources()
+                .getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_item_collapsed_width_tablet
+                                : R.dimen.vertical_tab_item_collapsed_size);
+    }
+
+    private static int getCollapsedTabItemHeight(Context context) {
+        return context.getResources()
+                .getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_item_collapsed_height_tablet
+                                : R.dimen.vertical_tab_item_collapsed_size);
     }
 
     private static void updateTitle(int titleViewId, PropertyModel model, ViewGroup view) {
@@ -681,7 +648,45 @@ class TabVerticalViewBinder {
             titleView.setVisibility(View.VISIBLE);
             titleView.setText(model.get(TabProperties.TITLE));
         }
-        TabListViewBinderUtils.updateContentDescription(model, view);
+        updateContentDescription(model, view);
+    }
+
+    /**
+     * Updates the content description of a tab row. Tab groups use {@link
+     * TabProperties#CONTENT_DESCRIPTION_TEXT_RESOLVER}. Individual tabs format a compound string:
+     * {@code "<Title> [ - Gemini is working...], [Pinned] [Media] Tab"}.
+     */
+    private static void updateContentDescription(PropertyModel model, View view) {
+        Context context = view.getContext();
+        @Nullable TextResolver contentDescriptionTextResolver =
+                model.get(TabProperties.CONTENT_DESCRIPTION_TEXT_RESOLVER);
+        @Nullable CharSequence contentDescriptionString =
+                contentDescriptionTextResolver != null
+                        ? contentDescriptionTextResolver.resolve(context)
+                        : null;
+        if (TextUtils.isEmpty(contentDescriptionString) && model.containsKey(TabProperties.TITLE)) {
+            String title = model.get(TabProperties.TITLE);
+            boolean isPinned = isPinned(model, view);
+            @TabAlert
+            int alertState =
+                    model.containsKey(TabProperties.ALERT_STATE)
+                            ? model.get(TabProperties.ALERT_STATE)
+                            : TabAlert.NONE;
+
+            /* Not needed in Vivaldi
+            if (alertState == TabAlert.ACTOR_ACCESSING
+                    || alertState == TabAlert.ACTOR_WAITING_ON_USER) {
+                // Appends "- Gemini is working on your task..." to the title when Actor is active.
+                title = context.getString(R.string.tab_ax_label_actor_accessing, title);
+            }
+            */ // Vivaldi
+
+            @StringRes
+            int stringRes =
+                    TabListViewBinderUtils.getTabContentDescriptionStringId(isPinned, alertState);
+            contentDescriptionString = context.getString(stringRes, title);
+        }
+        view.setContentDescription(contentDescriptionString);
     }
 
     // Row-Specific Layout Geometry & Rotation Helpers
@@ -707,44 +712,39 @@ class TabVerticalViewBinder {
         }
     }
 
-    private static void updateAccessibilityDelegate(PropertyModel model, View view) {
-        view.setAccessibilityDelegate(
-                new View.AccessibilityDelegate() {
-                    @Override
-                    public void onInitializeAccessibilityNodeInfo(
-                            View host, AccessibilityNodeInfo info) {
-                        super.onInitializeAccessibilityNodeInfo(host, info);
-                        boolean isCollapsed = model.get(TabProperties.IS_COLLAPSED);
-                        String actionLabel =
-                                host.getContext()
-                                        .getString(
-                                                isCollapsed
-                                                        ? string.accessibility_expand_section
-                                                        : string.accessibility_collapse_section);
-                        info.addAction(
-                                new AccessibilityNodeInfo.AccessibilityAction(
-                                        AccessibilityNodeInfo.ACTION_CLICK, actionLabel));
-                    }
-                });
-    }
-
     private static void updateChildRowPadding(PropertyModel model, View view) {
         boolean isInGroup = model.get(TabProperties.TAB_GROUP_ID) != null;
         boolean isRailCollapsed =
                 model.get(TabProperties.RAIL_COLLAPSE_STATE) == RailCollapseState.COLLAPSED;
 
+        boolean isPinned = isPinned(model, view);
+        Context context = view.getContext();
+        boolean isTablet = isTablet(context);
+
         int marginStart = 0;
         if (isRailCollapsed) {
-            marginStart = getCollapsedChildMarginStart(view.getContext());
+            marginStart = getCollapsedChildMarginStart(context);
         } else if (isInGroup) {
             marginStart =
                     view.getResources()
                             .getDimensionPixelSize(R.dimen.vertical_tab_child_nesting_margin);
         }
 
+        int marginBottom =
+                isPinned
+                        ? view.getResources()
+                                .getDimensionPixelSize(
+                                        R.dimen.vertical_tab_pinned_item_margin_bottom)
+                        : view.getResources()
+                                .getDimensionPixelSize(
+                                        isTablet
+                                                ? R.dimen.vertical_tab_item_margin_bottom_tablet
+                                                : R.dimen.vertical_tab_item_margin_bottom);
+
         if (view.getLayoutParams() instanceof ViewGroup.MarginLayoutParams params) {
-            if (params.getMarginStart() != marginStart) {
+            if (params.getMarginStart() != marginStart || params.bottomMargin != marginBottom) {
                 params.setMarginStart(marginStart);
+                params.bottomMargin = marginBottom;
                 view.setLayoutParams(params);
             }
         }
@@ -760,28 +760,54 @@ class TabVerticalViewBinder {
      */
     @VisibleForTesting
     static int getCollapsedChildMarginStart(Context context) {
-        Resources resources = context.getResources();
         int railWidth =
                 ViewUtils.dpToPx(context, VerticalTabUtils.SIDE_UI_CONTAINER_COLLAPSED_WIDTH_DP);
-        int itemSize = resources.getDimensionPixelSize(R.dimen.vertical_tab_item_collapsed_size);
+        int itemWidth = getCollapsedTabItemWidth(context);
         int railStartMargin =
-                resources.getDimensionPixelSize(R.dimen.vertical_tabs_rail_horizontal_margin);
-        return (railWidth - itemSize) / 2 - railStartMargin;
+                context.getResources()
+                        .getDimensionPixelSize(R.dimen.vertical_tabs_rail_horizontal_margin);
+        return (railWidth - itemWidth) / 2 - railStartMargin;
     }
 
-    private static void updateParentPadding(PropertyModel model, ViewGroup view) {
+    private static void updateParentPadding(PropertyModel model, ViewGroup view, boolean isHeader) {
         boolean isRailCollapsed =
                 model.get(TabProperties.RAIL_COLLAPSE_STATE) == RailCollapseState.COLLAPSED;
         Context context = view.getContext();
         Resources resources = context.getResources();
+        updateBackgroundInsets(view);
+        int paddingVertical =
+                resources.getDimensionPixelSize(
+                        isTablet(context)
+                                ? R.dimen.vertical_tab_item_padding_vertical_tablet
+                                : R.dimen.vertical_tab_item_padding_vertical);
         if (isRailCollapsed) {
-            view.setPadding(0, 0, 0, 0);
+            view.setPadding(0, paddingVertical, 0, paddingVertical);
         } else {
             int paddingHorizontal =
                     resources.getDimensionPixelSize(R.dimen.vertical_tab_item_padding_horizontal);
-            int paddingVertical =
-                    resources.getDimensionPixelSize(R.dimen.vertical_tab_item_padding_vertical);
-            view.setPaddingRelative(0, paddingVertical, paddingHorizontal, paddingVertical);
+            int paddingStart = isHeader ? paddingHorizontal : 0;
+            view.setPaddingRelative(
+                    paddingStart, paddingVertical, paddingHorizontal, paddingVertical);
+        }
+    }
+
+    private static void updateBackgroundInsets(View view) {
+        Context context = view.getContext();
+        int targetInset =
+                context.getResources()
+                        .getDimensionPixelSize(
+                                isTablet(context)
+                                        ? R.dimen.vertical_tab_item_touch_target_inset_tablet
+                                        : R.dimen.vertical_tab_item_touch_target_inset);
+        Drawable currentBg = view.getBackground();
+        if (currentBg == null) return;
+
+        if (currentBg instanceof InsetDrawable insetDrawable) {
+            if (targetInset == 0 && insetDrawable.getDrawable() != null) {
+                view.setBackground(insetDrawable.getDrawable());
+            }
+        } else if (targetInset > 0) {
+            view.setBackground(new InsetDrawable(currentBg, 0, targetInset, 0, targetInset));
         }
     }
 
@@ -801,24 +827,30 @@ class TabVerticalViewBinder {
     }
 
     /**
-     * Resolves the background tint list for a vertical tab row based on selection and incognito
-     * state.
+     * Resolves the background tint list for a vertical tab row based on active selection,
+     * multi-selection, and incognito state.
      *
      * @param context the context to retrieve theme colors from.
      * @param isSelected whether the tab item is currently active/selected.
+     * @param isMultiSelected whether the tab item is currently in the multi-selection set.
      * @param isIncognito whether incognito dark mode colors should be applied.
      * @return a {@link ColorStateList} with transparent background for unselected tabs, dark
-     *     surface tint for selected incognito tabs, and surface color for selected regular tabs.
+     *     surface tint for selected incognito tabs, surface color for selected regular tabs, and
+     *     multi-selected tab container tint for multi-selected tabs.
      */
     private static ColorStateList getBackgroundTintList(
-            Context context, boolean isSelected, boolean isIncognito) {
-        if (!isSelected) {
+            Context context, boolean isSelected, boolean isMultiSelected, boolean isIncognito) {
+        if (!isSelected && !isMultiSelected) {
             return ColorStateList.valueOf(Color.TRANSPARENT);
         }
-        int color =
-                isIncognito
-                        ? context.getColor(R.color.default_bg_color_dark)
-                        : SemanticColorUtils.getColorSurface(context);
+        if (isSelected) {
+            int color =
+                    isIncognito
+                            ? context.getColor(R.color.default_bg_color_dark)
+                            : SemanticColorUtils.getColorSurface(context);
+            return ColorStateList.valueOf(color);
+        }
+        int color = TabUiThemeUtil.getTabStripMultiSelectedTabColor(context, isIncognito);
         return ColorStateList.valueOf(color);
     }
 
@@ -867,99 +899,111 @@ class TabVerticalViewBinder {
 
     // Gesture & Interaction Layout Helpers
 
+    private static void applyHoverBackgroundState(
+            PropertyModel model,
+            ViewGroup view,
+            boolean isHovered,
+            @Nullable ColorStateList defaultBackgroundColor) {
+        boolean isSelected = model.get(TabProperties.IS_SELECTED);
+        boolean isMultiSelected = model.get(TabProperties.IS_MULTI_SELECTED);
+
+        @Nullable Drawable bg = view.getBackground();
+        if (bg != null) {
+            bg.mutate();
+        }
+
+        if (isHovered) {
+            // TODO(crbug.com/527641177): Maybe show a darker background color for
+            // action button when it's being hovered?
+            if (!isSelected && !isMultiSelected) {
+                ViewCompat.setBackgroundTintList(
+                        view,
+                        ColorStateList.valueOf(
+                                TabUiThemeUtil.getHoveredTabContainerColor(
+                                        view.getContext(), isIncognito(model))));
+            } else if (isMultiSelected && !isSelected) {
+                ViewCompat.setBackgroundTintList(
+                        view,
+                        ColorStateList.valueOf(
+                                TabUiThemeUtil.getTabStripMultiSelectedHoveredTabColor(
+                                        view.getContext(), isIncognito(model))));
+            }
+        } else {
+            if (!isSelected) {
+                ViewCompat.setBackgroundTintList(view, defaultBackgroundColor);
+            }
+        }
+        view.invalidate();
+    }
+
     /**
-     * Configures mouse hover listeners for the tab row view and optional action button.
+     * Configures mouse hover and keyboard focus listeners for the tab row view and optional action
+     * button.
      *
      * <p>When hovered while unselected, applies {@link TabUiThemeUtil#getHoveredTabContainerColor}
      * corresponding to the current incognito state, and restores {@code defaultBackgroundColor} on
-     * exit.
+     * exit. Hover card display is triggered when either mouse hover or keyboard focus is active.
      *
      * @param model the model containing the tab properties.
      * @param view the root ViewGroup representing the tab row item.
      * @param defaultBackgroundColor the background tint list to restore on hover exit.
      */
     private static void setupTabHoverListener(
-            PropertyModel model, ViewGroup view, @Nullable ColorStateList defaultBackgroundColor) {
-        @Nullable ImageView actionButton = view.findViewById(R.id.action_button);
+            PropertyModel model,
+            VerticalTabItemLayout view,
+            @Nullable ColorStateList defaultBackgroundColor) {
+        ImageView actionButton = view.isPinned() ? null : view.getActionButton();
+        int tabId = model.get(TabProperties.TAB_ID);
+        TabHoverListener listener = model.get(TabProperties.TAB_HOVER_LISTENER);
 
-        view.setOnHoverListener(
-                (v, motionEvent) -> {
-                    boolean isSelected = model.get(TabProperties.IS_SELECTED);
-                    boolean isIncognito = isIncognito(model);
-                    switch (motionEvent.getAction()) {
-                        case MotionEvent.ACTION_HOVER_ENTER:
-                            // TODO(crbug.com/533531896): Handle clearing all backgrounds before
-                            // showing tab background.
-                            // TODO(crbug.com/527641177): Maybe show a darker background color for
-                            // action button when it's being hovered?
-                            if (!isSelected) {
-                                ViewCompat.setBackgroundTintList(
-                                        view,
-                                        ColorStateList.valueOf(
-                                                TabUiThemeUtil.getHoveredTabContainerColor(
-                                                        view.getContext(), isIncognito)));
-                            }
-                            updateIcons(model, view, /* isHovered= */ true);
-                            notifyHoverChange(model, view, /* isHovered= */ true);
-                            return true;
-                        case MotionEvent.ACTION_HOVER_EXIT:
-                            float x = motionEvent.getX();
-                            float y = motionEvent.getY();
-                            if (x < 0 || x >= view.getWidth() || y < 0 || y >= view.getHeight()) {
-                                if (!isSelected) {
-                                    ViewCompat.setBackgroundTintList(view, defaultBackgroundColor);
-                                }
-                                updateIcons(model, view, /* isHovered= */ false);
-                                notifyHoverChange(model, view, /* isHovered= */ false);
-                            }
-                            return true;
-                    }
-                    return false;
+        VerticalTabHoverController.setupTabHover(
+                listener,
+                tabId,
+                view,
+                actionButton,
+                (isHovered) -> {
+                    applyHoverBackgroundState(model, view, isHovered, defaultBackgroundColor);
+                    updateIcons(model, view, isHovered);
                 });
+    }
 
-        if (actionButton != null) {
-            actionButton.setOnHoverListener(
-                    (v, motionEvent) -> {
-                        int action = motionEvent.getAction();
-                        boolean isIncognito = isIncognito(model);
-                        if (action == MotionEvent.ACTION_HOVER_ENTER) {
-                            v.setHovered(true);
-                            if (!model.get(TabProperties.IS_SELECTED)) {
-                                ViewCompat.setBackgroundTintList(
-                                        view,
-                                        ColorStateList.valueOf(
-                                                TabUiThemeUtil.getHoveredTabContainerColor(
-                                                        view.getContext(), isIncognito)));
-                            }
-                            updateIcons(model, view, /* isHovered= */ true);
-                            notifyHoverChange(model, view, /* isHovered= */ true);
-                            return true;
-                        } else if (action == MotionEvent.ACTION_HOVER_EXIT) {
-                            v.setHovered(false);
-                            float xInView = v.getLeft() + motionEvent.getX();
-                            float yInView = v.getTop() + motionEvent.getY();
-                            if (xInView < 0
-                                    || xInView >= view.getWidth()
-                                    || yInView < 0
-                                    || yInView >= view.getHeight()) {
-                                if (!model.get(TabProperties.IS_SELECTED)) {
-                                    ViewCompat.setBackgroundTintList(view, defaultBackgroundColor);
-                                }
-                                updateIcons(model, view, /* isHovered= */ false);
-                                notifyHoverChange(model, view, /* isHovered= */ false);
-                            }
-                            return true;
-                        }
-                        return false;
-                    });
+    /**
+     * Configures mouse hover and keyboard focus listeners for the tab group header row view and
+     * optional menu button.
+     *
+     * @param model the model containing the tab group properties.
+     * @param view the root ViewGroup representing the tab group header row item.
+     */
+    private static void setupTabGroupHeaderHoverListener(PropertyModel model, ViewGroup view) {
+        @Nullable View menuButton = view.findViewById(R.id.menu_button);
+        int tabId = model.get(TabProperties.TAB_ID);
+        @Nullable Token tabGroupId = model.get(TabProperties.TAB_GROUP_HEADER_ID);
+        if (tabGroupId == null) {
+            tabGroupId = model.get(TabProperties.TAB_GROUP_ID);
+        }
+        @Nullable TabHoverListener listener = model.get(TabProperties.TAB_HOVER_LISTENER);
+
+        VerticalTabHoverController.setupTabGroupHeaderHover(
+                listener,
+                tabId,
+                tabGroupId,
+                view,
+                menuButton,
+                (isHovered) -> updateGroupHeaderIcons(model, view, isHovered));
+    }
+
+    private static void updateGroupHeaderIcons(
+            PropertyModel model, ViewGroup view, boolean isHovered) {
+        boolean isRailCollapsed =
+                model.get(TabProperties.RAIL_COLLAPSE_STATE) == RailCollapseState.COLLAPSED;
+        View menuButton = view.findViewById(R.id.menu_button);
+        if (menuButton != null) {
+            menuButton.setVisibility(!isRailCollapsed && isHovered ? View.VISIBLE : View.GONE);
         }
     }
 
-    private static void notifyHoverChange(PropertyModel model, View view, boolean isHovered) {
-        TabHoverCardListener listener = model.get(TabProperties.TAB_HOVER_CARD_LISTENER);
-        if (listener != null) {
-            int tabId = model.get(TabProperties.TAB_ID);
-            listener.onTabHoverCardStateChanged(tabId, view, isHovered);
-        }
+    private static boolean isPinned(PropertyModel model, View view) {
+        return (view instanceof VerticalTabItemLayout itemLayout && itemLayout.isPinned())
+                || TabProperties.isPinnedTab(model);
     }
 }

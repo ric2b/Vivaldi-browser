@@ -4,12 +4,9 @@
 #define EXTENSIONS_API_CONTENT_BLOCKING_CONTENT_BLOCKING_API_H_
 
 #include <memory>
-#include <string>
 
-#include "base/memory/weak_ptr.h"
 #include "components/ad_blocker/public/content/adblock_rule_service.h"
 #include "components/ad_blocker/public/content/adblock_state_and_logs.h"
-#include "components/ad_blocker/public/core/adblock_known_sources_handler.h"
 #include "components/ad_blocker/public/core/adblock_rule_manager.h"
 #include "components/ad_blocker/public/core/adblock_stats_data.h"
 #include "extensions/browser/browser_context_keyed_api_factory.h"
@@ -18,60 +15,11 @@
 
 namespace extensions {
 
-// Observes the adblock rules service and then routes the notifications as
-// events to the extension system.
-class ContentBlockingEventRouter
-    : public adblock_filter::RuleService::Observer,
-      public adblock_filter::RuleManager::Observer,
-      public adblock_filter::KnownRuleSourcesHandler::Observer,
-      public adblock_filter::StateAndLogs::Observer {
- public:
-  explicit ContentBlockingEventRouter(content::BrowserContext* browser_context);
-  ~ContentBlockingEventRouter() override;
-
-  void Shutdown();
-
-  // adblock_filter::RuleService::Observer implementation.
-  void OnRuleServiceStateLoaded(
-      adblock_filter::RuleService* rule_service) override;
-
-  // adblock_filter::RuleManager::Observer implementation.
-  void OnRuleSourceUpdated(
-      adblock_filter::RuleGroup group,
-      const adblock_filter::ActiveRuleSource& rule_source) override;
-  void OnExceptionListStateChanged(adblock_filter::RuleGroup group) override;
-  void OnExceptionListChanged(
-      adblock_filter::RuleGroup group,
-      adblock_filter::RuleManager::ExceptionsList list) override;
-
-  // adblock_filter::KnownRuleSourcesHandler::Observer implementation.
-  void OnKnownSourceAdded(
-      adblock_filter::RuleGroup group,
-      const adblock_filter::KnownRuleSource& rule_source) override;
-  void OnKnownSourceRemoved(adblock_filter::RuleGroup group,
-                            uint32_t source_id) override;
-
-  void OnKnownSourceEnabled(adblock_filter::RuleGroup group,
-                            uint32_t source_id) override;
-  void OnKnownSourceDisabled(adblock_filter::RuleGroup group,
-                             uint32_t source_id) override;
-
-  // adblock_filter::StateAndLogs::Observer implementation.
-  void OnNewBlockedUrlsReported(
-      adblock_filter::RuleGroup group,
-      std::set<content::WebContents*> tabs_with_new_blocks) override;
-  virtual void OnAllowAttributionChanged(
-      content::WebContents* web_contents) override;
-  virtual void OnNewAttributionTrackerAllowed(
-      std::set<content::WebContents*> tabs_with_new_attribution_trackers)
-      override;
-
- private:
-  const raw_ptr<content::BrowserContext> browser_context_;
-};
-
 class ContentBlockingAPI : public BrowserContextKeyedAPI,
-                           public EventRouter::Observer {
+                           public EventRouter::Observer,
+                           public adblock_filter::RuleService::Observer,
+                           public adblock_filter::RuleManager::Observer,
+                           public adblock_filter::StateAndLogs::Observer {
  public:
   explicit ContentBlockingAPI(content::BrowserContext* context);
   ~ContentBlockingAPI() override;
@@ -89,6 +37,49 @@ class ContentBlockingAPI : public BrowserContextKeyedAPI,
  private:
   friend class BrowserContextKeyedAPIFactory<ContentBlockingAPI>;
 
+  // adblock_filter::RuleService::Observer implementation.
+  void OnRuleServiceStateLoaded(
+      adblock_filter::RuleService* rule_service) override;
+
+  // adblock_filter::RuleManager::Observer implementation.
+  void OnBlockingCategoryNameChanged(
+      adblock_filter::BlockingCategory category,
+      bool was_added,
+      const std::optional<std::string>& name) override;
+  void OnBlockingCategoryDescriptionChanged(
+      adblock_filter::BlockingCategory category,
+      const std::string& description) override;
+  void OnRuleSourceUpdated(
+      const adblock_filter::RuleSource& rule_source) override;
+  void OnRuleSourceRemoved(uint32_t rule_source_id) override;
+  void OnGlobalBlockingCategoryChanged(
+      adblock_filter::CategoryGroup group,
+      adblock_filter::SelectedCategory category) override;
+  void OnBlockingCategoryOverrideChanged(
+      adblock_filter::CategoryGroup group,
+      const std::optional<std::string_view> domain,
+      std::optional<adblock_filter::SelectedCategory> category) override;
+  void OnDocumentBlockingCategoriesChanged(
+      adblock_filter::BlockingCategories categories) override;
+  void OnDocumentBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      std::optional<adblock_filter::RuleManager::DocumentBlockingOverrideType>
+          do_override) override;
+  void OnFirstPartyBlockingCategoriesChanged(
+      adblock_filter::BlockingCategories categories) override;
+  void OnFirstPartyBlockingOverrideChanged(
+      const std::optional<std::string_view> domain,
+      bool do_override) override;
+
+  // adblock_filter::StateAndLogs::Observer implementation.
+  void OnNewBlockedUrlsReported(
+      std::set<content::WebContents*> tabs_with_new_blocks) override;
+  virtual void OnAllowAttributionChanged(
+      content::WebContents* web_contents) override;
+  virtual void OnNewAttributionTrackerAllowed(
+      std::set<content::WebContents*> tabs_with_new_attribution_trackers)
+      override;
+
   const raw_ptr<content::BrowserContext> browser_context_;
 
   // BrowserContextKeyedAPI implementation.
@@ -96,9 +87,6 @@ class ContentBlockingAPI : public BrowserContextKeyedAPI,
 
   static const bool kServiceIsNULLWhileTesting = true;
   static const bool kServiceRedirectedInIncognito = true;
-
-  // Created lazily upon OnListenerAdded.
-  std::unique_ptr<ContentBlockingEventRouter> content_blocking_event_router_;
 };
 
 class AdBlockFunction : public ExtensionFunction,
@@ -124,105 +112,149 @@ class AdBlockFunction : public ExtensionFunction,
   ResponseAction Run() override;
 };
 
-class ContentBlockingAddKnownSourceFromURLFunction : public AdBlockFunction {
+class ContentBlockingSetAdBlockingCategoryNameFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.addKnownSourceFromURL",
-                             CONTENT_BLOCKING_ADD_KNOWN_SOURCE_FROM_URL)
-  ContentBlockingAddKnownSourceFromURLFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.setAdBlockingCategoryName",
+                             CONTENT_BLOCKING_SET_AD_BLOCKING_CATEGORY_NAME)
+  ContentBlockingSetAdBlockingCategoryNameFunction() = default;
 
  private:
-  ~ContentBlockingAddKnownSourceFromURLFunction() override = default;
+  ~ContentBlockingSetAdBlockingCategoryNameFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingAddKnownSourceFromFileFunction : public AdBlockFunction {
+class ContentBlockingSetAdBlockingCategoryDescriptionFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.addKnownSourceFromFile",
-                             CONTENT_BLOCKING_ADD_KNOWN_SOURCE_FROM_FILE)
-  ContentBlockingAddKnownSourceFromFileFunction() = default;
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.setAdBlockingCategoryDescription",
+      CONTENT_BLOCKING_SET_AD_BLOCKING_CATEGORY_DESCRIPTION)
+  ContentBlockingSetAdBlockingCategoryDescriptionFunction() = default;
 
  private:
-  ~ContentBlockingAddKnownSourceFromFileFunction() override = default;
+  ~ContentBlockingSetAdBlockingCategoryDescriptionFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingSetKnownSourceSettingsFunction : public AdBlockFunction {
+class ContentBlockingGetBlockingCategoriesDetailsFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.setKnownSourceSettings",
-                             CONTENT_BLOCKING_SET_KNOWN_SOURCE_SETTINGS)
-  ContentBlockingSetKnownSourceSettingsFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.getBlockingCategoriesDetails",
+                             CONTENT_BLOCKING_GET_BLOCKING_CATEGORIES_DETAILS)
+  ContentBlockingGetBlockingCategoriesDetailsFunction() = default;
 
  private:
-  ~ContentBlockingSetKnownSourceSettingsFunction() override = default;
+  ~ContentBlockingGetBlockingCategoriesDetailsFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingEnableSourceFunction : public AdBlockFunction {
+class ContentBlockingResetBlockingCategoryPresetsFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.enableSource",
-                             CONTENT_BLOCKING_ENABLE_SOURCE)
-  ContentBlockingEnableSourceFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.resetBlockingCategoryPresets",
+                             CONTENT_BLOCKING_RESET_BLOCKING_CATEGORY_PRESETS)
+  ContentBlockingResetBlockingCategoryPresetsFunction() = default;
 
  private:
-  ~ContentBlockingEnableSourceFunction() override = default;
+  ~ContentBlockingResetBlockingCategoryPresetsFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingDisableSourceFunction : public AdBlockFunction {
+class ContentBlockingAddRuleSourceFunction : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.disableSource",
-                             CONTENT_BLOCKING_DISABLE_SOURCE)
-  ContentBlockingDisableSourceFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.addRuleSource",
+                             CONTENT_BLOCKING_ADD_RULE_SOURCE)
+  ContentBlockingAddRuleSourceFunction() = default;
 
  private:
-  ~ContentBlockingDisableSourceFunction() override = default;
+  ~ContentBlockingAddRuleSourceFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingFetchSourceNowFunction : public AdBlockFunction {
+class ContentBlockingSetRuleSourceSettingsFunction : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.fetchSourceNow",
-                             CONTENT_BLOCKING_FETCH_SOURCE_NOW)
-  ContentBlockingFetchSourceNowFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.setRuleSourceSettings",
+                             CONTENT_BLOCKING_SET_RULE_SOURCE_SETTINGS)
+  ContentBlockingSetRuleSourceSettingsFunction() = default;
 
  private:
-  ~ContentBlockingFetchSourceNowFunction() override = default;
+  ~ContentBlockingSetRuleSourceSettingsFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingDeleteKnownSourceFunction : public AdBlockFunction {
+class ContentBlockingSetRuleSourcePurposeFunction : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.deleteKnownSource",
-                             CONTENT_BLOCKING_DELETE_KNOWN_SOURCE)
-  ContentBlockingDeleteKnownSourceFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.setRuleSourcePurpose",
+                             CONTENT_BLOCKING_SET_RULE_SOURCE_PURPOSE)
+  ContentBlockingSetRuleSourcePurposeFunction() = default;
 
  private:
-  ~ContentBlockingDeleteKnownSourceFunction() override = default;
+  ~ContentBlockingSetRuleSourcePurposeFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingResetPresetSourcesFunction : public AdBlockFunction {
+class ContentBlockingEnableRuleSourceFunction : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.resetPresetSources",
-                             CONTENT_BLOCKING_RESET_PRESET_SOURCES)
-  ContentBlockingResetPresetSourcesFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.enableRuleSource",
+                             CONTENT_BLOCKING_ENABLE_RULE_SOURCE)
+  ContentBlockingEnableRuleSourceFunction() = default;
 
  private:
-  ~ContentBlockingResetPresetSourcesFunction() override = default;
+  ~ContentBlockingEnableRuleSourceFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingDisableRuleSourceFunction : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.disableRuleSource",
+                             CONTENT_BLOCKING_DISABLE_RULE_SOURCE)
+  ContentBlockingDisableRuleSourceFunction() = default;
+
+ private:
+  ~ContentBlockingDisableRuleSourceFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingFetchRuleSourceNowFunction : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.fetchRuleSourceNow",
+                             CONTENT_BLOCKING_FETCH_RULE_SOURCE_NOW)
+  ContentBlockingFetchRuleSourceNowFunction() = default;
+
+ private:
+  ~ContentBlockingFetchRuleSourceNowFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingDeleteRuleSourceFunction : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.deleteRuleSource",
+                             CONTENT_BLOCKING_DELETE_RULE_SOURCE)
+  ContentBlockingDeleteRuleSourceFunction() = default;
+
+ private:
+  ~ContentBlockingDeleteRuleSourceFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
@@ -254,92 +286,309 @@ class ContentBlockingGetRuleSourcesFunction : public AdBlockFunction {
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingSetActiveExceptionsListFunction : public AdBlockFunction {
+class ContentBlockingSetGlobalBlockingCategoryFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.setActiveExceptionsList",
-                             CONTENT_BLOCKING_SET_ACTIVE_EXCEPTION_LIST)
-  ContentBlockingSetActiveExceptionsListFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.setGlobalBlockingCategory",
+                             CONTENT_BLOCKING_SET_GLOBAL_BLOCKING_CATEGORY)
+  ContentBlockingSetGlobalBlockingCategoryFunction() = default;
 
  private:
-  ~ContentBlockingSetActiveExceptionsListFunction() override = default;
+  ~ContentBlockingSetGlobalBlockingCategoryFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingGetActiveExceptionsListFunction : public AdBlockFunction {
+class ContentBlockingGetGlobalBlockingCategoriesFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.getActiveExceptionsList",
-                             CONTENT_BLOCKING_GET_ACTIVE_EXCEPTION_LIST)
-  ContentBlockingGetActiveExceptionsListFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.getGlobalBlockingCategories",
+                             CONTENT_BLOCKING_GET_GLOBAL_BLOCKING_CATEGORIES)
+  ContentBlockingGetGlobalBlockingCategoriesFunction() = default;
 
  private:
-  ~ContentBlockingGetActiveExceptionsListFunction() override = default;
+  ~ContentBlockingGetGlobalBlockingCategoriesFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingAddExceptionForDomainFunction : public AdBlockFunction {
+class ContentBlockingOverrideBlockingCategoryForDomainFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.addExceptionForDomain",
-                             CONTENT_BLOCKING_ADD_EXCEPTION_FOR_DOMAIN)
-  ContentBlockingAddExceptionForDomainFunction() = default;
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.overrideBlockingCategoryForDomain",
+      CONTENT_BLOCKING_OVERRIDE_BLOCKING_CATEGORY_FOR_DOMAIN)
+  ContentBlockingOverrideBlockingCategoryForDomainFunction() = default;
 
  private:
-  ~ContentBlockingAddExceptionForDomainFunction() override = default;
+  ~ContentBlockingOverrideBlockingCategoryForDomainFunction() override =
+      default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingRemoveExceptionForDomainFunction : public AdBlockFunction {
+class ContentBlockingGetEffectiveBlockingCategoriesFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.removeExceptionForDomain",
-                             CONTENT_BLOCKING_REMOVE_EXCEPTION_FOR_DOMAIN)
-  ContentBlockingRemoveExceptionForDomainFunction() = default;
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.getEffectiveBlockingCategories",
+                             CONTENT_BLOCKING_GET_EFFECTIVE_BLOCKING_CATEGORIES)
+  ContentBlockingGetEffectiveBlockingCategoriesFunction() = default;
 
  private:
-  ~ContentBlockingRemoveExceptionForDomainFunction() override = default;
+  ~ContentBlockingGetEffectiveBlockingCategoriesFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingRemoveAllExceptionsFunction : public AdBlockFunction {
+class ContentBlockingGetAllBlockingCategoryOverridesFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.removeAllExceptions",
-                             CONTENT_BLOCKING_REMOVE_ALL_EXCEPTIONS)
-  ContentBlockingRemoveAllExceptionsFunction() = default;
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getAllBlockingCategoryOverrides",
+      CONTENT_BLOCKING_GET_ALL_BLOCKING_CATEGORY_OVERRIDES)
+  ContentBlockingGetAllBlockingCategoryOverridesFunction() = default;
 
  private:
-  ~ContentBlockingRemoveAllExceptionsFunction() override = default;
+  ~ContentBlockingGetAllBlockingCategoryOverridesFunction() override = default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingGetExceptionsFunction : public AdBlockFunction {
+class ContentBlockingRemoveAllBlockingCategoryOverridesFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.getExceptions",
-                             CONTENT_BLOCKING_GET_EXCEPTIONS)
-  ContentBlockingGetExceptionsFunction() = default;
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.removeAllBlockingCategoryOverrides",
+      CONTENT_BLOCKING_REMOVE_ALL_BLOCKING_CATEGORY_OVERRIDES)
+  ContentBlockingRemoveAllBlockingCategoryOverridesFunction() = default;
 
  private:
-  ~ContentBlockingGetExceptionsFunction() override = default;
+  ~ContentBlockingRemoveAllBlockingCategoryOverridesFunction() override =
+      default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingGetAllExceptionListsFunction : public AdBlockFunction {
+class ContentBlockingEnableDocumentBlockingForCategoryFunction
+    : public AdBlockFunction {
  public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.getAllExceptionLists",
-                             CONTENT_BLOCKING_GET_ALL_EXCEPTIONS_LISTS)
-  ContentBlockingGetAllExceptionListsFunction() = default;
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.enableDocumentBlockingForCategory",
+      CONTENT_BLOCKING_ENABLE_DOCUMENT_BLOCKING_FOR_CATEGORY)
+  ContentBlockingEnableDocumentBlockingForCategoryFunction() = default;
 
  private:
-  ~ContentBlockingGetAllExceptionListsFunction() override = default;
+  ~ContentBlockingEnableDocumentBlockingForCategoryFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingDisableDocumentBlockingForCategoryFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.disableDocumentBlockingForCategory",
+      CONTENT_BLOCKING_DISABLE_DOCUMENT_BLOCKING_FOR_CATEGORY)
+  ContentBlockingDisableDocumentBlockingForCategoryFunction() = default;
+
+ private:
+  ~ContentBlockingDisableDocumentBlockingForCategoryFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetDocumentBlockingCategoriesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.getDocumentBlockingCategories",
+                             CONTENT_BLOCKING_GET_DOCUMENT_BLOCKING_CATEGORIES)
+  ContentBlockingGetDocumentBlockingCategoriesFunction() = default;
+
+ private:
+  ~ContentBlockingGetDocumentBlockingCategoriesFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingOverrideDocumentBlockingForDomainFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.overrideDocumentBlockingForDomain",
+      CONTENT_BLOCKING_OVERRIDE_DOCUMENT_BLOCKING_FOR_DOMAIN)
+  ContentBlockingOverrideDocumentBlockingForDomainFunction() = default;
+
+ private:
+  ~ContentBlockingOverrideDocumentBlockingForDomainFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetAllDocumentBlockingOverridesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getAllDocumentBlockingOverrides",
+      CONTENT_BLOCKING_GET_ALL_DOCUMENT_BLOCKING_OVERRIDES)
+  ContentBlockingGetAllDocumentBlockingOverridesFunction() = default;
+
+ private:
+  ~ContentBlockingGetAllDocumentBlockingOverridesFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingRemoveAllDocumentBlockingOverridesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.removeAllDocumentBlockingOverrides",
+      CONTENT_BLOCKING_REMOVE_ALL_DOCUMENT_BLOCKING_OVERRIDES)
+  ContentBlockingRemoveAllDocumentBlockingOverridesFunction() = default;
+
+ private:
+  ~ContentBlockingRemoveAllDocumentBlockingOverridesFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetEffectiveDocumentBlockingOverrideFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getEffectiveDocumentBlockingOverride",
+      CONTENT_BLOCKING_GET_EFFECTIVE_DOCUMENT_BLOCKING_OVERRIDE)
+  ContentBlockingGetEffectiveDocumentBlockingOverrideFunction() = default;
+
+ private:
+  ~ContentBlockingGetEffectiveDocumentBlockingOverrideFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingEnableFirstPartyBlockingForCategoryFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.enableFirstPartyBlockingForCategory",
+      CONTENT_BLOCKING_ENABLE_FIRST_PARTY_BLOCKING_FOR_CATEGORY)
+  ContentBlockingEnableFirstPartyBlockingForCategoryFunction() = default;
+
+ private:
+  ~ContentBlockingEnableFirstPartyBlockingForCategoryFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingDisableFirstPartyBlockingForCategoryFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.disableFirstPartyBlockingForCategory",
+      CONTENT_BLOCKING_DISABLE_FIRST_PARTY_BLOCKING_FOR_CATEGORY)
+  ContentBlockingDisableFirstPartyBlockingForCategoryFunction() = default;
+
+ private:
+  ~ContentBlockingDisableFirstPartyBlockingForCategoryFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+class ContentBlockingGetFirstPartyBlockingCategoriesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getFirstPartyBlockingCategories",
+      CONTENT_BLOCKING_GET_FIRST_PARTY_BLOCKING_CATEGORIES)
+  ContentBlockingGetFirstPartyBlockingCategoriesFunction() = default;
+
+ private:
+  ~ContentBlockingGetFirstPartyBlockingCategoriesFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingOverrideFirstPartyBlockingForDomainFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.overrideFirstPartyBlockingForDomain",
+      CONTENT_BLOCKING_OVERRIDE_FIRST_PARTY_BLOCKING_FOR_DOMAIN)
+  ContentBlockingOverrideFirstPartyBlockingForDomainFunction() = default;
+
+ private:
+  ~ContentBlockingOverrideFirstPartyBlockingForDomainFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetAllFirstPartyBlockingOverridesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getAllFirstPartyBlockingOverrides",
+      CONTENT_BLOCKING_GET_ALL_FIRST_PARTY_BLOCKING_OVERRIDES)
+  ContentBlockingGetAllFirstPartyBlockingOverridesFunction() = default;
+
+ private:
+  ~ContentBlockingGetAllFirstPartyBlockingOverridesFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingRemoveAllFirstPartyBlockingOverridesFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.removeAllFirstPartyBlockingOverrides",
+      CONTENT_BLOCKING_REMOVE_ALL_FIRST_PARTY_BLOCKING_OVERRIDES)
+  ContentBlockingRemoveAllFirstPartyBlockingOverridesFunction() = default;
+
+ private:
+  ~ContentBlockingRemoveAllFirstPartyBlockingOverridesFunction() override =
+      default;
+  // AdBlockFunction:
+  ResponseAction RunWithService(
+      adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetEffectiveFirstPartyBlockingOverrideFunction
+    : public AdBlockFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION(
+      "contentBlocking.getEffectiveFirstPartyBlockingOverride",
+      CONTENT_BLOCKING_GET_EFFECTIVE_FIRST_PARTY_BLOCKING_OVERRIDE)
+  ContentBlockingGetEffectiveFirstPartyBlockingOverrideFunction() = default;
+
+ private:
+  ~ContentBlockingGetEffectiveFirstPartyBlockingOverrideFunction() override =
+      default;
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
@@ -386,19 +635,6 @@ class ContentBlockingClearAdBlockingStatsFunction : public AdBlockFunction {
       adblock_filter::RuleService* rules_service) override;
 };
 
-class ContentBlockingIsExemptOfFilteringFunction : public AdBlockFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("contentBlocking.isExemptOfFiltering",
-                             CONTENT_BLOCKING_IS_EXEMPT_OF_FILTERING)
-  ContentBlockingIsExemptOfFilteringFunction() = default;
-
- private:
-  ~ContentBlockingIsExemptOfFilteringFunction() override = default;
-  // AdBlockFunction:
-  ResponseAction RunWithService(
-      adblock_filter::RuleService* rules_service) override;
-};
-
 class ContentBlockingIsExemptByPartnerURLFunction : public AdBlockFunction {
  public:
   DECLARE_EXTENSION_FUNCTION("contentBlocking.isExemptByPartnerURL",
@@ -438,6 +674,18 @@ class ContentBlockingGetAdAttributionAllowedTrackersFunction
   // AdBlockFunction:
   ResponseAction RunWithService(
       adblock_filter::RuleService* rules_service) override;
+};
+
+class ContentBlockingGetPurposeNamesFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("contentBlocking.getPurposeNames",
+                             CONTENT_BLOCKING_GET_PURPOSE_NAMES)
+  ContentBlockingGetPurposeNamesFunction() = default;
+
+ private:
+  ~ContentBlockingGetPurposeNamesFunction() override = default;
+  // AdBlockFunction:
+  ResponseAction Run() override;
 };
 }  // namespace extensions
 

@@ -33,6 +33,7 @@ def chrome_internal_verifier(
             cancel_stale = cq_settings.cancel_stale,
             cq_group = "cq",
             disable_reuse = cq_settings.disable_reuse,
+            reuse_max_commit_distance = cq_settings.reuse_max_commit_distance,
             experiment_percentage = cq_settings.experiment_percentage,
             location_filters = location_filters,
             mode_allowlist = cq_settings.custom_cq_run_modes,
@@ -88,38 +89,10 @@ chrome_internal_verifier(
 
 chrome_internal_verifier(
     builder = "ai_wpt-mac-arm64",
-    cq_settings = try_.cq_settings(
-        experiment_percentage = 100,
-        location_filters = [
-            "chrome/browser/ai/.+",
-            "components/on_device_translation/.+",
-            "components/optimization_guide/.+",
-            "services/on_device_model/.+",
-            "third_party/blink/web_tests/external/wpt/ai/.+",
-            "third_party/blink/web_tests/AIExpectations.*",
-        ],
-    ),
-    owner_whitelist = [
-        "google/optimization-guide-try-opt-in@google.com",
-    ],
 )
 
 chrome_internal_verifier(
     builder = "ai_wpt-mac-x64",
-    cq_settings = try_.cq_settings(
-        experiment_percentage = 100,
-        location_filters = [
-            "chrome/browser/ai/.+",
-            "components/on_device_translation/.+",
-            "components/optimization_guide/.+",
-            "services/on_device_model/.+",
-            "third_party/blink/web_tests/external/wpt/ai/.+",
-            "third_party/blink/web_tests/AIExpectations.*",
-        ],
-    ),
-    owner_whitelist = [
-        "google/optimization-guide-try-opt-in@google.com",
-    ],
 )
 
 chrome_internal_verifier(
@@ -210,6 +183,7 @@ chrome_internal_verifier(
 )
 
 chrome_internal_verifier(
+    branch_selector = branches.selector.CROS_LTS_BRANCHES,
     builder = "chromeos-betty-chrome-gtest-and-tast",
 )
 
@@ -262,7 +236,8 @@ chrome_internal_verifier(
     builder = "cronet-arm64-gn2bp-debug",
     cq_settings = try_.cq_settings(
         location_filters = [
-            "components/cronet/gn2bp/.+",
+            "components/cronet/.+",
+            "third_party/protobuf/.+",
         ],
     ),
     # The limited traffic to the location_filters specified below makes this
@@ -373,6 +348,10 @@ chrome_internal_verifier(
 )
 
 chrome_internal_verifier(
+    builder = "linux-bluebird-rel",
+)
+
+chrome_internal_verifier(
     branch_selector = branches.selector.LINUX_BRANCHES,
     builder = "linux-chrome",
 )
@@ -458,36 +437,36 @@ chrome_internal_verifier(
     builder = "optimization_guide-ios-simulator",
 )
 
+optimization_guide_cq_settings = try_.cq_settings(
+    location_filters = [
+        "chrome/browser/ai/.+",
+        "components/on_device_translation/.+",
+        "components/optimization_guide/.+",
+        "services/on_device_model/.+",
+        "third_party/blink/web_tests/external/wpt/ai/.+",
+        "third_party/blink/web_tests/AIExpectations.*",
+    ],
+)
+optimization_guide_owner_whitelist = [
+    "google/optimization-guide-try-opt-in@google.com",
+]
+
 chrome_internal_verifier(
     builder = "optimization_guide-linux",
-    cq_settings = try_.cq_settings(
-        location_filters = [
-            "chrome/browser/ai/.+",
-            "components/optimization_guide/.+",
-            "services/on_device_model/.+",
-        ],
-    ),
-    owner_whitelist = [
-        "google/optimization-guide-try-opt-in@google.com",
-    ],
+    cq_settings = optimization_guide_cq_settings,
+    owner_whitelist = optimization_guide_owner_whitelist,
 )
 
 chrome_internal_verifier(
     builder = "optimization_guide-mac-arm64",
-    cq_settings = try_.cq_settings(
-        location_filters = [
-            "chrome/browser/ai/.+",
-            "components/optimization_guide/.+",
-            "services/on_device_model/.+",
-        ],
-    ),
-    owner_whitelist = [
-        "google/optimization-guide-try-opt-in@google.com",
-    ],
+    cq_settings = optimization_guide_cq_settings,
+    owner_whitelist = optimization_guide_owner_whitelist,
 )
 
 chrome_internal_verifier(
     builder = "optimization_guide-mac-x64",
+    cq_settings = optimization_guide_cq_settings,
+    owner_whitelist = optimization_guide_owner_whitelist,
 )
 
 chrome_internal_verifier(
@@ -496,16 +475,14 @@ chrome_internal_verifier(
 
 chrome_internal_verifier(
     builder = "optimization_guide-win64",
-    cq_settings = try_.cq_settings(
-        location_filters = [
-            "chrome/browser/ai/.+",
-            "components/optimization_guide/.+",
-            "services/on_device_model/.+",
-        ],
-    ),
-    owner_whitelist = [
-        "google/optimization-guide-try-opt-in@google.com",
-    ],
+    cq_settings = optimization_guide_cq_settings,
+    owner_whitelist = optimization_guide_owner_whitelist,
+)
+
+chrome_internal_verifier(
+    builder = "optimization_guide-win-arm64",
+    cq_settings = optimization_guide_cq_settings,
+    owner_whitelist = optimization_guide_owner_whitelist,
 )
 
 chrome_internal_verifier(

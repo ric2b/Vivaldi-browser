@@ -12,6 +12,10 @@ import android.text.TextUtils;
 import androidx.annotation.StringRes;
 import androidx.annotation.VisibleForTesting;
 
+import org.jni_zero.CalledByNative;
+import org.jni_zero.JniType;
+import org.jni_zero.NativeMethods;
+
 import org.chromium.base.Callback;
 import org.chromium.base.ContextUtils;
 import org.chromium.base.Log;
@@ -19,6 +23,11 @@ import org.chromium.base.ObserverList;
 import org.chromium.base.ResettersForTesting;
 import org.chromium.base.ThreadUtils;
 import org.chromium.base.lifetime.Destroyable;
+import org.chromium.base.supplier.NonNullObservableSupplier;
+import org.chromium.base.supplier.NullableObservableSupplier;
+import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.SettableNonNullObservableSupplier;
+import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.build.BuildConfig;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -38,6 +47,7 @@ import org.chromium.components.image_fetcher.ImageFetcherConfig;
 import org.chromium.components.image_fetcher.ImageFetcherFactory;
 import org.chromium.components.omnibox.OmniboxCapabilities;
 import org.chromium.components.omnibox.OmniboxFeatures;
+import org.chromium.components.search_engines.AiModeButtonUiConfig;
 import org.chromium.components.search_engines.StarterPackId;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
@@ -76,6 +86,23 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
     private final ObserverList<SearchEngineIconObserver> mSearchEngineIconObservers =
             new ObserverList<>();
 
+    /**
+     * Configuration of the AI Mode entry point offered by the current default search engine. {@code
+     * null} whenever no entry point should be shown, which covers both an engine that offers none
+     * and a client that is not permitted to surface one; native deliberately does not distinguish
+     * the two, see {@link #getAiModeButtonUiConfigSupplier}.
+     */
+    private final SettableNullableObservableSupplier<AiModeButtonUiConfig>
+            mAiModeButtonUiConfigSupplier = ObservableSuppliers.createNullable();
+
+    private boolean mIsAiModeButtonUiConfigOverriddenForTesting;
+
+    private final SettableNonNullObservableSupplier<StatusIconResource> mAiModeButtonIconSupplier =
+            ObservableSuppliers.createNonNull(
+                    new StatusIconResource(R.drawable.ic_search_spark_24dp, Resources.ID_NULL));
+
+    private long mNativeSearchEngineServiceAndroid;
+
     private @Nullable SearchEngineMetadata mDefaultSearchEngineMetadata;
     private @Nullable Boolean mNeedToCheckForSearchEnginePromo;
     private boolean mDoesDefaultSearchEngineHaveLogo;
@@ -102,22 +129,21 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
     }
 
     @VisibleForTesting
-    SearchEngineService(Profile profile, FaviconHelper faviconHelper) {
+    SearchEngineService(Profile profile, FaviconHelper faviconHelper, ImageFetcher imageFetcher) {
         mProfile = profile;
         mIsOffTheRecord = profile.isOffTheRecord();
         mFaviconHelper = faviconHelper;
+        mImageFetcher = imageFetcher;
         mContext = ContextUtils.getApplicationContext();
 
-        mImageFetcher =
-                ImageFetcherFactory.createImageFetcher(
-                        ImageFetcherConfig.IN_MEMORY_WITH_DISK_CACHE,
-                        profile.getProfileKey(),
-                        GlobalDiscardableReferencePool.getReferencePool(),
-                        MAX_IMAGE_CACHE_SIZE_BYTES);
-
+        // TODO(b/557170473): Consider supplying OmniboxResourceProvider to resolve status icon
+        // size.
+        int logoSizeRes =
+                OmniboxCapabilities.isDesktopPlatform()
+                        ? R.dimen.omnibox_search_engine_logo_composed_size_desktop
+                        : R.dimen.omnibox_search_engine_logo_composed_size;
         mSearchEngineLogoTargetSizePixels =
-                mContext.getResources()
-                        .getDimensionPixelSize(R.dimen.omnibox_search_engine_logo_composed_size);
+                mContext.getResources().getDimensionPixelSize(logoSizeRes);
 
         // Apply safe fallback values.
         setSearchEngineName(null);
@@ -126,6 +152,13 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
         mTemplateUrlService = TemplateUrlServiceFactory.getForProfile(profile);
         mTemplateUrlService.addObserver(this);
         mDefaultSearchEngineMetadata = CachedZeroSuggestionsManager.readSearchEngineMetadata();
+
+        // Only initialize the native peer if the Profile is native-backed. In unit tests,
+        // Profile is typically a mock without a backing native pointer. Real profiles are
+        // always native-initialized at creation time.
+        if (profile.isNativeInitialized()) {
+            mNativeSearchEngineServiceAndroid = SearchEngineServiceJni.get().init(this, profile);
+        }
 
         onTemplateURLServiceChanged();
     }
@@ -140,11 +173,22 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
     }
 
     private static SearchEngineService buildForProfile(Profile profile) {
-        return new SearchEngineService(profile, new FaviconHelper());
+        return new SearchEngineService(
+                profile,
+                new FaviconHelper(),
+                ImageFetcherFactory.createImageFetcher(
+                        ImageFetcherConfig.IN_MEMORY_WITH_DISK_CACHE,
+                        profile.getProfileKey(),
+                        GlobalDiscardableReferencePool.getReferencePool(),
+                        MAX_IMAGE_CACHE_SIZE_BYTES));
     }
 
     @Override
     public void destroy() {
+        if (mNativeSearchEngineServiceAndroid != 0) {
+            SearchEngineServiceJni.get().destroy(mNativeSearchEngineServiceAndroid);
+            mNativeSearchEngineServiceAndroid = 0;
+        }
         mTemplateUrlService.removeObserver(this);
         mFaviconHelper.destroy();
         mImageFetcher.destroy();
@@ -185,6 +229,68 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
         }
 
         retrieveFavicon(templateUrl, this::setSearchEngineIcon);
+    }
+
+    @CalledByNative
+    void onAiModeButtonUiConfigChanged(@Nullable AiModeButtonUiConfig config) {
+        // Native pushes a config only to an eligible client, which a test device isn't. Tests fake
+        // one via #setAiModeButtonUiConfigForTesting(), so don't let native overwrite it.
+        if (mIsAiModeButtonUiConfigOverriddenForTesting) return;
+        if (Objects.equals(mAiModeButtonUiConfigSupplier.get(), config)) return;
+
+        mAiModeButtonUiConfigSupplier.set(config);
+        mAiModeButtonIconSupplier.set(
+                new StatusIconResource(R.drawable.ic_search_spark_24dp, Resources.ID_NULL));
+
+        if (config == null || GURL.isEmptyOrInvalid(config.faviconUrl)) return;
+
+        GURL faviconUrl = config.faviconUrl;
+        ImageFetcher.Params params =
+                ImageFetcher.Params.create(faviconUrl, ImageFetcher.OMNIBOX_UMA_CLIENT_NAME);
+        mImageFetcher.fetchImage(
+                params,
+                bitmap -> {
+                    if (bitmap == null) return;
+                    mAiModeButtonIconSupplier.set(
+                            new StatusIconResource(
+                                    faviconUrl.getSpec(), bitmap, Resources.ID_NULL));
+                });
+    }
+
+    /**
+     * Supplies the AI Mode entry point configuration for the current default search engine, updated
+     * reactively whenever the default search engine or user eligibility changes.
+     *
+     * <p>A null value means either that the search engine offers no AI Mode entry point, or that
+     * this client is not permitted to surface one. Native does not distinguish the two: an
+     * ineligible client is never handed a configuration in the first place, so callers cannot
+     * accidentally render an entry point they are not entitled to.
+     */
+    public NullableObservableSupplier<AiModeButtonUiConfig> getAiModeButtonUiConfigSupplier() {
+        return mAiModeButtonUiConfigSupplier;
+    }
+
+    /**
+     * Fakes the AI Mode entry point configuration of the current default search engine, as native
+     * only provides one to an eligible client. Subsequent updates from native are ignored, so that
+     * an eligibility change can't clear the config mid-test.
+     *
+     * @param config The config to supply, or null to surface no AI Mode entry point.
+     */
+    public void setAiModeButtonUiConfigForTesting(@Nullable AiModeButtonUiConfig config) {
+        @Nullable AiModeButtonUiConfig oldConfig = mAiModeButtonUiConfigSupplier.get();
+        mIsAiModeButtonUiConfigOverriddenForTesting = true;
+        mAiModeButtonUiConfigSupplier.set(config);
+        ResettersForTesting.register(
+                () -> {
+                    mIsAiModeButtonUiConfigOverriddenForTesting = false;
+                    mAiModeButtonUiConfigSupplier.set(oldConfig);
+                });
+    }
+
+    /** Supplies the icon for the AI Mode entry point button. */
+    public NonNullObservableSupplier<StatusIconResource> getAiModeButtonIconSupplier() {
+        return mAiModeButtonIconSupplier;
     }
 
     /** Add observer to be notified whenever the default search engine name changes. */
@@ -388,12 +494,6 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
         return mTemplateUrlService.isDefaultSearchEngineGoogle();
     }
 
-    /** Set the instance for testing. */
-    public static void setInstanceForTesting(SearchEngineService instance) {
-        sInstanceForTesting = instance;
-        ResettersForTesting.register(() -> sInstanceForTesting = null);
-    }
-
     /** Returns the hint text to be used on fakebox/searchbox on the New Tab Page. */
     public String getNtpHintText(Context context) {
         if (TextUtils.isEmpty(mSearchEngineName)) {
@@ -415,12 +515,35 @@ public class SearchEngineService implements Destroyable, TemplateUrlServiceObser
     }
 
     private @StringRes int getHintStringRes(boolean isNtpSearchBox) {
-        if (OmniboxFeatures.sUseAskHintForNtp.getValue() && isDefaultSearchEngineGoogle()) {
-            return OmniboxCapabilities.isDesktopPlatform() && isNtpSearchBox
+        if (!isDefaultSearchEngineGoogle()) {
+            return R.string.omnibox_empty_hint_with_dse_name;
+        }
+
+        // Desktop (AL) always uses the updated "Ask" hint string.
+        if (OmniboxCapabilities.isDesktopPlatform()) {
+            return isNtpSearchBox
                     ? R.string.omnibox_empty_ask_hint_short_with_dse_name
                     : R.string.omnibox_empty_ask_hint_with_dse_name;
         }
 
+        // Mobile/Tablet uses "Ask" only if the feature flag is explicitly enabled.
+        if (OmniboxFeatures.sUseAskHintForNtp.getValue()) {
+            return R.string.omnibox_empty_ask_hint_with_dse_name;
+        }
+
         return R.string.omnibox_empty_hint_with_dse_name;
+    }
+
+    /** Set the instance for testing. */
+    public static void setInstanceForTesting(SearchEngineService instance) {
+        sInstanceForTesting = instance;
+        ResettersForTesting.register(() -> sInstanceForTesting = null);
+    }
+
+    @NativeMethods
+    public interface Natives {
+        long init(SearchEngineService caller, @JniType("Profile*") Profile profile);
+
+        void destroy(long nativeSearchEngineServiceAndroid);
     }
 }

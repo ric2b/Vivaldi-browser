@@ -36,7 +36,7 @@
         update-when-false>
       <!-- TODO(crbug.com/40267370): Make the page searchable.-->
       <settings-safety-hub-page slot="view" id="safetyHub" no-search
-          data-parent-view-id="safetyHubEntryPoint" prefs="{{prefs}}"
+          data-parent-view-id="safetyHubEntryPoint"
           route-path$="[[routes_.SAFETY_HUB.path]]">
       </settings-safety-hub-page>
     </template>
@@ -307,15 +307,6 @@
         route-path$="[[routes_.SITE_SETTINGS_IMAGES.path]]"
         data-parent-view-id="privacy">
     </settings-images-page>
-  </template>
-
-  <template is="dom-if" if="[[renderView_(
-      routes_.SITE_SETTINGS_INLINE_CUE_MENU, currentRoute, inSearchMode)]]"
-      update-when-false>
-    <settings-inline-cue-menu-page slot="view" id="siteSettingsInlineCueMenu"
-        route-path$="[[routes_.SITE_SETTINGS_INLINE_CUE_MENU.path]]"
-        data-parent-view-id="privacy">
-    </settings-inline-cue-menu-page>
   </template>
 
   <template is="dom-if" if="[[renderView_(

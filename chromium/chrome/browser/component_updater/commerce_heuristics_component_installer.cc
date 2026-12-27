@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/feature_list.h"
@@ -173,8 +174,7 @@ base::FilePath CommerceHeuristicsInstallerPolicy::GetRelativeInstallDir()
 
 void CommerceHeuristicsInstallerPolicy::GetHash(
     std::vector<uint8_t>* hash) const {
-  hash->assign(std::begin(kCommerceHeuristicsPublicKeySHA256),
-               std::end(kCommerceHeuristicsPublicKeySHA256));
+  hash->assign_range(kCommerceHeuristicsPublicKeySHA256);
 }
 
 std::string CommerceHeuristicsInstallerPolicy::GetName() const {

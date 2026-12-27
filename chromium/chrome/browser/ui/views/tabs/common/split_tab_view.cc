@@ -17,7 +17,9 @@
 #include "chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.h"
 #include "chrome/browser/ui/views/tabs/tab/glow_hover_controller.h"
 #include "components/tabs/public/tab_collection.h"
+#include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/border.h"
@@ -93,9 +95,9 @@ void SplitTabView::OnMouseMoved(const ui::MouseEvent& event) {
 
 void SplitTabView::OnPaint(gfx::Canvas* canvas) {
   if (pinned_) {
-    const std::vector<views::View*> children =
-        collection_node_ ? collection_node_->GetDirectChildren()
-                         : std::vector<views::View*>();
+    const auto children = collection_node_
+                              ? collection_node_->GetDirectChildren()
+                              : TabCollectionNode::ChildViews();
     std::optional<SkColor> background_color =
         !children.empty()
             ? views::AsViewClass<TabView>(children[0])->GetBackgroundColor()
@@ -130,7 +132,9 @@ gfx::Size SplitTabView::GetMinimumSize() const {
     for (views::View* child : children()) {
       min_width += child->GetMinimumSize().width();
     }
-    return gfx::Size(min_width, GetLayoutConstant(LayoutConstant::kTabHeight));
+    const int tab_overlap = TabStyle::Get()->GetTabOverlap();
+    return gfx::Size(std::max(0, min_width - tab_overlap),
+                     TabStyle::Get()->GetStandardHeight());
   }
   return views::View::GetMinimumSize();
 }
@@ -187,7 +191,8 @@ void SplitTabView::ResetCollectionNode() {
 
 void SplitTabView::OnDataChanged() {
   const tabs::TabCollection* tab_collection =
-      std::get<const tabs::TabCollection*>(collection_node_->GetNodeData());
+      std::get<tabs::ConstDanglingUntriagedTabCollection>(
+          collection_node_->GetNodeData());
   const std::vector<tabs::TabInterface*> tabs =
       tab_collection->GetTabsRecursive();
   pinned_ = tabs[0]->IsPinned();
@@ -239,19 +244,19 @@ void SplitTabView::UpdateHovered(bool hovered) {
 views::ProposedLayout SplitTabView::CalculateHorizontalLayout(
     const views::SizeBounds& size_bounds) const {
   views::ProposedLayout layouts;
-  const std::vector<views::View*> children =
-      collection_node_ ? collection_node_->GetDirectChildren()
-                       : std::vector<views::View*>();
+  const auto children = collection_node_ ? collection_node_->GetDirectChildren()
+                                         : TabCollectionNode::ChildViews();
   if (children.size() != 2) {
     layouts.host_size = gfx::Size(0, 0);
     return layouts;
   }
 
-  const int height = size_bounds.height().value_or(
-      GetLayoutConstant(LayoutConstant::kTabHeight));
+  const int height = TabStyle::Get()->GetStandardHeight();
+  const int tab_overlap = TabStyle::Get()->GetTabOverlap();
 
   // Layout children horizontally side-by-side in order.
   int x = 0;
+  int first_child_width = 0;
   for (size_t i = 0; i < children.size(); ++i) {
     views::View* child = children[i];
     gfx::Rect bounds = gfx::Rect(child->GetPreferredSize());
@@ -260,10 +265,16 @@ views::ProposedLayout SplitTabView::CalculateHorizontalLayout(
 
     // Fill available width evenly if bounded.
     if (size_bounds.width().is_bounded()) {
-      bounds.set_width(i == 0 ? std::floor(size_bounds.width().value() / 2)
-                              : size_bounds.width().value() - x);
+      const int available_width = size_bounds.width().value() + tab_overlap;
+      bounds.set_width(i == 0 ? std::floor(available_width / 2)
+                              : available_width - first_child_width);
     }
-    x += bounds.width();
+    first_child_width = bounds.width();
+    if (i < children.size() - 1) {
+      x += bounds.width() - tab_overlap;
+    } else {
+      x += bounds.width();
+    }
     layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
   }
 
@@ -277,9 +288,8 @@ views::ProposedLayout SplitTabView::CalculateVerticalLayout(
   int width = 0;
   int height = 0;
 
-  const std::vector<views::View*> children =
-      collection_node_ ? collection_node_->GetDirectChildren()
-                       : std::vector<views::View*>();
+  const auto children = collection_node_ ? collection_node_->GetDirectChildren()
+                                         : TabCollectionNode::ChildViews();
   if (children.size() != 2) {
     layouts.host_size = gfx::Size(0, 0);
     return layouts;

@@ -32,11 +32,11 @@
 #include "chrome/browser/signin/signin_util.h"
 #include "chrome/browser/sync/session_sync_service_factory.h"
 #include "chrome/browser/sync/sync_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
@@ -51,6 +51,7 @@
 #include "components/favicon_base/favicon_types.h"
 #include "components/history/core/common/pref_names.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/sessions/core/session_id.h"
 #include "components/sessions/core/tab_restore_service.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/split_tabs/split_tab_visual_data.h"
@@ -62,6 +63,7 @@
 #include "components/sync_sessions/synced_session.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/vector_icons/vector_icons.h"
+#include "content/public/browser/navigation_entry.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "ui/actions/actions.h"
 #include "ui/base/accelerators/accelerator.h"
@@ -69,6 +71,7 @@
 #include "ui/base/models/image_model.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/base/window_open_disposition_utils.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
@@ -108,8 +111,8 @@ ui::ImageModel CreateFavicon(const gfx::VectorIcon& icon) {
 
 }  // namespace
 
-// An element in |RecentTabsSubMenuModel::local_tab_items_| or
-// |RecentTabsSubMenuModel::remote_tab_items_| that stores
+// An element in `RecentTabsSubMenuModel::local_tab_items_` or
+// `RecentTabsSubMenuModel::remote_tab_items_` that stores
 // the navigation information of a local or other devices' tab required to
 // restore the tab.
 struct RecentTabsSubMenuModel::TabItem {
@@ -131,7 +134,7 @@ struct RecentTabsSubMenuModel::TabItem {
   GURL url;
 };
 
-// An element in |RecentTabsSubMenuModel::sub_menu_items_| that records a sub
+// An element in `RecentTabsSubMenuModel::sub_menu_items_` that records a sub
 // menu item's model and its own command id.
 // TODO(emshack): This solution, where sub menus are represented by a
 // SimpleMenuModel and managed by the parent RecentTabsSubMenuModel, is not
@@ -156,7 +159,7 @@ struct RecentTabsSubMenuModel::SubMenuItem {
 
 RecentTabsSubMenuModel::RecentTabsSubMenuModel(
     ui::AcceleratorProvider* accelerator_provider,
-    Browser* browser)
+    BrowserWindowInterface* browser)
     : ui::SimpleMenuModel(this),
       browser_(browser),
       session_sync_service_(
@@ -236,7 +239,7 @@ bool RecentTabsSubMenuModel::IsCommandIdChecked(int command_id) const {
 
 bool RecentTabsSubMenuModel::IsCommandIdEnabled(int command_id) const {
   return command_id != kDisabledRecentlyClosedHeaderCommandId &&
-         command_id != kRecentTabsNoDeviceTabsId;
+         command_id != IDC_RECENT_TABS_NO_DEVICE_TABS;
 }
 
 bool RecentTabsSubMenuModel::GetAcceleratorForCommandId(
@@ -342,13 +345,12 @@ void RecentTabsSubMenuModel::ExecuteCommand(int command_id, int event_flags) {
   if (ExecuteCustomCommand(command_id, event_flags)) {
     return;
   }
-  DCHECK_NE(kRecentTabsNoDeviceTabsId, command_id);
+  DCHECK_NE(IDC_RECENT_TABS_NO_DEVICE_TABS, command_id);
 
   sessions::TabRestoreService* service =
       TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
   CHECK(service);
-  sessions::LiveTabContext* context =
-      browser_->GetFeatures().live_tab_context();
+  sessions::LiveTabContext* context = BrowserLiveTabContext::From(browser_);
   CHECK(context);
 
   WindowOpenDisposition disposition = ui::DispositionFromEventFlags(
@@ -437,7 +439,7 @@ void RecentTabsSubMenuModel::Build() {
                  features::IsRoundedIconsEnabled()
                      ? vector_icons::kHistoryIcon
                      : vector_icons::kHistoryChromeRefreshOldIcon);
-  if (browser_->GetFeatures().side_panel_ui()) {
+  if (SidePanelUI::From(browser_)) {
     if (HistoryClustersSidePanelCoordinator::IsSupported(
             browser_->GetProfile())) {
       InsertItemWithStringIdAt(next_command_id++,
@@ -510,8 +512,6 @@ void RecentTabsSubMenuModel::BuildLocalEntries() {
         }
         case sessions::tab_restore::Type::WINDOW: {
           auto& window = static_cast<sessions::tab_restore::Window&>(*entry);
-          // TODO(https://crbug.com/41227458): Consider if we should re-add the
-          // ability for single tab windows to be represented as single tabs.
           BuildLocalWindowItem(window, ++last_local_model_index_);
           break;
         }
@@ -581,7 +581,7 @@ void RecentTabsSubMenuModel::BuildTabsFromOtherDevices() {
       sessions;
   if (!open_tabs || !open_tabs->GetAllForeignSessions(&sessions)) {
     if (open_tabs) {
-      AddItemWithStringId(kRecentTabsNoDeviceTabsId,
+      AddItemWithStringId(IDC_RECENT_TABS_NO_DEVICE_TABS,
                           IDS_RECENT_TABS_NO_DEVICE_TABS);
     } else if (syncer::IsReplaceSyncPromosWithSignInPromosEnabled()) {
       AddItemWithStringIdAndIcon(
@@ -732,7 +732,7 @@ void RecentTabsSubMenuModel::BuildLocalSplitItem(
   const gfx::VectorIcon* icon = nullptr;
   if (split.visual_data.split_layout() ==
       split_tabs::SplitTabLayout::kStacked) {
-    icon = &kSplitSceneHorizontalCustomIcon;
+    icon = &kSplitScene2Icon;
   } else {
     icon = &(features::IsRoundedIconsEnabled() ? kSplitSceneIcon
                                                : kSplitSceneOldIcon);
@@ -938,7 +938,7 @@ void RecentTabsSubMenuModel::AddSplitItemToModel(
   const gfx::VectorIcon* icon = nullptr;
   if (split.visual_data.split_layout() ==
       split_tabs::SplitTabLayout::kStacked) {
-    icon = &kSplitSceneHorizontalCustomIcon;
+    icon = &kSplitScene2Icon;
   } else {
     icon = &(features::IsRoundedIconsEnabled() ? kSplitSceneIcon
                                                : kSplitSceneOldIcon);

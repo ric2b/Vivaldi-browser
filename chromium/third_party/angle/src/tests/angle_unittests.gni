@@ -23,6 +23,8 @@ angle_unittests_sources = [
   "../common/hash_utils_unittest.cpp",
   "../common/mathutil_unittest.cpp",
   "../common/matrix_utils_unittest.cpp",
+  "../common/partition_alloc/raw_ptr_unittest.cpp",
+  "../common/partition_alloc/raw_ref_unittest.cpp",
   "../common/span_unittest.cpp",
   "../common/span_util_unittest.cpp",
   "../common/string_utils_unittest.cpp",
@@ -102,7 +104,6 @@ angle_unittests_compiler_tests_sources = [
   "compiler_tests/Parse_test.cpp",
   "compiler_tests/PruneEmptyCases_test.cpp",
   "compiler_tests/PruneEmptyDeclarations_test.cpp",
-  "compiler_tests/PruneNoOps_test.cpp",
   "compiler_tests/PrunePureLiteralStatements_test.cpp",
   "compiler_tests/PruneUnusedFunctions_test.cpp",
   "compiler_tests/QualificationOrderESSL31_test.cpp",
@@ -130,6 +131,7 @@ angle_unittests_hlsl_sources = [ "compiler_tests/UnrollFlatten_test.cpp" ]
 
 angle_unittests_gl_sources = [
   "../libANGLE/renderer/gl/DisplayGL_unittest.cpp",
+  "../libANGLE/renderer/gl/StateManagerGL_unittest.cpp",
   "../libANGLE/renderer/gl/renderergl_utils_unittest.cpp",
 ]
 
@@ -145,4 +147,12 @@ angle_unittests_sources += [ "compiler_tests/ImmutableString_test_autogen.cpp" ]
 
 if (!is_android && !is_fuchsia && !is_ios) {
   angle_unittests_sources += [ "test_utils/runner/TestSuite_unittest.cpp" ]
+}
+
+if (is_linux || is_chromeos) {
+  angle_unittests_sources += [ "../common/linux/window_system_unittest.cpp" ]
+}
+
+if (angle_enable_vulkan) {
+  angle_unittests_sources += [ "../common/vulkan/vulkan_icd_unittest.cpp" ]
 }

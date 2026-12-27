@@ -1,5 +1,8 @@
 import("//vivaldi/gn/config/features.gni")
 
+# Vivaldi VAB-12623: for enable_extensions.
+import("//extensions/buildflags/buildflags.gni")
+
 source_set("extraparts") {
   sources = [
     "vivaldi_browser_main_extra_parts.cc",
@@ -84,6 +87,22 @@ source_set("extraparts") {
       "//vivaldi/extensions/schema",
       "//vivaldi/extensions/tools",
     ]
+  }
+
+  # Vivaldi VAB-12623
+  if (!enable_extensions) {
+    sources += [
+      "vivaldi_browser_component_wrapper_stub.cc",
+      "vivaldi_browser_component_wrapper_stub.h",
+    ]
+    deps += [
+      "//ui/gfx/geometry",
+      "//url",
+      "//vivaldi/extensions:vivaldi_extension_component_wrapper",
+    ]
+    if (enable_extensions_core) {
+      deps += [ "//vivaldi/extensions:extensions_init" ]
+    }
   }
   configs += [
     "//third_party/tflite:tflite_config",

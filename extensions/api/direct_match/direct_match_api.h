@@ -62,16 +62,6 @@ class DirectMatchAPI : public BrowserContextKeyedAPI,
                            extensions::UnloadedExtensionReason reason) override;
 };
 
-class DirectMatchHideFunction : public ExtensionFunction {
- public:
-  DECLARE_EXTENSION_FUNCTION("directMatch.hide", DIRECT_MATCH_HIDE)
-  DirectMatchHideFunction() = default;
-
- private:
-  ~DirectMatchHideFunction() override = default;
-  ResponseAction Run() override;
-};
-
 class DirectMatchGetPopularSitesFunction : public ExtensionFunction {
  public:
   DECLARE_EXTENSION_FUNCTION("directMatch.getPopularSites",

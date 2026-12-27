@@ -5,10 +5,10 @@
 import * as Common from '../../core/common/common.js';
 import * as Host from '../../core/host/host.js';
 import * as i18n from '../../core/i18n/i18n.js';
+import * as Platform from '../../core/platform/platform.js';
 import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
-import * as Geometry from '../geometry/geometry.js';
 
 import {
   type Cutout,
@@ -26,63 +26,63 @@ const UIStrings = {
    * @description Error message shown on the Devices settings tab when the user enters an empty
    * width for a custom device.
    */
-  widthCannotBeEmpty: 'Width can’t be empty.',
+  widthCannotBeEmpty: 'Width can’t be empty',
   /**
    * @description Error message shown on the Devices settings tab when the user enters an invalid
    * width for a custom device.
    */
-  widthMustBeANumber: 'Width must be a number.',
+  widthMustBeANumber: 'Width must be a number',
   /**
    * @description Error message shown on the Devices settings tab when the user has entered a width
    * for a custom device that is too large.
    * @example {9999} PH1
    */
-  widthMustBeLessThanOrEqualToS: 'Width must be less than or equal to {PH1}.',
+  widthMustBeLessThanOrEqualToS: 'Width must be less than or equal to {PH1}',
   /**
    * @description Error message shown on the Devices settings tab when the user has entered a width
    * for a custom device that is too small.
    * @example {50} PH1
    */
-  widthMustBeGreaterThanOrEqualToS: 'Width must be greater than or equal to {PH1}.',
+  widthMustBeGreaterThanOrEqualToS: 'Width must be greater than or equal to {PH1}',
   /**
    * @description Error message shown on the Devices settings tab when the user enters an empty
    * height for a custom device.
    */
-  heightCannotBeEmpty: 'Height can’t be empty.',
+  heightCannotBeEmpty: 'Height can’t be empty',
   /**
    * @description Error message shown on the Devices settings tab when the user enters an invalid
    * height for a custom device.
    */
-  heightMustBeANumber: 'Height must be a number.',
+  heightMustBeANumber: 'Height must be a number',
   /**
    * @description Error message shown on the Devices settings tab when the user has entered a height
    * for a custom device that is too large.
    * @example {9999} PH1
    */
-  heightMustBeLessThanOrEqualToS: 'Height must be less than or equal to {PH1}.',
+  heightMustBeLessThanOrEqualToS: 'Height must be less than or equal to {PH1}',
   /**
    * @description Error message shown on the Devices settings tab when the user has entered a height
    * for a custom device that is too small.
    * @example {50} PH1
    */
-  heightMustBeGreaterThanOrEqualTo: 'Height must be greater than or equal to {PH1}.',
+  heightMustBeGreaterThanOrEqualTo: 'Height must be greater than or equal to {PH1}',
   /**
    * @description Error message shown on the Devices settings tab when the user enters an invalid
    * device pixel ratio for a custom device.
    */
-  devicePixelRatioMustBeANumberOr: 'Device pixel ratio must be a number or blank.',
+  devicePixelRatioMustBeANumberOr: 'Device pixel ratio must be a number or blank',
   /**
    * @description Error message shown on the Devices settings tab when the user enters a device
    * pixel ratio for a custom device that is too large.
    * @example {10} PH1
    */
-  devicePixelRatioMustBeLessThanOr: 'Device pixel ratio must be less than or equal to {PH1}.',
+  devicePixelRatioMustBeLessThanOr: 'Device pixel ratio must be less than or equal to {PH1}',
   /**
    * @description Error message shown on the Devices settings tab when the user enters a device
    * pixel ratio for a custom device that is too small.
    * @example {0} PH1
    */
-  devicePixelRatioMustBeGreater: 'Device pixel ratio must be greater than or equal to {PH1}.',
+  devicePixelRatioMustBeGreater: 'Device pixel ratio must be greater than or equal to {PH1}',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('models/emulation/DeviceModeModel.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
@@ -98,19 +98,22 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     SDK.TargetManager.SDKModelObserver<SDK.EmulationModel.EmulationModel> {
   #screenRect: Rect;
   #visiblePageRect: Rect;
-  #availableSize: Geometry.Size;
-  #preferredSize: Geometry.Size;
+  #availableSize: Platform.Size;
+  #preferredSize: Platform.Size;
   #initialized: boolean;
-  #appliedDeviceSize: Geometry.Size;
+  #autoFitScaleOnInitialize: boolean;
+  #appliedDeviceSize: Platform.Size;
   #appliedDeviceScaleFactor: number;
   #appliedUserAgentType: UA;
   readonly #scaleSetting: Common.Settings.Setting<number>;
   #scale: number;
+  readonly #autoAdjustScaleSetting: Common.Settings.Setting<boolean>;
+  readonly #deviceScaleMapSetting: Common.Settings.Setting<Record<string, {scale: number, autoAdjust: boolean}>>;
   #widthSetting: Common.Settings.Setting<number>;
   #heightSetting: Common.Settings.Setting<number>;
   #uaSetting: Common.Settings.Setting<UA>;
   readonly #deviceScaleFactorSetting: Common.Settings.Setting<number>;
-  readonly #deviceOutlineSetting: Common.Settings.Setting<boolean>;
+
   readonly #toolbarControlsEnabledSetting: Common.Settings.Setting<boolean>;
   #type: Type;
   #device: EmulatedDevice|null;
@@ -120,7 +123,6 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
   #touchMobile: boolean;
   #emulationModel: SDK.EmulationModel.EmulationModel|null;
   #onModelAvailable: (() => void)|null;
-  #outlineRect?: Rect;
   #screenOrientationLocked: boolean;
   readonly #targetManager: SDK.TargetManager.TargetManager;
   readonly #settings: Common.Settings.Settings;
@@ -137,11 +139,12 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.#multitargetNetworkManager = multitargetNetworkManager;
     this.#screenRect = new Rect(0, 0, 1, 1);
     this.#visiblePageRect = new Rect(0, 0, 1, 1);
-    this.#availableSize = new Geometry.Size(1, 1);
-    this.#preferredSize = new Geometry.Size(1, 1);
+    this.#availableSize = new Platform.Size(1, 1);
+    this.#preferredSize = new Platform.Size(1, 1);
     this.#initialized = false;
-    this.#appliedDeviceSize = new Geometry.Size(1, 1);
-    this.#appliedDeviceScaleFactor = globalThis.devicePixelRatio;
+    this.#autoFitScaleOnInitialize = false;
+    this.#appliedDeviceSize = new Platform.Size(1, 1);
+    this.#appliedDeviceScaleFactor = Platform.HostRuntime.HOST_RUNTIME.getDevicePixelRatio();
     this.#appliedUserAgentType = UA.DESKTOP;
 
     this.#scaleSetting = this.#settings.createSetting('emulation.device-scale', 1);
@@ -151,6 +154,9 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
     this.#scaleSetting.addChangeListener(this.scaleSettingChanged, this);
     this.#scale = 1;
+
+    this.#autoAdjustScaleSetting = this.#settings.createSetting('emulation.auto-adjust-scale', true);
+    this.#deviceScaleMapSetting = this.#settings.createSetting('emulation.device-scale-map', {});
 
     this.#widthSetting = this.#settings.createSetting('emulation.device-width', 400);
     if (this.#widthSetting.get() < MinDeviceSize) {
@@ -175,9 +181,6 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.#deviceScaleFactorSetting = this.#settings.createSetting('emulation.device-scale-factor', 0);
     this.#deviceScaleFactorSetting.addChangeListener(this.deviceScaleFactorSettingChanged, this);
 
-    this.#deviceOutlineSetting = this.#settings.moduleSetting('emulation.show-device-outline');
-    this.#deviceOutlineSetting.addChangeListener(this.deviceOutlineSettingChanged, this);
-
     this.#toolbarControlsEnabledSetting = this.#settings.createSetting('emulation.toolbar-controls-enabled', true,
                                                                        Common.Settings.SettingStorageType.SESSION);
 
@@ -196,12 +199,16 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
 
   static instance(opts?: {forceNew: boolean}): DeviceModeModel {
     if (!Root.DevToolsContext.globalInstance().has(DeviceModeModel) || opts?.forceNew) {
-      Root.DevToolsContext.globalInstance().set(DeviceModeModel,
-                                                new DeviceModeModel(
-                                                    SDK.TargetManager.TargetManager.instance(),
-                                                    Common.Settings.Settings.instance(),
-                                                    SDK.NetworkManager.MultitargetNetworkManager.instance(),
-                                                    ));
+      Root.DevToolsContext.globalInstance().set(
+          DeviceModeModel,
+          new DeviceModeModel(
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+              SDK.TargetManager.TargetManager.instance(),
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+              Common.Settings.Settings.instance(),
+              // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
+              SDK.NetworkManager.MultitargetNetworkManager.instance(),
+              ));
     }
 
     return Root.DevToolsContext.globalInstance().get(DeviceModeModel);
@@ -231,6 +238,7 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
 
   dispose(): void {
     this.#targetManager.unobserveModels(SDK.EmulationModel.EmulationModel, this);
+    this.#revokeLastScreenshotBlobUrl();
   }
 
   static widthValidator(value: string): {
@@ -304,34 +312,104 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.#scaleSetting;
   }
 
-  setAvailableSize(availableSize: Geometry.Size, preferredSize: Geometry.Size): void {
+  #updateFitScale(): void {
+    if (this.#type === Type.Device && this.#device && this.#mode) {
+      const orientation = this.#device.orientationByName(this.#mode.orientation);
+      this.#scaleSetting.set(this.calculateFitScale(orientation.width, orientation.height));
+    } else if (this.#type === Type.Responsive) {
+      this.#scaleSetting.set(this.calculateFitScale(this.#widthSetting.get(), this.#heightSetting.get()));
+    }
+  }
+
+  setAvailableSize(availableSize: Platform.Size, preferredSize: Platform.Size): void {
     this.#availableSize = availableSize;
     this.#preferredSize = preferredSize;
     this.#initialized = true;
+    if (this.#autoFitScaleOnInitialize) {
+      this.#autoFitScaleOnInitialize = false;
+      this.#updateFitScale();
+    }
     this.calculateAndEmulate(false);
   }
 
   emulate(type: Type, device: EmulatedDevice|null, mode: Mode|null, scale?: number): void {
     const resetPageScaleFactor = this.#type !== type || this.#device !== device || this.#mode !== mode;
+    const deviceChanged = this.#type !== type || this.#device !== device;
+
+    if (deviceChanged) {
+      if (this.#type === Type.Device && this.#device) {
+        const map = this.#deviceScaleMapSetting.get();
+        map[this.#device.title] = {
+          scale: this.#scaleSetting.get(),
+          autoAdjust: this.#autoAdjustScaleSetting.get(),
+        };
+        this.#deviceScaleMapSetting.set(map);
+      } else if (this.#type === Type.Responsive) {
+        const map = this.#deviceScaleMapSetting.get();
+        map['Responsive'] = {
+          scale: this.#scaleSetting.get(),
+          autoAdjust: this.#autoAdjustScaleSetting.get(),
+        };
+        this.#deviceScaleMapSetting.set(map);
+      }
+    }
+
     this.#type = type;
 
     if (type === Type.Device && device && mode) {
       console.assert(Boolean(device) && Boolean(mode), 'Must pass device and mode for device emulation');
       this.#mode = mode;
       this.#device = device;
-      if (this.#initialized) {
-        const orientation = device.orientationByName(mode.orientation);
-        this.#scaleSetting.set(
-            scale ||
-            this.calculateFitScale(orientation.width, orientation.height, this.currentOutline(), this.currentInsets()));
+
+      if (deviceChanged) {
+        const map = this.#deviceScaleMapSetting.get();
+        const savedDevice = map[device.title];
+        if (savedDevice) {
+          this.#autoAdjustScaleSetting.set(savedDevice.autoAdjust);
+          scale = !savedDevice.autoAdjust && savedDevice.scale > 0 ? savedDevice.scale : undefined;
+        } else {
+          this.#autoAdjustScaleSetting.set(scale === undefined);
+        }
+      }
+
+      if (scale !== undefined) {
+        this.#autoFitScaleOnInitialize = false;
+        this.#scaleSetting.set(scale);
+      } else if (this.#initialized) {
+        this.#autoFitScaleOnInitialize = false;
+        this.#updateFitScale();
+      } else {
+        this.#autoFitScaleOnInitialize = true;
       }
     } else {
       this.#device = null;
       this.#mode = null;
+      this.#autoFitScaleOnInitialize = false;
+
+      if (deviceChanged && type === Type.Responsive) {
+        const map = this.#deviceScaleMapSetting.get();
+        const savedDevice = map['Responsive'];
+        if (savedDevice) {
+          this.#autoAdjustScaleSetting.set(savedDevice.autoAdjust);
+          if (!savedDevice.autoAdjust && savedDevice.scale > 0) {
+            this.#scaleSetting.set(savedDevice.scale);
+          } else if (this.#initialized) {
+            this.#updateFitScale();
+          } else {
+            // Defer fit-scale calculation until setAvailableSize() initializes #preferredSize.
+            this.#autoFitScaleOnInitialize = true;
+          }
+        } else {
+          this.#autoAdjustScaleSetting.set(true);
+          this.#scaleSetting.set(1);
+        }
+      }
     }
 
     if (type !== Type.None) {
       Host.userMetrics.actionTaken(Host.UserMetrics.Action.DeviceModeEnabled);
+    } else {
+      this.#revokeLastScreenshotBlobUrl();
     }
     this.calculateAndEmulate(resetPageScaleFactor);
   }
@@ -379,23 +457,6 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.#type;
   }
 
-  screenImage(): string {
-    return (this.#device && this.#mode) ? this.#device.modeImage(this.#mode) : '';
-  }
-
-  outlineImage(): string {
-    return (this.#device && this.#mode && this.#deviceOutlineSetting.get()) ? this.#device.outlineImage(this.#mode) :
-                                                                              '';
-  }
-
-  canShowDeviceFrame(): boolean {
-    return Boolean(this.#device && this.#mode && this.#device.outlineImage(this.#mode));
-  }
-
-  outlineRect(): Rect|null {
-    return this.#outlineRect || null;
-  }
-
   screenRect(): Rect {
     return this.#screenRect;
   }
@@ -412,7 +473,7 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.#fitScale;
   }
 
-  appliedDeviceSize(): Geometry.Size {
+  appliedDeviceSize(): Platform.Size {
     return this.#appliedDeviceSize;
   }
 
@@ -444,6 +505,14 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     return this.#settings.createSetting('emulation.show-device-mode', false);
   }
 
+  isDeviceModeOn(): boolean {
+    return this.enabledSetting().get();
+  }
+
+  toggleDeviceMode(): void {
+    this.enabledSetting().set(!this.enabledSetting().get());
+  }
+
   scaleSetting(): Common.Settings.Setting<number> {
     return this.#scaleSetting;
   }
@@ -454,10 +523,6 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
 
   deviceScaleFactorSetting(): Common.Settings.Setting<number> {
     return this.#deviceScaleFactorSetting;
-  }
-
-  deviceOutlineSetting(): Common.Settings.Setting<boolean> {
-    return this.#deviceOutlineSetting;
   }
 
   toolbarControlsEnabledSetting(): Common.Settings.Setting<boolean> {
@@ -487,7 +552,7 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       const resourceTreeModel = emulationModel.target().model(SDK.ResourceTreeModel.ResourceTreeModel);
       if (resourceTreeModel) {
         resourceTreeModel.addEventListener(SDK.ResourceTreeModel.Events.FrameResized, this.onFrameChange, this);
-        resourceTreeModel.addEventListener(SDK.ResourceTreeModel.Events.FrameNavigated, this.onFrameChange, this);
+        resourceTreeModel.addEventListener(SDK.ResourceTreeModel.Events.FrameNavigated, this.onFrameNavigated, this);
       }
     } else {
       void emulationModel.emulateTouch(this.#touchEnabled, this.#touchMobile);
@@ -499,8 +564,14 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       emulationModel.removeEventListener(
           SDK.EmulationModel.EmulationModelEvents.SCREEN_ORIENTATION_LOCK_CHANGED, this.onScreenOrientationLockChanged,
           this);
+      const resourceTreeModel = emulationModel.target().model(SDK.ResourceTreeModel.ResourceTreeModel);
+      if (resourceTreeModel) {
+        resourceTreeModel.removeEventListener(SDK.ResourceTreeModel.Events.FrameResized, this.onFrameChange, this);
+        resourceTreeModel.removeEventListener(SDK.ResourceTreeModel.Events.FrameNavigated, this.onFrameNavigated, this);
+      }
       this.#emulationModel = null;
       this.#screenOrientationLocked = false;
+      this.#revokeLastScreenshotBlobUrl();
       this.dispatchEventToListeners(Events.UPDATED);
     }
   }
@@ -516,6 +587,13 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
 
     this.showDeviceOverlaysIfApplicable(overlayModel);
+  }
+
+  private onFrameNavigated(event: Common.EventTarget.EventTargetEvent<SDK.ResourceTreeModel.ResourceTreeFrame>): void {
+    if (event.data.isMainFrame()) {
+      this.#revokeLastScreenshotBlobUrl();
+    }
+    this.onFrameChange();
   }
 
   private onScreenOrientationLockChanged(
@@ -575,35 +653,12 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.calculateAndEmulate(false);
   }
 
-  private deviceOutlineSettingChanged(): void {
-    this.calculateAndEmulate(false);
-  }
-
   private preferredScaledWidth(): number {
     return Math.floor(this.#preferredSize.width / (this.#scaleSetting.get() || 1));
   }
 
   private preferredScaledHeight(): number {
     return Math.floor(this.#preferredSize.height / (this.#scaleSetting.get() || 1));
-  }
-
-  private currentOutline(): Insets {
-    let outline: Insets = new Insets(0, 0, 0, 0);
-    if (this.#type !== Type.Device || !this.#device || !this.#mode) {
-      return outline;
-    }
-    const orientation = this.#device.orientationByName(this.#mode.orientation);
-    if (this.#deviceOutlineSetting.get()) {
-      outline = orientation.outlineInsets || outline;
-    }
-    return outline;
-  }
-
-  private currentInsets(): Insets {
-    if (this.#type !== Type.Device || !this.#mode) {
-      return new Insets(0, 0, 0, 0);
-    }
-    return this.#mode.insets;
   }
 
   private currentSafeAreaInsets(): Insets|null {
@@ -654,25 +709,21 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
     if (this.#type === Type.Device && this.#device && this.#mode) {
       const orientation = this.#device.orientationByName(this.#mode.orientation);
-      const outline = this.currentOutline();
-      const insets = this.currentInsets();
-      this.#fitScale = this.calculateFitScale(orientation.width, orientation.height, outline, insets);
+      this.#fitScale = this.calculateFitScale(orientation.width, orientation.height);
       if (mobile) {
         this.#appliedUserAgentType = this.#device.touch() ? UA.MOBILE : UA.MOBILE_NO_TOUCH;
       } else {
         this.#appliedUserAgentType = this.#device.touch() ? UA.DESKTOP_TOUCH : UA.DESKTOP;
       }
-      this.applyDeviceMetrics(
-          new Geometry.Size(orientation.width, orientation.height), insets, outline, this.#scaleSetting.get(),
-          this.#device.deviceScaleFactor, mobile, this.getScreenOrientationType(), resetPageScaleFactor);
+      this.applyDeviceMetrics(new Platform.Size(orientation.width, orientation.height), this.#scaleSetting.get(),
+                              this.#device.deviceScaleFactor, mobile, this.getScreenOrientationType(),
+                              resetPageScaleFactor);
       this.applyUserAgent(this.#device.userAgent, this.#device.userAgentMetadata);
       this.applyTouch(this.#device.touch(), mobile);
     } else if (this.#type === Type.None) {
       this.#fitScale = this.calculateFitScale(this.#availableSize.width, this.#availableSize.height);
       this.#appliedUserAgentType = UA.DESKTOP;
-      this.applyDeviceMetrics(
-          this.#availableSize, new Insets(0, 0, 0, 0), new Insets(0, 0, 0, 0), 1, 0, mobile, null,
-          resetPageScaleFactor);
+      this.applyDeviceMetrics(this.#availableSize, 1, 0, mobile, null, resetPageScaleFactor);
       this.applyUserAgent('', null);
       this.applyTouch(false, false);
     } else if (this.#type === Type.Responsive) {
@@ -687,12 +738,11 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       const defaultDeviceScaleFactor = mobile ? defaultMobileScaleFactor : 0;
       this.#fitScale = this.calculateFitScale(this.#widthSetting.get(), this.#heightSetting.get());
       this.#appliedUserAgentType = this.#uaSetting.get();
-      this.applyDeviceMetrics(
-          new Geometry.Size(screenWidth, screenHeight), new Insets(0, 0, 0, 0), new Insets(0, 0, 0, 0),
-          this.#scaleSetting.get(), this.#deviceScaleFactorSetting.get() || defaultDeviceScaleFactor, mobile,
-          screenHeight >= screenWidth ? Protocol.Emulation.ScreenOrientationType.PortraitPrimary :
-                                        Protocol.Emulation.ScreenOrientationType.LandscapePrimary,
-          resetPageScaleFactor);
+      this.applyDeviceMetrics(new Platform.Size(screenWidth, screenHeight), this.#scaleSetting.get(),
+                              this.#deviceScaleFactorSetting.get() || defaultDeviceScaleFactor, mobile,
+                              screenHeight >= screenWidth ? Protocol.Emulation.ScreenOrientationType.PortraitPrimary :
+                                                            Protocol.Emulation.ScreenOrientationType.LandscapePrimary,
+                              resetPageScaleFactor);
       this.applyUserAgent(
           mobile ? DeviceModeModel.defaultMobileUserAgent() : '',
           mobile ? DeviceModeModel.defaultMobileUserAgentMetadata() : null);
@@ -708,24 +758,19 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.dispatchEventToListeners(Events.UPDATED);
   }
 
-  private calculateFitScale(screenWidth: number, screenHeight: number, outline?: Insets, insets?: Insets): number {
-    const outlineWidth = outline ? outline.left + outline.right : 0;
-    const outlineHeight = outline ? outline.top + outline.bottom : 0;
-    const insetsWidth = insets ? insets.left + insets.right : 0;
-    const insetsHeight = insets ? insets.top + insets.bottom : 0;
-    let scale = Math.min(
-        screenWidth ? this.#preferredSize.width / (screenWidth + outlineWidth) : 1,
-        screenHeight ? this.#preferredSize.height / (screenHeight + outlineHeight) : 1);
-    scale = Math.min(Math.floor(scale * 100), 100);
+  private calculateFitScale(screenWidth: number, screenHeight: number): number {
+    let scale = Math.min(screenWidth ? this.#preferredSize.width / screenWidth : 1,
+                         screenHeight ? this.#preferredSize.height / screenHeight : 1);
+    scale = Math.max(Math.min(Math.floor(scale * 100), 100), 1);
 
     let sharpScale = scale;
     while (sharpScale > scale * 0.7) {
       let sharp = true;
       if (screenWidth) {
-        sharp = sharp && Number.isInteger((screenWidth - insetsWidth) * sharpScale / 100);
+        sharp = sharp && Number.isInteger(screenWidth * sharpScale / 100);
       }
       if (screenHeight) {
-        sharp = sharp && Number.isInteger((screenHeight - insetsHeight) * sharpScale / 100);
+        sharp = sharp && Number.isInteger(screenHeight * sharpScale / 100);
       }
       if (sharp) {
         return sharpScale / 100;
@@ -748,29 +793,24 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     this.#multitargetNetworkManager.setUserAgentOverride(userAgent, userAgent ? userAgentMetadata : null);
   }
 
-  private applyDeviceMetrics(
-      screenSize: Geometry.Size, insets: Insets, outline: Insets, scale: number, deviceScaleFactor: number,
-      mobile: boolean, screenOrientation: Protocol.Emulation.ScreenOrientationType|null,
-      resetPageScaleFactor: boolean): void {
+  private applyDeviceMetrics(screenSize: Platform.Size, scale: number, deviceScaleFactor: number, mobile: boolean,
+                             screenOrientation: Protocol.Emulation.ScreenOrientationType|null,
+                             resetPageScaleFactor: boolean): void {
     screenSize.width = Math.max(1, Math.floor(screenSize.width));
     screenSize.height = Math.max(1, Math.floor(screenSize.height));
 
-    let pageWidth: 0|number = screenSize.width - insets.left - insets.right;
-    let pageHeight: 0|number = screenSize.height - insets.top - insets.bottom;
+    let pageWidth: 0|number = screenSize.width;
+    let pageHeight: 0|number = screenSize.height;
 
-    const positionX = insets.left;
-    const positionY = insets.top;
+    const positionX = 0;
+    const positionY = 0;
     const screenOrientationAngle =
         screenOrientation === Protocol.Emulation.ScreenOrientationType.LandscapePrimary ? 90 : 0;
 
     this.#appliedDeviceSize = screenSize;
-    this.#appliedDeviceScaleFactor = deviceScaleFactor || window.devicePixelRatio;
-    this.#screenRect = new Rect(
-        Math.max(0, (this.#availableSize.width - screenSize.width * scale) / 2), outline.top * scale,
-        screenSize.width * scale, screenSize.height * scale);
-    this.#outlineRect = new Rect(
-        this.#screenRect.left - outline.left * scale, 0, (outline.left + screenSize.width + outline.right) * scale,
-        (outline.top + screenSize.height + outline.bottom) * scale);
+    this.#appliedDeviceScaleFactor = deviceScaleFactor || Platform.HostRuntime.HOST_RUNTIME.getDevicePixelRatio();
+    this.#screenRect = new Rect(Math.max(0, (this.#availableSize.width - screenSize.width * scale) / 2), 0,
+                                screenSize.width * scale, screenSize.height * scale);
     this.#visiblePageRect = new Rect(
         positionX * scale, positionY * scale,
         Math.min(pageWidth * scale, this.#availableSize.width - this.#screenRect.left - positionX * scale),
@@ -835,7 +875,7 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
     }
   }
 
-  async captureScreenshot(fullSize: boolean, clip?: Protocol.Page.Viewport): Promise<string|null> {
+  async #captureScreenshot(fullSize: boolean, clip?: Protocol.Page.Viewport): Promise<string|null> {
     const screenCaptureModel =
         this.#emulationModel ? this.#emulationModel.target().model(SDK.ScreenCaptureModel.ScreenCaptureModel) : null;
     if (!screenCaptureModel) {
@@ -880,6 +920,66 @@ export class DeviceModeModel extends Common.ObjectWrapper.ObjectWrapper<EventTyp
       overlayModel?.setShowViewportSizeOnResize(this.#type === Type.None);
       this.calculateAndEmulate(false);
     }
+  }
+
+  private getScreenshotFileName(): string {
+    const url = this.inspectedURL();
+    let fileName = '';
+    if (url) {
+      const withoutFragment = Platform.StringUtilities.removeURLFragment(url);
+      fileName = Platform.StringUtilities.trimURL(withoutFragment);
+    }
+
+    const device = this.device();
+    if (device && this.type() === Type.Device) {
+      fileName += `(${device.title})`;
+    }
+    return fileName;
+  }
+
+  async captureScreenshot(): Promise<void> {
+    const screenshot = await this.#captureScreenshot(false);
+    if (screenshot === null) {
+      return;
+    }
+
+    await Platform.HostRuntime.HOST_RUNTIME.saveScreenshot({
+      base64Png: screenshot,
+      fileName: this.getScreenshotFileName(),
+      clip: {
+        screenRectWidth: this.screenRect().width,
+        screenRectHeight: this.screenRect().height,
+        visiblePageRectLeft: this.visiblePageRect().left,
+        visiblePageRectTop: this.visiblePageRect().top,
+      },
+    });
+  }
+
+  async captureFullSizeScreenshot(): Promise<void> {
+    const screenshot = await this.#captureScreenshot(true);
+    if (screenshot === null) {
+      return;
+    }
+    await this.saveScreenshot(screenshot);
+  }
+
+  async captureAreaScreenshot(clip?: Protocol.Page.Viewport): Promise<void> {
+    const screenshot = await this.#captureScreenshot(false, clip);
+    if (screenshot === null) {
+      return;
+    }
+    await this.saveScreenshot(screenshot);
+  }
+
+  async saveScreenshot(screenshot: string): Promise<void> {
+    await Platform.HostRuntime.HOST_RUNTIME.saveScreenshot({
+      base64Png: screenshot,
+      fileName: this.getScreenshotFileName(),
+    });
+  }
+
+  #revokeLastScreenshotBlobUrl(): void {
+    Platform.HostRuntime.HOST_RUNTIME.revokeLastScreenshotUrl();
   }
 
   private applyTouch(touchEnabled: boolean, mobile: boolean): void {

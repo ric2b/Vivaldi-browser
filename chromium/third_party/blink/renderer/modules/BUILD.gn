@@ -103,6 +103,7 @@ component("modules") {
     "//third_party/blink/renderer/modules/font_access",
     "//third_party/blink/renderer/modules/gamepad",
     "//third_party/blink/renderer/modules/handwriting",
+    "//third_party/blink/renderer/modules/haptics",
     "//third_party/blink/renderer/modules/hid",
     "//third_party/blink/renderer/modules/idle",
     "//third_party/blink/renderer/modules/imagecapture",
@@ -183,6 +184,9 @@ component("modules") {
       "//third_party/blink/renderer/modules/printing",
       "//third_party/blink/renderer/modules/smart_card",
     ]
+  }
+  if (is_chromeos) {
+    sub_modules += [ "//third_party/blink/renderer/modules/set_shape" ]
   }
   if (!is_ios && !target_os_is_android) {
     sub_modules += [ "//third_party/blink/renderer/modules/awc" ]
@@ -418,6 +422,8 @@ source_set("unit_tests") {
     "ai/language_model_test.cc",
     "ai/language_model_tool_types_test.cc",
     "ai/model_execution_responder_test.cc",
+    "ai/on_device_translation/language_detector_test.cc",
+    "ai/on_device_translation/translator_test.cc",
     "ai/proofreader_test.cc",
     "ai/semantic_embedder_test.cc",
     "animationworklet/animation_worklet_global_scope_test.cc",
@@ -516,6 +522,7 @@ source_set("unit_tests") {
     "mediarecorder/video_track_recorder_unittest.cc",
     "mediasession/media_session_test.cc",
     "mediastream/browser_capture_media_stream_track_test.cc",
+    "mediastream/html_media_track_element_media_track_test.cc",
     "mediastream/html_user_media_element_media_stream_test.cc",
     "mediastream/local_media_stream_audio_source_test.cc",
     "mediastream/low_latency_video_renderer_algorithm_unittest.cc",
@@ -537,6 +544,7 @@ source_set("unit_tests") {
     "mediastream/media_stream_video_renderer_sink_test.cc",
     "mediastream/media_stream_video_source_test.cc",
     "mediastream/media_stream_video_track_test.cc",
+    "mediastream/media_track_element_constraints_test.cc",
     "mediastream/mock_mojo_media_stream_dispatcher_host.cc",
     "mediastream/mock_mojo_media_stream_dispatcher_host.h",
     "mediastream/processed_local_audio_source_test.cc",
@@ -560,6 +568,7 @@ source_set("unit_tests") {
     "payments/payment_address_test.cc",
     "payments/payment_event_data_conversion_test.cc",
     "payments/payment_request_details_test.cc",
+    "payments/payment_request_disconnect_test.cc",
     "payments/payment_request_event_test.cc",
     "payments/payment_request_for_invalid_origin_or_ssl_test.cc",
     "payments/payment_request_optional_total_test.cc",
@@ -572,6 +581,7 @@ source_set("unit_tests") {
     "payments/payment_test_helper.h",
     "payments/payments_validators_test.cc",
     "payments/secure_payment_confirmation_helper_test.cc",
+    "peerconnection/diagnostic_logging/rtc_diagnostic_logging_test.cc",
     "peerconnection/media_stream_remote_video_source_test.cc",
     "peerconnection/media_stream_track_metrics_test.cc",
     "peerconnection/media_stream_video_webrtc_sink_test.cc",
@@ -621,6 +631,7 @@ source_set("unit_tests") {
     "sensor/sensor_test_utils.cc",
     "sensor/sensor_test_utils.h",
     "service_worker/service_worker_container_test.cc",
+    "service_worker/service_worker_content_settings_proxy_test.cc",
     "service_worker/service_worker_event_queue_test.cc",
     "service_worker/service_worker_global_scope_test.cc",
     "service_worker/service_worker_installed_scripts_manager_test.cc",
@@ -639,16 +650,21 @@ source_set("unit_tests") {
     "wake_lock/wake_lock_test.cc",
     "wake_lock/wake_lock_test_utils.cc",
     "wake_lock/wake_lock_test_utils.h",
+    "webaudio/analyser_node_test.cc",
+    "webaudio/audio_buffer_source_handler_test.cc",
     "webaudio/audio_context_autoplay_test.cc",
     "webaudio/audio_context_test.cc",
     "webaudio/audio_node_input_test.cc",
     "webaudio/audio_param_handler_test.cc",
     "webaudio/audio_worklet_global_scope_test.cc",
     "webaudio/audio_worklet_thread_test.cc",
+    "webaudio/base_audio_context_test.cc",
     "webaudio/biquad_filter_handler_test.cc",
     "webaudio/convolver_handler_test.cc",
     "webaudio/convolver_node_test.cc",
+    "webaudio/delay_handler_test.cc",
     "webaudio/dynamics_compressor_node_test.cc",
+    "webaudio/media_element_audio_source_node_test.cc",
     "webaudio/media_stream_audio_destination_handler_test.cc",
     "webaudio/offline_audio_context_test.cc",
     "webaudio/oscillator_handler_test.cc",
@@ -839,6 +855,7 @@ blink_fuzzer_test("media_capabilities_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/media_capabilities:fuzzer_media_configuration_proto",
+    "//third_party/blink/renderer/modules/media_capabilities:fuzzer_media_configuration_proto_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -857,6 +874,7 @@ blink_fuzzer_test("webcodecs_video_frame_copy_to_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -875,6 +893,7 @@ blink_fuzzer_test("webcodecs_audio_data_copy_to_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -893,6 +912,7 @@ blink_fuzzer_test("webcodecs_video_decoder_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -945,6 +965,7 @@ blink_fuzzer_test("webcodecs_image_decoder_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -963,6 +984,7 @@ blink_fuzzer_test("webcodecs_audio_decoder_fuzzer") {
     ":modules",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -982,6 +1004,7 @@ blink_fuzzer_test("webcodecs_video_encoder_fuzzer") {
     "//third_party/blink/renderer/controller:blink_bindings_test_sources",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]
@@ -1001,6 +1024,7 @@ blink_fuzzer_test("webcodecs_audio_encoder_fuzzer") {
     "//media/mojo/services",
     "//third_party/blink/renderer/core:testing",
     "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos",
+    "//third_party/blink/renderer/modules/webcodecs:fuzzer_protos_fuzzable",
     "//third_party/libprotobuf-mutator",
     "//third_party/protobuf:protobuf_lite",
   ]

@@ -38,7 +38,6 @@
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/passwords/passwords_client_ui_delegate.h"
@@ -353,9 +352,8 @@ GpmTrustedVaultConnectionProvider::GetConnection(
   }
 
   // Default creation logic
-  return trusted_vault::NewFrontendTrustedVaultConnection(
-      trusted_vault::SecurityDomainId::kPasskeys, identity_manager,
-      url_loader_factory);
+  return trusted_vault::NewFrontendTrustedVaultConnection(identity_manager,
+                                                          url_loader_factory);
 }
 
 DOCUMENT_USER_DATA_KEY_IMPL(GpmTrustedVaultConnectionProvider);
@@ -683,7 +681,7 @@ void GPMEnclaveController::OnEnclaveLoaded() {
       identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
   download_account_state_request_ =
       conn->DownloadAuthenticationFactorsRegistrationState(
-          account,
+          account, trusted_vault::SecurityDomainId::kPasskeys,
           base::BindOnce(&GPMEnclaveController::OnAccountStateDownloaded,
                          weak_ptr_factory_.GetWeakPtr(), account.gaia,
                          std::move(trusted_vault_conn)),

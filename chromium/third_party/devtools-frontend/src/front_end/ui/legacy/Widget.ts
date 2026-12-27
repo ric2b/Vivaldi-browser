@@ -34,8 +34,8 @@ import '../dom_extension/dom_extension.js';
 import * as Platform from '../../core/platform/platform.js';
 import type * as Root from '../../core/root/root.js';
 import type * as Foundation from '../../foundation/foundation.js';
-import * as Geometry from '../../models/geometry/geometry.js';
 import * as Lit from '../../ui/lit/lit.js';
+import * as Geometry from '../geometry/geometry.js';
 
 import {appendStyle, deepActiveElement} from './DOMUtilities.js';
 import {cloneCustomElement, createShadowRootWithCoreStyles} from './UIUtils.js';
@@ -77,11 +77,11 @@ function assert(condition: unknown, message: string): void {
 
 export type AnyWidget = Widget<HTMLElement|DocumentFragment>;
 
-type WidgetConstructor<WidgetT extends AnyWidget> = new (element: HTMLElement, ...args: any[]) => WidgetT;
-type WidgetProducer<WidgetT extends AnyWidget> = (element: HTMLElement, universe?: Foundation.Universe.Universe) =>
-    WidgetT;
-type WidgetFactory<WidgetT extends AnyWidget> = WidgetConstructor<WidgetT>|WidgetProducer<WidgetT>;
-type InferWidgetTFromFactory<F> = F extends WidgetFactory<infer WidgetT>? WidgetT : never;
+export type WidgetConstructor<WidgetT extends AnyWidget> = new (element: HTMLElement, ...args: any[]) => WidgetT;
+export type WidgetProducer<WidgetT extends AnyWidget> =
+    (element: HTMLElement, universe?: Foundation.Universe.Universe) => WidgetT;
+export type WidgetFactory<WidgetT extends AnyWidget> = WidgetConstructor<WidgetT>|WidgetProducer<WidgetT>;
+export type InferWidgetTFromFactory<F> = F extends WidgetFactory<infer WidgetT>? WidgetT : never;
 
 export class WidgetConfig<WidgetT extends AnyWidget> {
   constructor(readonly widgetClass: WidgetFactory<WidgetT>, readonly widgetParams?: Partial<WidgetT>) {
@@ -212,7 +212,7 @@ function runNextUpdate(): void {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const widgetConfigs = new WeakMap<HTMLElement, WidgetConfig<any>>();
+export const widgetConfigs: WeakMap<HTMLElement, WidgetConfig<any>> = new WeakMap<HTMLElement, WidgetConfig<any>>();
 
 export function registerWidgetConfig<WidgetT extends AnyWidget>(element: HTMLElement,
                                                                 config: WidgetConfig<WidgetT>): void {
@@ -378,6 +378,8 @@ customElements.define('devtools-widget', WidgetElement);
 
 export class WidgetDirective extends Lit.Directive.Directive {
   #partType: Lit.Directive.PartType;
+  #lastWidgetClass?: unknown;
+  #lastKey?: unknown;
 
   constructor(partInfo: Lit.Directive.PartInfo) {
     super(partInfo);
@@ -420,13 +422,20 @@ export class WidgetDirective extends Lit.Directive.Directive {
     if (this.#partType === Lit.Directive.PartType.ELEMENT) {
       return Lit.nothing;
     }
+    if (this.#lastWidgetClass !== widgetClass) {
+      this.#lastWidgetClass = widgetClass;
+      this.#lastKey = Widget.isPrototypeOf(widgetClass) ? widgetClass : widgetClass.toString();
+    }
     // We use `repeat` to force Lit to recreate the `<devtools-widget>` DOM node when the `widgetClass` changes.
     // If we didn't use `repeat` and used `html` directly, Lit would reuse the same `<devtools-widget>` instance
     // even if `widgetClass` changed (for example, in a ternary operator `condition ? widget(A) : widget(B)`).
     // This is because the template string is the same, so Lit reuses the DOM node and only updates `.widgetConfig`,
     // which does not properly recreate the widget instance.
+    // We use `#lastKey` (and stringify factory functions) instead of just using `widgetClass` as the key
+    // so that we intentionally ignore reference changes for identical inline factories. This prevents accidental
+    // recreation of the DOM node on every render when an anonymous inline arrow function is passed.
     return Lit.Directives.repeat(
-        [widgetClass], () => widgetClass,
+        [widgetClass], () => this.#lastKey,
         () => html`<devtools-widget ${widget<F, ParamKeys>(widgetClass, widgetParams)}></devtools-widget>`);
   }
 }
@@ -1144,8 +1153,12 @@ export class Widget<ContentTypeT extends HTMLElement|DocumentFragment = HTMLElem
   }
 
   setMinimumAndPreferredSizes(width: number, height: number, preferredWidth: number, preferredHeight: number): void {
-    this.#constraints =
+    const newConstraints =
         new Geometry.Constraints(new Geometry.Size(width, height), new Geometry.Size(preferredWidth, preferredHeight));
+    if (this.#constraints?.isEqual(newConstraints)) {
+      return;
+    }
+    this.#constraints = newConstraints;
     this.invalidateConstraints();
   }
 
@@ -1154,7 +1167,11 @@ export class Widget<ContentTypeT extends HTMLElement|DocumentFragment = HTMLElem
   }
 
   set minimumSize(size: Geometry.Size) {
-    this.#constraints = new Geometry.Constraints(size);
+    const newConstraints = new Geometry.Constraints(size);
+    if (this.#constraints?.isEqual(newConstraints)) {
+      return;
+    }
+    this.#constraints = newConstraints;
     this.invalidateConstraints();
   }
 
@@ -1437,3 +1454,36 @@ Node.prototype.removeChildren = function(): void {
   }
   return originalRemoveChildren.call(this);
 };
+
+export interface WrapperWidgetParams {
+  widget: Widget;
+}
+
+export class WrapperWidget extends Widget {
+  #widget: Widget|null = null;
+  constructor(element: HTMLElement, _deps: never[], params?: WrapperWidgetParams) {
+    super(element);
+    this.element.style.setProperty('display', 'contents');
+    if (params?.widget) {
+      this.widget = params.widget;
+    }
+  }
+
+  set widget(widget: Widget|null) {
+    if (this.#widget === widget) {
+      return;
+    }
+    if (this.#widget) {
+      this.#widget.detach();
+    }
+    this.#widget = widget;
+    if (this.#widget) {
+      this.#widget.show(this.element, undefined, /* suppressOrphanWidgetError */ true);
+    }
+  }
+  override focus(): void {
+    if (this.#widget) {
+      this.#widget.focus();
+    }
+  }
+}

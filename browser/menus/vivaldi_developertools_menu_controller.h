@@ -8,7 +8,7 @@
 #include "base/memory/weak_ptr.h"
 #include "ui/gfx/geometry/point.h"
 
-class Browser;
+class BrowserWindowInterface;
 
 namespace content {
 class WebContents;
@@ -47,7 +47,7 @@ class DeveloperToolsMenuController {
   const extensions::Extension* GetExtension() const;
 
   const raw_ptr<content::WebContents> web_contents_;
-  const base::WeakPtr<Browser> browser_;
+  const base::WeakPtr<BrowserWindowInterface> browser_;
   gfx::Point location_;
   bool enabled_;
   // Tweak for the vivadi render view menu. We let this controller set up the

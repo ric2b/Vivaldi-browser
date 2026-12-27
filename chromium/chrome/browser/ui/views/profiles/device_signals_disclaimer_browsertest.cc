@@ -2,12 +2,17 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
+
+#include "base/check_deref.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_forward.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ptr_util.h"
 #include "base/run_loop.h"
 #include "base/scoped_observation.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/mock_callback.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -15,11 +20,12 @@
 #include "build/build_config.h"
 #include "chrome/browser/enterprise/signin/profile_management_disclaimer_service.h"
 #include "chrome/browser/enterprise/signin/profile_management_disclaimer_service_factory.h"
+#include "chrome/browser/enterprise/signin/signals_disclaimer_metrics.h"
 #include "chrome/browser/enterprise/util/managed_browser_utils.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -34,7 +40,10 @@
 #include "chrome/browser/ui/views/profiles/profile_picker_test_base.h"
 #include "chrome/browser/ui/views/profiles/profile_picker_view_test_utils.h"
 #include "chrome/browser/ui/views/profiles/profiles_pixel_test_utils.h"
+#include "chrome/browser/ui/web_applications/test/web_app_browsertest_util.h"
 #include "chrome/browser/ui/webui/signin/signin_utils.h"
+#include "chrome/browser/web_applications/test/os_integration_test_override_impl.h"
+#include "chrome/browser/web_applications/test/web_app_install_test_utils.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -42,6 +51,8 @@
 #include "components/policy/core/common/features.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
+#include "components/webapps/common/web_app_id.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -88,7 +99,7 @@ namespace {
       const interval = setInterval(() => {
         const link = document.querySelector('managed-user-profile-notice-app')
                          ?.shadowRoot?.querySelector('signals-disclaimer')
-                         ?.shadowRoot?.querySelector('.subtitle a');
+                         ?.shadowRoot?.querySelector('#learnMoreLink');
         if (link && !link.hidden) {
           clearInterval(interval);
           link.click();
@@ -105,17 +116,41 @@ namespace {
   return result;
 }
 
+void WaitForWebContentsLoaded(content::WebContents* web_contents) {
+  CHECK(web_contents);
+  content::WaitForLoadStop(web_contents);
+  content::WaitForCopyableViewInWebContents(web_contents);
+
+  std::string script = R"(
+    new Promise((resolve) => {
+      const interval = setInterval(() => {
+        const app = document.querySelector('managed-user-profile-notice-app');
+        if (app && app.shadowRoot) {
+          const disclaimer = app.shadowRoot.querySelector('signals-disclaimer');
+          if (disclaimer && disclaimer.shadowRoot) {
+            clearInterval(interval);
+            Promise.all([
+              app.updateComplete,
+              disclaimer.updateComplete
+            ]).then(() => resolve(true));
+          }
+        }
+      }, 50);
+    });
+  )";
+  ASSERT_TRUE(content::EvalJs(web_contents, script).is_ok());
+}
+
 }  // namespace
 
-class ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest
+class DeviceSignalsDisclaimerModalPixelTest
     : public ProfilesPixelTestBaseT<DialogBrowserTest>,
       public testing::WithParamInterface<PixelTestParam> {
  public:
-  ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest()
+  DeviceSignalsDisclaimerModalPixelTest()
       : ProfilesPixelTestBaseT<DialogBrowserTest>(GetParam()) {}
 
-  ~ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest() override =
-      default;
+  ~DeviceSignalsDisclaimerModalPixelTest() override = default;
 
   void ShowUi(const std::string& name) override {
     gfx::ScopedAnimationDurationScaleMode disable_animation(
@@ -129,35 +164,31 @@ class ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest
         views::test::AnyWidgetTestPasskey{},
         "SigninViewControllerDelegateViews");
 
-    browser()
-        ->GetFeatures()
-        .signin_view_controller()
-        ->ShowModalManagedUserNoticeDialog(
-            signin::EnterpriseProfileCreationDialogParams::
-                CreateForDeviceSignalsDisclaimer(
-                    account_info,
-                    signin::DeviceSignalsDisclaimerCallback(base::DoNothing()),
-                    /*is_modal_dialog=*/true));
+    SigninViewController::From(browser())->ShowModalManagedUserNoticeDialog(
+        signin::EnterpriseProfileCreationDialogParams::
+            CreateForDeviceSignalsDisclaimer(
+                account_info,
+                signin::DeviceSignalsDisclaimerCallback(base::DoNothing()),
+                /*is_modal_dialog=*/true));
 
     widget_waiter.WaitIfNeededAndGet();
+
+    content::WebContents* web_contents =
+        SigninViewController::From(browser())
+            ->GetModalDialogWebContentsForTesting();
+    WaitForWebContentsLoaded(web_contents);
   }
 };
 
-IN_PROC_BROWSER_TEST_P(ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest,
+IN_PROC_BROWSER_TEST_P(DeviceSignalsDisclaimerModalPixelTest,
                        InvokeUi_default) {
-#if BUILDFLAG(IS_WIN)
-  if (base::FeatureList::IsEnabled(features::kInitialWebUI)) {
-    GTEST_SKIP() << "Skipping test because it fails with InitialWebUI enabled. "
-                    "See b/477426026.";
-  }
-#endif
-
+  set_baseline("8231223");
   ShowAndVerifyUi();
 }
 
 INSTANTIATE_TEST_SUITE_P(
     ,
-    ManagedUserProfileNoticeDeviceSignalsDisclaimerPixelTest,
+    DeviceSignalsDisclaimerModalPixelTest,
     testing::ValuesIn(std::vector<PixelTestParam>{
         {.test_suffix = "Regular"},
         {.test_suffix = "DarkTheme", .use_dark_theme = true},
@@ -195,23 +226,37 @@ class ProfileBrowsersClosedWaiter : public BrowserCollectionObserver {
       observation_{this};
 };
 
-class DeviceSignalsDisclaimerUIWindowPixelTest
-    : public ProfilesPixelTestBaseT<UiBrowserTest>,
-      public testing::WithParamInterface<PixelTestParam>,
-      public views::ViewObserver {
+// Sole purpose of this wrapper is capturing the WebContents. The step
+// implementation controlling the disclaimer owns its own WebContents so getting
+// it via available getters is not possible.
+class TestStepTestView : public ProfileManagementStepTestView {
  public:
-  DeviceSignalsDisclaimerUIWindowPixelTest()
+  using ProfileManagementStepTestView::ProfileManagementStepTestView;
+
+  void ShowScreen(content::WebContents* contents,
+                  const GURL& url,
+                  base::OnceClosure navigation_finished_closure) override {
+    active_contents_ = contents;
+    ProfileManagementStepTestView::ShowScreen(
+        contents, url, std::move(navigation_finished_closure));
+  }
+
+  content::WebContents* active_contents() const { return active_contents_; }
+
+ private:
+  raw_ptr<content::WebContents> active_contents_ = nullptr;
+};
+
+class DeviceSignalsDisclaimerProfilePickerPixelTest
+    : public ProfilesPixelTestBaseT<UiBrowserTest>,
+      public testing::WithParamInterface<PixelTestParam> {
+ public:
+  DeviceSignalsDisclaimerProfilePickerPixelTest()
       : ProfilesPixelTestBaseT<UiBrowserTest>(GetParam()) {
     scoped_feature_list_.InitWithFeatures(
         {policy::features::kDeviceSignalsBackfillDisclaimer,
          switches::kEnforceManagementDisclaimer},
         {});
-  }
-
-  ~DeviceSignalsDisclaimerUIWindowPixelTest() override {
-    if (profile_picker_view_) {
-      profile_picker_view_->views::View::RemoveObserver(this);
-    }
   }
 
   void ShowUi(const std::string& name) override {
@@ -221,66 +266,63 @@ class DeviceSignalsDisclaimerUIWindowPixelTest
 
     SignInWithAccount(AccountManagementStatus::kManaged);
 
-    profile_picker_view_ = new ProfileManagementStepTestView(
-        ProfilePicker::Params::ForFirstRun(browser()->GetProfile()->GetPath(),
-                                           base::DoNothing()),
+    auto* view = new TestStepTestView(
+        ProfilePicker::Params::ForTesting(
+            ProfilePicker::EntryPoint::kOnStartupNoProfile,
+            browser()->GetProfile()->GetPath()),
         ProfileManagementFlowController::Step::kDeviceSignalsDisclaimer,
         /*step_controller_factory=*/
-        base::BindRepeating([](ProfilePickerWebContentsHost* host) {
-          return ProfileManagementStepController::
-              CreateForDeviceSignalsDisclaimer(host, host->GetPickerContents(),
-                                               base::DoNothing());
-        }));
-    profile_picker_view_->views::View::AddObserver(this);
-    profile_picker_view_->ShowAndWait(GetParam().window_size);
-    if (ProfilePicker::GetWebViewForTesting()) {
-      profiles::testing::WaitForPickerUrl(
-          GURL(chrome::kChromeUIManagedUserProfileNoticeUrl));
-    }
+        base::BindRepeating(
+            [](Profile* profile, ProfilePickerWebContentsHost* host) {
+              return ProfileManagementStepController::
+                  CreateForDeviceSignalsDisclaimer(host, profile,
+                                                   base::DoNothing());
+            },
+            browser()->GetProfile()));
+    profile_picker_view_tracker_.SetView(view);
+    view->ShowAndWait(GetParam().window_size);
+
+    WaitForWebContentsLoaded(view->active_contents());
   }
 
   bool VerifyUi() override {
-    views::Widget* widget = GetWidgetForScreenshot();
+    views::Widget* widget = CHECK_DEREF(profile_picker_view()).GetWidget();
 
     const testing::TestInfo* test_info =
         testing::UnitTest::GetInstance()->current_test_info();
+    const std::string baseline = "8231223";
     const std::string screenshot_name =
-        base::StrCat({test_info->test_suite_name(), "_", test_info->name()});
+        base::StrCat({"_", test_info->name(), "_", baseline});
 
-    return VerifyPixelUi(widget, "DeviceSignalsDisclaimerUIWindowPixelTest",
+    return VerifyPixelUi(widget,
+                         "DeviceSignalsDisclaimerProfilePickerPixelTest",
                          screenshot_name) != ui::test::ActionResult::kFailed;
   }
 
   void WaitForUserDismissal() override {
-    if (!profile_picker_view_) {
-      return;
+    if (ProfileManagementStepTestView* view = profile_picker_view()) {
+      ViewDeletedWaiter(view).Wait();
     }
-    CHECK(GetWidgetForScreenshot());
-    ViewDeletedWaiter(profile_picker_view_).Wait();
-  }
-
-  views::Widget* GetWidgetForScreenshot() {
-    return profile_picker_view_ ? profile_picker_view_->GetWidget() : nullptr;
-  }
-
-  // views::ViewObserver:
-  void OnViewIsDeleting(views::View* observed_view) override {
-    profile_picker_view_ = nullptr;
   }
 
  private:
-  raw_ptr<ProfileManagementStepTestView> profile_picker_view_ = nullptr;
+  ProfileManagementStepTestView* profile_picker_view() {
+    return static_cast<ProfileManagementStepTestView*>(
+        profile_picker_view_tracker_.view());
+  }
+
+  views::ViewTracker profile_picker_view_tracker_;
   base::test::ScopedFeatureList scoped_feature_list_;
 };
 
-IN_PROC_BROWSER_TEST_P(DeviceSignalsDisclaimerUIWindowPixelTest,
+IN_PROC_BROWSER_TEST_P(DeviceSignalsDisclaimerProfilePickerPixelTest,
                        InvokeUi_default) {
   ShowAndVerifyUi();
 }
 
 INSTANTIATE_TEST_SUITE_P(
     ,
-    DeviceSignalsDisclaimerUIWindowPixelTest,
+    DeviceSignalsDisclaimerProfilePickerPixelTest,
     testing::ValuesIn(std::vector<PixelTestParam>{
         {.test_suffix = "Regular"},
         {.test_suffix = "DarkTheme", .use_dark_theme = true},
@@ -300,9 +342,9 @@ class DeviceSignalsDisclaimerInteractiveTest : public SigninBrowserTestBase {
   }
 
  protected:
-  content::WebContents* GetModalDialogWebContents(Browser* browser) {
-    return browser->GetFeatures()
-        .signin_view_controller()
+  content::WebContents* GetModalDialogWebContents(
+      BrowserWindowInterface* browser) {
+    return SigninViewController::From(browser)
         ->GetModalDialogWebContentsForTesting();
   }
 
@@ -317,14 +359,11 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerInteractiveTest, ClickProceed) {
   base::test::TestFuture<signin::DeviceSignalsDisclaimerResult> result_future;
   views::NamedWidgetShownWaiter widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalManagedUserNoticeDialog(
-          signin::EnterpriseProfileCreationDialogParams::
-              CreateForDeviceSignalsDisclaimer(account_info,
-                                               result_future.GetCallback(),
-                                               /*is_modal_dialog=*/true));
+  SigninViewController::From(browser())->ShowModalManagedUserNoticeDialog(
+      signin::EnterpriseProfileCreationDialogParams::
+          CreateForDeviceSignalsDisclaimer(account_info,
+                                           result_future.GetCallback(),
+                                           /*is_modal_dialog=*/true));
 
   std::ignore = widget_waiter.WaitIfNeededAndGet();
   content::WebContents* dialog_contents = GetModalDialogWebContents(browser());
@@ -344,14 +383,11 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerInteractiveTest, ClickCancel) {
   base::test::TestFuture<signin::DeviceSignalsDisclaimerResult> result_future;
   views::NamedWidgetShownWaiter widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalManagedUserNoticeDialog(
-          signin::EnterpriseProfileCreationDialogParams::
-              CreateForDeviceSignalsDisclaimer(account_info,
-                                               result_future.GetCallback(),
-                                               /*is_modal_dialog=*/true));
+  SigninViewController::From(browser())->ShowModalManagedUserNoticeDialog(
+      signin::EnterpriseProfileCreationDialogParams::
+          CreateForDeviceSignalsDisclaimer(account_info,
+                                           result_future.GetCallback(),
+                                           /*is_modal_dialog=*/true));
 
   std::ignore = widget_waiter.WaitIfNeededAndGet();
   content::WebContents* dialog_contents = GetModalDialogWebContents(browser());
@@ -371,14 +407,11 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerInteractiveTest, CloseBrowser) {
   base::test::TestFuture<signin::DeviceSignalsDisclaimerResult> result_future;
   views::NamedWidgetShownWaiter widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalManagedUserNoticeDialog(
-          signin::EnterpriseProfileCreationDialogParams::
-              CreateForDeviceSignalsDisclaimer(account_info,
-                                               result_future.GetCallback(),
-                                               /*is_modal_dialog=*/true));
+  SigninViewController::From(browser())->ShowModalManagedUserNoticeDialog(
+      signin::EnterpriseProfileCreationDialogParams::
+          CreateForDeviceSignalsDisclaimer(account_info,
+                                           result_future.GetCallback(),
+                                           /*is_modal_dialog=*/true));
 
   std::ignore = widget_waiter.WaitIfNeededAndGet();
 
@@ -437,7 +470,7 @@ class DeviceSignalsDisclaimerStartupInteractiveTest
   }
 
   bool ShowsModalDialog(BrowserWindowInterface* browser) {
-    return browser->GetFeatures().signin_view_controller()->ShowsModalDialog();
+    return SigninViewController::From(browser)->ShowsModalDialog();
   }
 
   void WaitForModalDialog(BrowserWindowInterface* browser) {
@@ -445,13 +478,14 @@ class DeviceSignalsDisclaimerStartupInteractiveTest
         base::test::RunUntil([&]() { return ShowsModalDialog(browser); }));
   }
 
-  void SimulateBrowserFocus(Browser* browser) {
-    browser->DidBecomeInactive();
-    browser->DidBecomeActive();
+  void SimulateBrowserFocus(BrowserWindowInterface* browser) {
+    BrowserActiveStateManager::From(browser)->DidBecomeInactive();
+    BrowserActiveStateManager::From(browser)->DidBecomeActive();
   }
 
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
   std::optional<views::NamedWidgetShownWaiter> widget_waiter_;
+  base::HistogramTester histogram_tester_;
 
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
@@ -474,6 +508,11 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   destroyed_waiter.Wait();
   EXPECT_TRUE(browser()->GetProfile()->GetPrefs()->GetBoolean(
       device_signals::prefs::kDeviceSignalsPermanentConsentReceived));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kAccepted, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -484,7 +523,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   content::WebContents* dialog_contents = GetModalDialogWebContents(browser());
   ASSERT_TRUE(dialog_contents);
 
-  ProfileBrowsersClosedWaiter browers_closed_waiter(
+  ProfileBrowsersClosedWaiter browsers_closed_waiter(
       profile_keep_alive_->profile());
 
   // Click cancel.
@@ -494,8 +533,13 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
       dialog_contents, "managed-user-profile-notice-app", "cancel-button");
 
   // Wait for all browsers to close and for the profile picker to be shown.
-  browers_closed_waiter.Wait();
+  browsers_closed_waiter.Wait();
   WaitForPickerWidgetCreated();
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 1);
+  histogram_tester_.ExpectUniqueSample(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kDeclined, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -508,10 +552,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // dialog). This should close the existing disclaimer dialog.
   views::NamedWidgetShownWaiter error_dialog_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  browser()
-      ->GetFeatures()
-      .signin_view_controller()
-      ->ShowModalSigninErrorDialog();
+  SigninViewController::From(browser())->ShowModalSigninErrorDialog();
   error_dialog_waiter.WaitIfNeededAndGet();
 
   EXPECT_TRUE(ShowsModalDialog(browser()));
@@ -523,7 +564,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
 
   // Now handle and close the new dialog.
-  browser()->GetFeatures().signin_view_controller()->CloseModalSignin();
+  SigninViewController::From(browser())->CloseModalSignin();
   EXPECT_FALSE(ShowsModalDialog(browser()));
 
   // Simulate Browser Activated event when the user clicks/focuses the browser.
@@ -532,6 +573,12 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   views::Widget* final_widget = next_dialog_waiter.WaitIfNeededAndGet();
   ASSERT_TRUE(final_widget);
   EXPECT_TRUE(ShowsModalDialog(browser()));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 2);
+  histogram_tester_.ExpectUniqueSample(kEnterpriseSignalsDisclaimerModalResult,
+                                       EnterpriseSignalsDisclaimerModalResult::
+                                           kDismissedWithoutExplicitUserAction,
+                                       1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -546,7 +593,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // Open a second browser and wait for the dialog there too.
   views::NamedWidgetShownWaiter new_widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  Browser* new_browser = CreateBrowser(browser()->GetProfile());
+  BrowserWindowInterface* new_browser = CreateBrowser(browser()->GetProfile());
   views::Widget* new_widget = new_widget_waiter.WaitIfNeededAndGet();
   ASSERT_TRUE(new_widget);
   content::WebContents* dialog_contents2 =
@@ -568,6 +615,14 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   destroyed_waiter2.Wait();
   EXPECT_TRUE(new_browser->GetProfile()->GetPrefs()->GetBoolean(
       device_signals::prefs::kDeviceSignalsPermanentConsentReceived));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 2);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kAccepted, 1);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kDismissedByAnotherWindow, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -597,6 +652,14 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // Wait for all browsers to close and for the profile picker to be shown.
   waiter.Wait();
   WaitForPickerWidgetCreated();
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 2);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kDeclined, 1);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kDismissedByAnotherWindow, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -609,7 +672,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // Open a second browser and wait for the dialog there too.
   views::NamedWidgetShownWaiter new_widget_waiter(
       views::test::AnyWidgetTestPasskey{}, "SigninViewControllerDelegateViews");
-  Browser* new_browser = CreateBrowser(browser()->GetProfile());
+  BrowserWindowInterface* new_browser = CreateBrowser(browser()->GetProfile());
   views::Widget* new_widget = new_widget_waiter.WaitIfNeededAndGet();
   ASSERT_TRUE(new_widget);
 
@@ -634,6 +697,15 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   destroyed_waiter2.Wait();
   EXPECT_TRUE(new_browser->GetProfile()->GetPrefs()->GetBoolean(
       device_signals::prefs::kDeviceSignalsPermanentConsentReceived));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 2);
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalResult,
+                                      EnterpriseSignalsDisclaimerModalResult::
+                                          kDismissedWithoutExplicitUserAction,
+                                      1);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalResult,
+      EnterpriseSignalsDisclaimerModalResult::kAccepted, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -648,7 +720,7 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // Click `Learn More` and wait for the popup browser to open.
   ui_test_utils::BrowserCreatedObserver browser_creation_observer;
   ASSERT_TRUE(WaitForAndClickLearnMoreLink(dialog_contents));
-  Browser* popup_browser = browser_creation_observer.Wait();
+  BrowserWindowInterface* popup_browser = browser_creation_observer.Wait();
   ASSERT_TRUE(popup_browser);
 
   auto* browser_collection =
@@ -664,6 +736,8 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   browser_destroyed_observer.Wait();
 
   EXPECT_EQ(browser_collection->GetSize(), 1);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalLearnMoreClicked, true, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
@@ -678,13 +752,13 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // Click `Learn More` and wait for the popup browser to open.
   ui_test_utils::BrowserCreatedObserver browser_creation_observer;
   ASSERT_TRUE(WaitForAndClickLearnMoreLink(dialog_contents));
-  Browser* popup_browser = browser_creation_observer.Wait();
+  BrowserWindowInterface* popup_browser = browser_creation_observer.Wait();
   ASSERT_TRUE(popup_browser);
   auto* browser_collection =
       ProfileBrowserCollection::GetForProfile(browser()->GetProfile());
   EXPECT_EQ(browser_collection->GetSize(), 2u);
 
-  popup_browser->DidBecomeInactive();
+  BrowserActiveStateManager::From(popup_browser)->DidBecomeInactive();
   SimulateBrowserFocus(browser());
 
   // Click `Learn More` again.
@@ -695,6 +769,46 @@ IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupInteractiveTest,
   // focused.
   ui_test_utils::WaitUntilBrowserBecomeActive(popup_browser);
   EXPECT_EQ(browser_collection->GetSize(), 2u);
+  histogram_tester_.ExpectBucketCount(
+      kEnterpriseSignalsDisclaimerModalLearnMoreClicked, true, 2);
+}
+
+class DeviceSignalsDisclaimerStartupPwaInteractiveTest
+    : public DeviceSignalsDisclaimerStartupInteractiveTest {
+ private:
+  web_app::OsIntegrationTestOverrideBlockingRegistration faked_os_integration_;
+};
+
+IN_PROC_BROWSER_TEST_F(DeviceSignalsDisclaimerStartupPwaInteractiveTest,
+                       PwaApp_NotBlocked) {
+  const GURL app_url("https://app.example.com/");
+  webapps::AppId app_id = web_app::test::InstallDummyWebApp(
+      browser()->GetProfile(), "Test PWA", app_url);
+
+  BrowserWindowInterface* app_browser =
+      web_app::LaunchWebAppBrowserAndWait(browser()->GetProfile(), app_id);
+  ASSERT_TRUE(app_browser);
+  EXPECT_EQ(app_browser->GetType(), BrowserWindowInterface::TYPE_APP);
+
+  // Activating the PWA app should not show the modal dialog on it.
+  SimulateBrowserFocus(app_browser);
+  EXPECT_FALSE(ShowsModalDialog(app_browser));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 0);
+
+  // Activating the regular browser window should show the modal dialog.
+  SimulateBrowserFocus(browser());
+  views::Widget* widget = widget_waiter_->WaitIfNeededAndGet();
+  ASSERT_TRUE(widget);
+  EXPECT_TRUE(ShowsModalDialog(browser()));
+  EXPECT_FALSE(ShowsModalDialog(app_browser));
+  histogram_tester_.ExpectBucketCount(kEnterpriseSignalsDisclaimerModalShown,
+                                      true, 1);
+
+  // Focusing back to the PWA app should still not show the modal dialog on it.
+  SimulateBrowserFocus(app_browser);
+  EXPECT_FALSE(ShowsModalDialog(app_browser));
+  EXPECT_TRUE(ShowsModalDialog(browser()));
 }
 
 // Profile picker tests are located in

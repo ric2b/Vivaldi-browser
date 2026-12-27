@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/android/scoped_java_ref.h"
+#include "build/branding_buildflags.h"  // Vivaldi
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -32,7 +33,6 @@
 
 class GURL;
 class TabAndroidDataProvider;
-class TabInterfaceAndroid;
 class TabModelJniBridge;
 class Profile;
 
@@ -57,7 +57,13 @@ namespace sync_sessions {
 class SyncedTabDelegate;
 }  // namespace sync_sessions
 
+namespace glic {
+class GlicTabIndicatorHelper;
+}
+
 namespace tabs {
+enum class TabAlert;
+class TabAlertController;
 class TabCollection;
 class TabFeatures;
 }  // namespace tabs
@@ -77,11 +83,20 @@ class TabAndroid : public tabs::TabInterface,
     virtual void OnInitWebContents(TabAndroid* tab) = 0;
   };
 
+  // Denotes an invalid Tab Id.
+  static constexpr int kInvalidTabId = -1;
+
   // Convenience method to retrieve the Tab associated with the passed
   // WebContents. Can return nullptr.
   static TabAndroid* FromWebContents(content::WebContents* web_contents);
   static const TabAndroid* FromWebContents(
       const content::WebContents* web_contents);
+
+  // Returns the native TabAndroid associated with the given `tab_interface`.
+  // Can return nullptr.
+  static TabAndroid* FromTabInterface(tabs::TabInterface* tab_interface);
+  static const TabAndroid* FromTabInterface(
+      const tabs::TabInterface* tab_interface);
 
   // Returns the native TabAndroid associated with the given `handle`.
   // Returns nullptr if the `handle` is not associated with a TabAndroid.
@@ -124,7 +139,7 @@ class TabAndroid : public tabs::TabInterface,
   content::WebContents* web_contents() const { return web_contents_.get(); }
 
   // Return the cc::slim::Layer that represents the content for this TabAndroid.
-  scoped_refptr<cc::slim::Layer> GetContentLayer() const;
+  scoped_refptr<cc::slim::Layer> GetContentLayer();
 
   // Return the Profile* associated with this TabAndroid instance, or null, if
   // the profile no longer exists.
@@ -144,7 +159,7 @@ class TabAndroid : public tabs::TabInterface,
   // Return whether the tab is currently being used for offscreen rendering.
   bool IsOffscreenRendering() const;
 
-  sync_sessions::SyncedTabDelegate* GetSyncedTabDelegate() const;
+  sync_sessions::SyncedTabDelegate* GetSyncedTabDelegate();
 
   // Whether this tab is an incognito tab. Prefer
   // `profile()->IsOffTheRecord()` unless `web_contents()` is nullptr.
@@ -167,6 +182,7 @@ class TabAndroid : public tabs::TabInterface,
 
   void SetWindowSessionID(SessionID window_id);
 
+  bool IsClosing() const;
   bool IsCustomTab() const;
   bool IsHidden() const;
 
@@ -174,16 +190,6 @@ class TabAndroid : public tabs::TabInterface,
 
   // Set the media state of the tab. This is called by MediaStateObserver.
   void SetMediaState(int media_state);
-
-  // Sets and resets the TabInterfaceAndroid object for this TabAndroid. There
-  // should only ever be one TabInterfaceAndroid object for each TabAndroid.
-  // However, based on experience with crbug.com/488398095, there have been
-  // cases where there are multiple TabInterfaceAndroid objects for a single
-  // TabAndroid. Investigation is ongoing.
-  void SetTabInterfaceAndroid(TabInterfaceAndroid* tab_interface_android,
-                              base::PassKey<TabInterfaceAndroid>);
-  void ResetTabInterfaceAndroid(TabInterfaceAndroid* tab_interface_android,
-                                base::PassKey<TabInterfaceAndroid>);
 
   // Observers -----------------------------------------------------------------
 
@@ -194,19 +200,18 @@ class TabAndroid : public tabs::TabInterface,
   // Methods called from Java via JNI -----------------------------------------
 
   void Destroy();
-  void AttachWebContentsToContentLayer(JNIEnv* env,
-                                       content::WebContents* web_contents);
+  void AttachWebContentsToContentLayer(content::WebContents* web_contents);
   bool HasParentCollection();
   void InitWebContents(
       JNIEnv* env,
       bool incognito,
       bool is_background_tab,
-      const base::android::JavaRef<jobject>& jweb_contents,
+      content::WebContents* web_contents,
       const base::android::JavaRef<jobject>& jweb_contents_delegate,
       const base::android::JavaRef<jobject>& jcontext_menu_populator_factory);
   void InitializeAutofillIfNecessary();
-  void GetMemoryUsageBytes(JNIEnv* env,
-                           const base::android::JavaRef<jobject>& j_callback);
+  void GetMemoryUsageBytes(base::OnceCallback<void(int64_t)> callback);
+  void OnAlertStateChanged(std::optional<tabs::TabAlert> alert_state);
   void UpdateDelegates(
       JNIEnv* env,
       const base::android::JavaRef<jobject>& jweb_contents_delegate,
@@ -216,8 +221,8 @@ class TabAndroid : public tabs::TabInterface,
   void SendWillDetachUpdate(JNIEnv* env, int32_t detach_reason);
   void SendDidInsertUpdate(JNIEnv* env);
   tabs::TabDestroyStatus DestroyWebContents();
-  tabs::TabDestroyStatus DestroyWebContentsSlowShutdownForTesting();
   void ReleaseWebContents();
+  std::unique_ptr<content::WebContents> ReleaseWebContentsForTesting();
 
   // Properly releases the WebContents from both native and Java sides. Should
   // be called only when the tab has been removed from the tab model.
@@ -225,12 +230,10 @@ class TabAndroid : public tabs::TabInterface,
       TabAndroid* tab,
       base::PassKey<TabModelJniBridge>);
 
-  bool IsPhysicalBackingSizeEmpty(
-      const base::android::JavaRef<jobject>& jweb_contents);
-  void OnPhysicalBackingSizeChanged(
-      const base::android::JavaRef<jobject>& jweb_contents,
-      int32_t width,
-      int32_t height);
+  bool IsPhysicalBackingSizeEmpty(content::WebContents* web_contents);
+  void OnPhysicalBackingSizeChanged(content::WebContents* web_contents,
+                                    int32_t width,
+                                    int32_t height);
   void SetActiveNavigationEntryTitleForUrl(const std::string& jurl,
                                            std::u16string jtitle);
   void LoadOriginalImage();
@@ -243,7 +246,6 @@ class TabAndroid : public tabs::TabInterface,
       base::RepeatingCallback<void(TabInterface*, bool)>;
   base::CallbackListSubscription RegisterDraggingChanged(
       DraggingChangedCallback callback);
-  bool HasTabInterfaceAndroid() const;
 
   scoped_refptr<content::DevToolsAgentHost> GetDevToolsAgentHost();
 
@@ -252,6 +254,7 @@ class TabAndroid : public tabs::TabInterface,
   base::WeakPtr<TabAndroid> GetTabAndroidWeakPtr();
 
   // TabInterface overrides:
+  void DeleteSelf() override;
   base::WeakPtr<tabs::TabInterface> GetWeakPtr() override;
   content::WebContents* GetContents() const override;
   void LoadIfNeeded() override;
@@ -330,6 +333,8 @@ class TabAndroid : public tabs::TabInterface,
       bool keep_session_id,
       bool clear_delegate);
 
+  void ResetTabAlertController();
+
   int tab_id_;
 
   // Identifier of the window the tab is in.
@@ -346,7 +351,6 @@ class TabAndroid : public tabs::TabInterface,
   // Holds tab-scoped state. Constructed after tab_helpers.
   std::unique_ptr<tabs::TabFeatures> tab_features_;
 
-  raw_ptr<TabInterfaceAndroid> last_tab_interface_android_ = nullptr;
   raw_ptr<tabs::TabCollection> parent_collection_ = nullptr;
 
   base::ObserverList<Observer> observers_;
@@ -370,6 +374,11 @@ class TabAndroid : public tabs::TabInterface,
       will_detach_callback_list_;
   base::RepeatingCallbackList<void(TabInterface*)> did_insert_callback_list_;
 
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  std::unique_ptr<glic::GlicTabIndicatorHelper> glic_tab_indicator_helper_;
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  std::unique_ptr<tabs::TabAlertController> tab_alert_controller_;
+  base::CallbackListSubscription alert_to_show_subscription_;
   const base::WeakPtr<Profile> profile_;
   ui::UnownedUserDataHost unowned_user_data_host_;
   base::WeakPtrFactory<TabAndroid> weak_ptr_factory_{this};
@@ -399,6 +408,18 @@ inline ScopedJavaLocalRef<jobject> ToJniType<TabAndroid>(
     JNIEnv* env,
     const TabAndroid& tab) {
   return tab.GetJavaObject();
+}
+template <>
+inline ScopedJavaLocalRef<jobject> ToJniType<TabAndroid*>(
+    JNIEnv* env,
+    TabAndroid* const& tab) {
+  return tab ? tab->GetJavaObject() : nullptr;
+}
+template <>
+inline ScopedJavaLocalRef<jobject> ToJniType<const TabAndroid*>(
+    JNIEnv* env,
+    const TabAndroid* const& tab) {
+  return tab ? tab->GetJavaObject() : nullptr;
 }
 }  // namespace jni_zero
 

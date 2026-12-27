@@ -71,7 +71,7 @@ MaybeError Queue::Initialize() {
     // value.
     mCommandQueue.As(&mD3d12SharingContract);
 
-    DAWN_TRY(CheckHRESULT(d3d12Device->CreateFence(uint64_t(kBeginningOfGPUTime),
+    DAWN_TRY(CheckHRESULT(d3d12Device->CreateFence(uint64_t{kBeginningOfGPUTime},
                                                    D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&mFence)),
                           "D3D12 create fence"));
 
@@ -110,15 +110,15 @@ ID3D12SharingContract* Queue::GetSharingContract() const {
 
 MaybeError Queue::SubmitImpl(Span<CommandBufferBase* const> commands) {
     CommandRecordingContext* commandContext = GetPendingCommandContext();
-    ExecutionSerial pendingSerial = GetPendingCommandSerial();
+    [[maybe_unused]] ExecutionSerial pendingSerial = GetPendingCommandSerial();
 
-    TRACE_EVENT_BEGIN1(GetDevice()->GetPlatform(), Recording, "CommandBufferD3D12::RecordCommands",
-                       "serial", uint64_t(pendingSerial));
-    for (CommandBufferBase* commandBuffer : commands) {
-        DAWN_TRY(ToBackend(commandBuffer)->RecordCommands(commandContext));
+    {
+        TRACE_EVENT(DAWN_TRACE_CATEGORY("recording"), "CommandBufferD3D12::RecordCommands",
+                    "serial", uint64_t{pendingSerial});
+        for (CommandBufferBase* commandBuffer : commands) {
+            DAWN_TRY(ToBackend(commandBuffer)->RecordCommands(commandContext));
+        }
     }
-    TRACE_EVENT_END1(GetDevice()->GetPlatform(), Recording, "CommandBufferD3D12::RecordCommands",
-                     "serial", uint64_t(pendingSerial));
 
     return SubmitPendingCommandsImpl();
 }
@@ -149,8 +149,8 @@ MaybeError Queue::NextSerial() {
 
     IncrementLastSubmittedCommandSerial();
 
-    TRACE_EVENT1(device->GetPlatform(), General, "D3D12Device::SignalFence", "serial",
-                 uint64_t(GetLastSubmittedCommandSerial()));
+    TRACE_EVENT(DAWN_TRACE_CATEGORY(), "D3D12Device::SignalFence", "serial",
+                uint64_t(GetLastSubmittedCommandSerial()));
 
     return CheckHRESULT(
         mCommandQueue->Signal(mFence.Get(), uint64_t(GetLastSubmittedCommandSerial())),
@@ -182,7 +182,7 @@ ResultOrError<ExecutionSerial> Queue::CheckAndUpdateCompletedSerials() {
         DAWN_TRY(CheckHRESULT(d3d12Device->GetDeviceRemovedReason(),
                               "ID3D12Device::GetDeviceRemovedReason"));
         // Otherwise, return a generic device lost error.
-        return DAWN_DEVICE_LOST_ERROR("Device lost");
+        return DAWN_BACKEND_DEVICE_LOST_ERROR("Device lost");
     }
 
     if (completedSerial <= GetCompletedCommandSerial()) {

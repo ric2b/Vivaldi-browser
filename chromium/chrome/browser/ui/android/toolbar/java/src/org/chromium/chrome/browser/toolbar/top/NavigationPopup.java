@@ -13,7 +13,6 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.View.OnLayoutChangeListener;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
@@ -35,16 +34,30 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.toolbar.R;
+import org.chromium.chrome.browser.toolbar.ToolbarFeatures;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper.DefaultFaviconHelper;
 import org.chromium.chrome.browser.ui.favicon.FaviconHelper.FaviconImageCallback;
 import org.chromium.chrome.browser.url_constants.UrlConstantResolver;
 import org.chromium.chrome.browser.url_constants.UrlConstantResolverFactory;
+import org.chromium.components.browser_ui.widget.BrowserUiListMenuUtils;
 import org.chromium.components.embedder_support.util.UrlUtilities;
 import org.chromium.content_public.browser.NavigationController;
 import org.chromium.content_public.browser.NavigationEntry;
 import org.chromium.content_public.browser.NavigationHistory;
 import org.chromium.ui.UiUtils;
+import org.chromium.ui.listmenu.BasicListMenu;
+import org.chromium.ui.listmenu.ListItemType;
+import org.chromium.ui.listmenu.ListMenu;
+import org.chromium.ui.listmenu.ListMenuDelegate;
+import org.chromium.ui.listmenu.ListMenuHost;
+import org.chromium.ui.listmenu.ListMenuItemProperties;
+import org.chromium.ui.modelutil.MVCListAdapter.ListItem;
+import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
+import org.chromium.ui.modelutil.PropertyModel;
+import org.chromium.ui.util.AttrUtils;
+import org.chromium.ui.widget.RectProvider;
+import org.chromium.ui.widget.ViewRectProvider;
 import org.chromium.url.GURL;
 
 import java.lang.annotation.Retention;
@@ -63,12 +76,11 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
     private static final int FULL_HISTORY_ENTRY_INDEX = -1;
 
     /** Specifies the type of navigation popup being shown */
-    @IntDef({Type.ANDROID_SYSTEM_BACK, Type.TABLET_BACK, Type.TABLET_FORWARD})
+    @IntDef({Type.TABLET_BACK, Type.TABLET_FORWARD})
     @Retention(RetentionPolicy.SOURCE)
     public @interface Type {
-        int ANDROID_SYSTEM_BACK = 0;
-        int TABLET_BACK = 1;
-        int TABLET_FORWARD = 2;
+        int TABLET_BACK = 0;
+        int TABLET_FORWARD = 1;
     }
 
     /** Delegate to display navigation history. */
@@ -89,9 +101,11 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
     private final NavigationAdapter mAdapter;
     private final @Type int mType;
     private final int mFaviconSize;
-    private final @Nullable OnLayoutChangeListener mAnchorViewLayoutChangeListener;
     private final Supplier<@Nullable Tab> mCurrentTabSupplier;
     private final HistoryDelegate mHistoryDelegate;
+    private final ModelList mListItems = new ModelList();
+
+    private @Nullable ListMenuHost mListMenuHost;
 
     private DefaultFaviconHelper mDefaultFaviconHelper;
 
@@ -129,7 +143,6 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
         mHistoryDelegate = historyDelegate;
 
         boolean isForward = type == Type.TABLET_FORWARD;
-        boolean anchorToBottom = type == Type.ANDROID_SYSTEM_BACK;
 
         mHistory =
                 mNavigationController.getDirectedNavigationHistory(
@@ -155,48 +168,31 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
         mPopup = new ListPopupWindow(context, null, 0, R.style.NavigationPopupDialog);
         mPopup.setOnDismissListener(this::onDismiss);
         mPopup.setBackgroundDrawable(
-                AppCompatResources.getDrawable(
-                        context,
-                        anchorToBottom
-                                ? R.drawable.menu_bg_bottom_tinted
-                                : R.drawable.menu_bg_tinted));
+                AppCompatResources.getDrawable(context, R.drawable.menu_bg_tinted));
         mPopup.setModal(true);
         mPopup.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
         mPopup.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
         mPopup.setOnItemClickListener(this);
         mPopup.setAdapter(mAdapter);
 
-        if (anchorToBottom) {
-            // By default ListPopupWindow uses the top & bottom padding of the background to
-            // determine the vertical offset applied to the window.  This causes the popup to be
-            // shifted up by the top padding, and thus we forcibly need to specify a vertical offset
-            // of 0 to prevent that.
-            mPopup.setVerticalOffset(0);
-            mAnchorViewLayoutChangeListener =
-                    new OnLayoutChangeListener() {
-                        @Override
-                        public void onLayoutChange(
-                                View v,
-                                int left,
-                                int top,
-                                int right,
-                                int bottom,
-                                int oldLeft,
-                                int oldTop,
-                                int oldRight,
-                                int oldBottom) {
-                            centerPopupOverAnchorViewAndShow();
-                        }
-                    };
+        if (ToolbarFeatures.isNavigationListMenuEnabled()) {
+            mFaviconSize = AttrUtils.getDimensionPixelSize(mContext, R.attr.listItemIconSize);
         } else {
-            mAnchorViewLayoutChangeListener = null;
+            mFaviconSize = resources.getDimensionPixelSize(R.dimen.default_favicon_size);
         }
-
-        mFaviconSize = resources.getDimensionPixelSize(R.dimen.default_favicon_size);
     }
 
     ListPopupWindow getPopupForTesting() {
         return mPopup;
+    }
+
+    ModelList getListItemsForTesting() {
+        return mListItems;
+    }
+
+    void handleItemClickForTesting(int index, int position) {
+        handleItemClick(index, position);
+        if (mListMenuHost != null) mListMenuHost.dismiss();
     }
 
     private String buildComputedAction(String action) {
@@ -206,13 +202,17 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
     /** Shows the popup attached to the specified anchor view. */
     public void show(View anchorView) {
         if (!mInitialized) initialize();
-        if (!mPopup.isShowing()) RecordUserAction.record(buildComputedAction("Popup"));
-        if (mPopup.getAnchorView() != null && mAnchorViewLayoutChangeListener != null) {
-            mPopup.getAnchorView().removeOnLayoutChangeListener(mAnchorViewLayoutChangeListener);
+        if (ToolbarFeatures.isNavigationListMenuEnabled()) {
+            showListMenu(anchorView);
+            return;
         }
+        showListPopupWindow(anchorView);
+    }
+
+    private void showListPopupWindow(View anchorView) {
+        if (!mPopup.isShowing()) RecordUserAction.record(buildComputedAction("Popup"));
         mPopup.setAnchorView(anchorView);
         Resources resources = mContext.getResources();
-        boolean isAndroidSystemBack = mType == Type.ANDROID_SYSTEM_BACK;
         int contentWidth = UiUtils.computeListAdapterContentDimensions(mAdapter, null)[0];
         int minWidth = resources.getDimensionPixelSize(R.dimen.navigation_popup_tablet_min_width);
         int maxWidth =
@@ -224,16 +224,8 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
                         resources.getDisplayMetrics().widthPixels
                                 - resources.getDimensionPixelSize(
                                         R.dimen.navigation_popup_tablet_width_margin));
-        mPopup.setWidth(
-                isAndroidSystemBack
-                        ? resources.getDimensionPixelSize(R.dimen.navigation_popup_width)
-                        : MathUtils.clamp(contentWidth, minWidth, maxWidth));
-        if (isAndroidSystemBack) {
-            anchorView.addOnLayoutChangeListener(mAnchorViewLayoutChangeListener);
-            centerPopupOverAnchorViewAndShow();
-        } else {
-            mPopup.show();
-        }
+        mPopup.setWidth(MathUtils.clamp(contentWidth, minWidth, maxWidth));
+        mPopup.show();
 
         // Set clipToOutline to true to contain the mouse hover effect inside the
         // popup's outline. Also set the background of the list view to popup_bg_shape
@@ -252,6 +244,10 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
 
     /** Dismisses the popup. */
     public void dismiss() {
+        if (mListMenuHost != null) {
+            mListMenuHost.dismiss();
+            return;
+        }
         mPopup.dismiss();
     }
 
@@ -263,22 +259,104 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
         mOnDismissCallback = onDismiss;
     }
 
-    private void centerPopupOverAnchorViewAndShow() {
-        assert mInitialized;
-        assumeNonNull(mPopup.getAnchorView());
-        int horizontalOffset = (mPopup.getAnchorView().getWidth() - mPopup.getWidth()) / 2;
-        if (horizontalOffset > 0) mPopup.setHorizontalOffset(horizontalOffset);
-        mPopup.show();
+    private void showListMenu(View anchorView) {
+        if (mListMenuHost != null && mListMenuHost.isMenuShowing()) {
+            return;
+        }
+
+        RecordUserAction.record(buildComputedAction("Popup"));
+        mListItems.clear();
+
+        for (int i = 0; i < mHistory.getEntryCount(); i++) {
+            NavigationEntry entry = mHistory.getEntryAtIndex(i);
+            PropertyModel model =
+                    new PropertyModel.Builder(ListMenuItemProperties.ALL_KEYS)
+                            .with(ListMenuItemProperties.TITLE, getTitleForNavEntry(entry))
+                            .with(ListMenuItemProperties.ENABLED, true)
+                            .with(ListMenuItemProperties.MENU_ITEM_ID, entry.getIndex())
+                            .with(ListMenuItemProperties.ORDER, i)
+                            .with(ListMenuItemProperties.KEEP_START_ICON_SPACING_WHEN_HIDDEN, true)
+                            .with(ListMenuItemProperties.IS_TEXT_ELLIPSIZED_AT_END, true)
+                            .build();
+            updateIconForModel(model, entry.getFavicon(), entry.getIndex());
+            if (entry.getIndex() == FULL_HISTORY_ENTRY_INDEX) {
+                mListItems.add(BasicListMenu.buildMenuDivider(shouldUseIncognitoResources()));
+            }
+            mListItems.add(new ListItem(ListItemType.MENU_ITEM, model));
+        }
+        initListMenuHost(anchorView);
+        assumeNonNull(mListMenuHost).showMenu();
+    }
+
+    private String getTitleForNavEntry(NavigationEntry entry) {
+        String title = entry.getTitle();
+        if (!TextUtils.isEmpty(title)) return title;
+        String virtualUrl = entry.getVirtualUrl().getSpec();
+        return !TextUtils.isEmpty(virtualUrl) ? virtualUrl : entry.getUrl().getSpec();
+    }
+
+    private void updateIconForModel(PropertyModel model, @Nullable Bitmap favicon, int index) {
+        if (index == FULL_HISTORY_ENTRY_INDEX) {
+            model.set(ListMenuItemProperties.START_ICON_ID, R.drawable.ic_history_24dp);
+            model.set(
+                    ListMenuItemProperties.ICON_TINT_COLOR_STATE_LIST_ID,
+                    R.color.default_icon_color_accent1_tint_list);
+        } else if (favicon != null) {
+            model.set(ListMenuItemProperties.START_ICON_BITMAP, favicon);
+        }
+    }
+
+    private void initListMenuHost(View anchorView) {
+        mListMenuHost = new ListMenuHost(anchorView, null);
+        mListMenuHost.setMenuMaxWidth(calculateMaxWidthPx(anchorView.getRootView()));
+        mListMenuHost.tryToFitLargestItem(true);
+        mListMenuHost.setDelegate(createListMenuDelegate(), false);
+        mListMenuHost.addPopupListener(
+                new ListMenuHost.PopupMenuShownListener() {
+                    @Override
+                    public void onPopupMenuShown() {}
+
+                    @Override
+                    public void onPopupMenuDismissed() {
+                        onDismiss();
+                    }
+                });
+    }
+
+    private int calculateMaxWidthPx(View rootView) {
+        Resources res = mContext.getResources();
+        int viewportWidthPx = rootView.getWidth();
+        int maxWidthPx = res.getDimensionPixelSize(R.dimen.navigation_popup_tablet_max_width);
+        int gutterPx = res.getDimensionPixelSize(R.dimen.navigation_popup_tablet_width_margin);
+        return Math.min(viewportWidthPx - 2 * gutterPx, maxWidthPx);
+    }
+
+    private ListMenuDelegate createListMenuDelegate() {
+        return new ListMenuDelegate() {
+            @Override
+            public ListMenu getListMenu() {
+                return BrowserUiListMenuUtils.getBasicListMenu(
+                        mContext,
+                        mListItems,
+                        (item, view) -> {
+                            int index = item.get(ListMenuItemProperties.MENU_ITEM_ID);
+                            int position = item.get(ListMenuItemProperties.ORDER);
+                            handleItemClick(index, position);
+                            dismiss();
+                        });
+            }
+
+            @Override
+            public RectProvider getRectProvider(View view) {
+                return new ViewRectProvider(view);
+            }
+        };
     }
 
     private void onDismiss() {
         if (mInitialized) mFaviconHelper.destroy();
         mInitialized = false;
         if (mDefaultFaviconHelper != null) mDefaultFaviconHelper.clearCache();
-        if (mAnchorViewLayoutChangeListener != null) {
-            assumeNonNull(mPopup.getAnchorView());
-            mPopup.getAnchorView().removeOnLayoutChangeListener(mAnchorViewLayoutChangeListener);
-        }
         if (mOnDismissCallback != null) mOnDismissCallback.run();
     }
 
@@ -325,31 +403,44 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
         }
         for (int i = 0; i < mHistory.getEntryCount(); i++) {
             NavigationEntry entry = mHistory.getEntryAtIndex(i);
-            if (pageUrl.equals(entry.getUrl())) entry.updateFavicon(favicon);
+            if (pageUrl.equals(entry.getUrl())) {
+                entry.updateFavicon(favicon);
+
+                if (!mListItems.isEmpty()
+                        && i < mListItems.size()
+                        && entry.getIndex() != FULL_HISTORY_ENTRY_INDEX) {
+                    PropertyModel model = mListItems.get(i).model;
+                    updateIconForModel(model, favicon, entry.getIndex());
+                }
+            }
         }
-        mAdapter.notifyDataSetChanged();
+
+        if (mListItems.isEmpty()) {
+            mAdapter.notifyDataSetChanged();
+        }
     }
 
     @Override
     public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
         NavigationEntry entry = (NavigationEntry) parent.getItemAtPosition(position);
-        if (entry.getIndex() == FULL_HISTORY_ENTRY_INDEX) {
+        handleItemClick(entry.getIndex(), position);
+        mPopup.dismiss();
+    }
+
+    private void handleItemClick(int index, int position) {
+        if (index == FULL_HISTORY_ENTRY_INDEX) {
             RecordUserAction.record(buildComputedAction("ShowFullHistory"));
             Tab currentTab = mCurrentTabSupplier.get();
             assert currentTab != null;
             mHistoryDelegate.show(currentTab);
-        } else {
-            // 1-based index to keep in line with Desktop implementation.
-            RecordUserAction.record(buildComputedAction("HistoryClick" + (position + 1)));
-            int index = entry.getIndex();
-            mNavigationController.goToNavigationIndex(index);
+            return;
         }
-
-        mPopup.dismiss();
+        // 1-based index to keep in line with Desktop implementation.
+        RecordUserAction.record(buildComputedAction("HistoryClick" + (position + 1)));
+        mNavigationController.goToNavigationIndex(index);
     }
 
     private class NavigationAdapter extends BaseAdapter {
-        private @Nullable Integer mTopPadding;
 
         @Override
         public int getCount() {
@@ -374,7 +465,6 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
                 convertView = inflater.inflate(R.layout.navigation_popup_item, parent, false);
                 viewHolder =
                         new EntryViewHolder(
-                                /* container= */ convertView,
                                 /* imageView= */ convertView.findViewById(R.id.favicon_img),
                                 /* textView= */ convertView.findViewById(R.id.entry_title));
                 convertView.setTag(viewHolder);
@@ -395,33 +485,11 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
                 ImageViewCompat.setImageTintList(viewHolder.mImageView, null);
             }
 
-            if (mType == Type.ANDROID_SYSTEM_BACK) {
-                View container = viewHolder.mContainer;
-                if (mTopPadding == null) {
-                    mTopPadding =
-                            container
-                                    .getResources()
-                                    .getDimensionPixelSize(R.dimen.navigation_popup_top_padding);
-                }
-                viewHolder.mContainer.setPadding(
-                        container.getPaddingLeft(),
-                        position == 0 ? mTopPadding : 0,
-                        container.getPaddingRight(),
-                        container.getPaddingBottom());
-            }
-
             return convertView;
         }
 
         private void setViewText(NavigationEntry entry, TextView view) {
-            String entryText = entry.getTitle();
-            if (TextUtils.isEmpty(entryText)) {
-                entryText = entry.getVirtualUrl().getSpec();
-            }
-            if (TextUtils.isEmpty(entryText)) {
-                entryText = entry.getUrl().getSpec();
-            }
-            view.setText(entryText);
+            view.setText(getTitleForNavEntry(entry));
         }
     }
 
@@ -430,13 +498,11 @@ public class NavigationPopup implements AdapterView.OnItemClickListener {
     }
 
     private static class EntryViewHolder {
-        private EntryViewHolder(View container, ImageView imageView, TextView textView) {
-            mContainer = container;
+        private EntryViewHolder(ImageView imageView, TextView textView) {
             mImageView = imageView;
             mTextView = textView;
         }
 
-        final View mContainer;
         final ImageView mImageView;
         final TextView mTextView;
     }

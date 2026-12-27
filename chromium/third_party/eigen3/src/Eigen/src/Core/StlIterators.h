@@ -24,18 +24,18 @@ struct indexed_based_stl_iterator_traits;
 template <typename Derived>
 class indexed_based_stl_iterator_base {
  protected:
-  typedef indexed_based_stl_iterator_traits<Derived> traits;
-  typedef typename traits::XprType XprType;
-  typedef indexed_based_stl_iterator_base<typename traits::non_const_iterator> non_const_iterator;
-  typedef indexed_based_stl_iterator_base<typename traits::const_iterator> const_iterator;
-  typedef std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator> other_iterator;
+  using traits = indexed_based_stl_iterator_traits<Derived>;
+  using XprType = typename traits::XprType;
+  using non_const_iterator = indexed_based_stl_iterator_base<typename traits::non_const_iterator>;
+  using const_iterator = indexed_based_stl_iterator_base<typename traits::const_iterator>;
+  using other_iterator = std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator>;
 
   friend class indexed_based_stl_iterator_base<typename traits::const_iterator>;
   friend class indexed_based_stl_iterator_base<typename traits::non_const_iterator>;
 
  public:
-  typedef Index difference_type;
-  typedef std::random_access_iterator_tag iterator_category;
+  using difference_type = Index;
+  using iterator_category = std::random_access_iterator_tag;
 
   indexed_based_stl_iterator_base() noexcept = default;
   indexed_based_stl_iterator_base(XprType& xpr, Index index) noexcept : mp_xpr(&xpr), m_index(index) {}
@@ -170,18 +170,18 @@ class indexed_based_stl_iterator_base {
 template <typename Derived>
 class indexed_based_stl_reverse_iterator_base {
  protected:
-  typedef indexed_based_stl_iterator_traits<Derived> traits;
-  typedef typename traits::XprType XprType;
-  typedef indexed_based_stl_reverse_iterator_base<typename traits::non_const_iterator> non_const_iterator;
-  typedef indexed_based_stl_reverse_iterator_base<typename traits::const_iterator> const_iterator;
-  typedef std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator> other_iterator;
+  using traits = indexed_based_stl_iterator_traits<Derived>;
+  using XprType = typename traits::XprType;
+  using non_const_iterator = indexed_based_stl_reverse_iterator_base<typename traits::non_const_iterator>;
+  using const_iterator = indexed_based_stl_reverse_iterator_base<typename traits::const_iterator>;
+  using other_iterator = std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator>;
 
   friend class indexed_based_stl_reverse_iterator_base<typename traits::const_iterator>;
   friend class indexed_based_stl_reverse_iterator_base<typename traits::non_const_iterator>;
 
  public:
-  typedef Index difference_type;
-  typedef std::random_access_iterator_tag iterator_category;
+  using difference_type = Index;
+  using iterator_category = std::random_access_iterator_tag;
 
   indexed_based_stl_reverse_iterator_base() = default;
   indexed_based_stl_reverse_iterator_base(XprType& xpr, Index index) : mp_xpr(&xpr), m_index(index) {}
@@ -316,25 +316,24 @@ class indexed_based_stl_reverse_iterator_base {
 template <typename XprType>
 class pointer_based_stl_iterator {
   enum { is_lvalue = internal::is_lvalue<XprType>::value };
-  typedef pointer_based_stl_iterator<std::remove_const_t<XprType>> non_const_iterator;
-  typedef pointer_based_stl_iterator<std::add_const_t<XprType>> const_iterator;
-  typedef std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator> other_iterator;
+  using non_const_iterator = pointer_based_stl_iterator<std::remove_const_t<XprType>>;
+  using const_iterator = pointer_based_stl_iterator<std::add_const_t<XprType>>;
+  using other_iterator = std::conditional_t<std::is_const<XprType>::value, non_const_iterator, const_iterator>;
 
   friend class pointer_based_stl_iterator<std::add_const_t<XprType>>;
   friend class pointer_based_stl_iterator<std::remove_const_t<XprType>>;
 
  public:
-  typedef Index difference_type;
-  typedef typename XprType::Scalar value_type;
+  using difference_type = Index;
+  using value_type = typename XprType::Scalar;
 #if EIGEN_COMP_CXXVER >= 20 && defined(__cpp_lib_concepts) && __cpp_lib_concepts >= 202002L
-  typedef std::conditional_t<XprType::InnerStrideAtCompileTime == 1, std::contiguous_iterator_tag,
-                             std::random_access_iterator_tag>
-      iterator_category;
+  using iterator_category = std::conditional_t<XprType::InnerStrideAtCompileTime == 1, std::contiguous_iterator_tag,
+                                               std::random_access_iterator_tag>;
 #else
-  typedef std::random_access_iterator_tag iterator_category;
+  using iterator_category = std::random_access_iterator_tag;
 #endif
-  typedef std::conditional_t<bool(is_lvalue), value_type*, const value_type*> pointer;
-  typedef std::conditional_t<bool(is_lvalue), value_type&, const value_type&> reference;
+  using pointer = std::conditional_t<bool(is_lvalue), value_type*, const value_type*>;
+  using reference = std::conditional_t<bool(is_lvalue), value_type&, const value_type&>;
 
   pointer_based_stl_iterator() noexcept = default;
   pointer_based_stl_iterator(XprType& xpr, Index index) noexcept
@@ -410,17 +409,22 @@ class pointer_based_stl_iterator {
 
   bool operator==(const pointer_based_stl_iterator& other) const { return m_ptr == other.m_ptr; }
   bool operator!=(const pointer_based_stl_iterator& other) const { return m_ptr != other.m_ptr; }
-  bool operator<(const pointer_based_stl_iterator& other) const { return m_ptr < other.m_ptr; }
-  bool operator<=(const pointer_based_stl_iterator& other) const { return m_ptr <= other.m_ptr; }
-  bool operator>(const pointer_based_stl_iterator& other) const { return m_ptr > other.m_ptr; }
-  bool operator>=(const pointer_based_stl_iterator& other) const { return m_ptr >= other.m_ptr; }
+  bool operator<(const pointer_based_stl_iterator& other) const {
+    // Iterator order follows the stride, not necessarily increasing addresses.
+    return m_incr.value() < 0 ? m_ptr > other.m_ptr : m_ptr < other.m_ptr;
+  }
+  bool operator<=(const pointer_based_stl_iterator& other) const { return !(other < *this); }
+  bool operator>(const pointer_based_stl_iterator& other) const { return other < *this; }
+  bool operator>=(const pointer_based_stl_iterator& other) const { return !(*this < other); }
 
   bool operator==(const other_iterator& other) const { return m_ptr == other.m_ptr; }
   bool operator!=(const other_iterator& other) const { return m_ptr != other.m_ptr; }
-  bool operator<(const other_iterator& other) const { return m_ptr < other.m_ptr; }
-  bool operator<=(const other_iterator& other) const { return m_ptr <= other.m_ptr; }
-  bool operator>(const other_iterator& other) const { return m_ptr > other.m_ptr; }
-  bool operator>=(const other_iterator& other) const { return m_ptr >= other.m_ptr; }
+  bool operator<(const other_iterator& other) const {
+    return m_incr.value() < 0 ? m_ptr > other.m_ptr : m_ptr < other.m_ptr;
+  }
+  bool operator<=(const other_iterator& other) const { return !(other < *this); }
+  bool operator>(const other_iterator& other) const { return other < *this; }
+  bool operator>=(const other_iterator& other) const { return !(*this < other); }
 
  protected:
   pointer m_ptr = nullptr;
@@ -429,16 +433,16 @@ class pointer_based_stl_iterator {
 
 template <typename XprType_>
 struct indexed_based_stl_iterator_traits<generic_randaccess_stl_iterator<XprType_>> {
-  typedef XprType_ XprType;
-  typedef generic_randaccess_stl_iterator<std::remove_const_t<XprType>> non_const_iterator;
-  typedef generic_randaccess_stl_iterator<std::add_const_t<XprType>> const_iterator;
+  using XprType = XprType_;
+  using non_const_iterator = generic_randaccess_stl_iterator<std::remove_const_t<XprType>>;
+  using const_iterator = generic_randaccess_stl_iterator<std::add_const_t<XprType>>;
 };
 
 template <typename XprType>
 class generic_randaccess_stl_iterator
     : public indexed_based_stl_iterator_base<generic_randaccess_stl_iterator<XprType>> {
  public:
-  typedef typename XprType::Scalar value_type;
+  using value_type = typename XprType::Scalar;
 
  protected:
   enum {
@@ -446,18 +450,18 @@ class generic_randaccess_stl_iterator
     is_lvalue = internal::is_lvalue<XprType>::value
   };
 
-  typedef indexed_based_stl_iterator_base<generic_randaccess_stl_iterator> Base;
+  using Base = indexed_based_stl_iterator_base<generic_randaccess_stl_iterator>;
   using Base::m_index;
   using Base::mp_xpr;
 
   // TODO: currently const Transpose/Reshape expressions never returns const references,
   // so lets return by value too.
   // typedef std::conditional_t<bool(has_direct_access), const value_type&, const value_type> read_only_ref_t;
-  typedef const value_type read_only_ref_t;
+  using read_only_ref_t = const value_type;
 
  public:
-  typedef std::conditional_t<bool(is_lvalue), value_type*, const value_type*> pointer;
-  typedef std::conditional_t<bool(is_lvalue), value_type&, read_only_ref_t> reference;
+  using pointer = std::conditional_t<bool(is_lvalue), value_type*, const value_type*>;
+  using reference = std::conditional_t<bool(is_lvalue), value_type&, read_only_ref_t>;
 
   generic_randaccess_stl_iterator() = default;
   generic_randaccess_stl_iterator(XprType& xpr, Index index) : Base(xpr, index) {}
@@ -471,9 +475,9 @@ class generic_randaccess_stl_iterator
 
 template <typename XprType_, DirectionType Direction>
 struct indexed_based_stl_iterator_traits<subvector_stl_iterator<XprType_, Direction>> {
-  typedef XprType_ XprType;
-  typedef subvector_stl_iterator<std::remove_const_t<XprType>, Direction> non_const_iterator;
-  typedef subvector_stl_iterator<std::add_const_t<XprType>, Direction> const_iterator;
+  using XprType = XprType_;
+  using non_const_iterator = subvector_stl_iterator<std::remove_const_t<XprType>, Direction>;
+  using const_iterator = subvector_stl_iterator<std::add_const_t<XprType>, Direction>;
 };
 
 template <typename XprType, DirectionType Direction>
@@ -481,17 +485,17 @@ class subvector_stl_iterator : public indexed_based_stl_iterator_base<subvector_
  protected:
   enum { is_lvalue = internal::is_lvalue<XprType>::value };
 
-  typedef indexed_based_stl_iterator_base<subvector_stl_iterator> Base;
+  using Base = indexed_based_stl_iterator_base<subvector_stl_iterator>;
   using Base::m_index;
   using Base::mp_xpr;
 
-  typedef std::conditional_t<Direction == Vertical, typename XprType::ColXpr, typename XprType::RowXpr> SubVectorType;
-  typedef std::conditional_t<Direction == Vertical, typename XprType::ConstColXpr, typename XprType::ConstRowXpr>
-      ConstSubVectorType;
+  using SubVectorType = std::conditional_t<Direction == Vertical, typename XprType::ColXpr, typename XprType::RowXpr>;
+  using ConstSubVectorType =
+      std::conditional_t<Direction == Vertical, typename XprType::ConstColXpr, typename XprType::ConstRowXpr>;
 
  public:
-  typedef std::conditional_t<bool(is_lvalue), SubVectorType, ConstSubVectorType> reference;
-  typedef typename reference::PlainObject value_type;
+  using reference = std::conditional_t<bool(is_lvalue), SubVectorType, ConstSubVectorType>;
+  using value_type = typename reference::PlainObject;
 
  private:
   class subvector_stl_iterator_ptr {
@@ -504,10 +508,11 @@ class subvector_stl_iterator : public indexed_based_stl_iterator_base<subvector_
   };
 
  public:
-  typedef subvector_stl_iterator_ptr pointer;
+  using pointer = subvector_stl_iterator_ptr;
 
   subvector_stl_iterator() = default;
   subvector_stl_iterator(XprType& xpr, Index index) : Base(xpr, index) {}
+  subvector_stl_iterator(const typename Base::non_const_iterator& other) : Base(other) {}
 
   reference operator*() const { return (*mp_xpr).template subVector<Direction>(m_index); }
   reference operator[](Index i) const { return (*mp_xpr).template subVector<Direction>(m_index + i); }
@@ -516,9 +521,9 @@ class subvector_stl_iterator : public indexed_based_stl_iterator_base<subvector_
 
 template <typename XprType_, DirectionType Direction>
 struct indexed_based_stl_iterator_traits<subvector_stl_reverse_iterator<XprType_, Direction>> {
-  typedef XprType_ XprType;
-  typedef subvector_stl_reverse_iterator<std::remove_const_t<XprType>, Direction> non_const_iterator;
-  typedef subvector_stl_reverse_iterator<std::add_const_t<XprType>, Direction> const_iterator;
+  using XprType = XprType_;
+  using non_const_iterator = subvector_stl_reverse_iterator<std::remove_const_t<XprType>, Direction>;
+  using const_iterator = subvector_stl_reverse_iterator<std::add_const_t<XprType>, Direction>;
 };
 
 template <typename XprType, DirectionType Direction>
@@ -527,17 +532,17 @@ class subvector_stl_reverse_iterator
  protected:
   enum { is_lvalue = internal::is_lvalue<XprType>::value };
 
-  typedef indexed_based_stl_reverse_iterator_base<subvector_stl_reverse_iterator> Base;
+  using Base = indexed_based_stl_reverse_iterator_base<subvector_stl_reverse_iterator>;
   using Base::m_index;
   using Base::mp_xpr;
 
-  typedef std::conditional_t<Direction == Vertical, typename XprType::ColXpr, typename XprType::RowXpr> SubVectorType;
-  typedef std::conditional_t<Direction == Vertical, typename XprType::ConstColXpr, typename XprType::ConstRowXpr>
-      ConstSubVectorType;
+  using SubVectorType = std::conditional_t<Direction == Vertical, typename XprType::ColXpr, typename XprType::RowXpr>;
+  using ConstSubVectorType =
+      std::conditional_t<Direction == Vertical, typename XprType::ConstColXpr, typename XprType::ConstRowXpr>;
 
  public:
-  typedef std::conditional_t<bool(is_lvalue), SubVectorType, ConstSubVectorType> reference;
-  typedef typename reference::PlainObject value_type;
+  using reference = std::conditional_t<bool(is_lvalue), SubVectorType, ConstSubVectorType>;
+  using value_type = typename reference::PlainObject;
 
  private:
   class subvector_stl_reverse_iterator_ptr {
@@ -550,13 +555,14 @@ class subvector_stl_reverse_iterator
   };
 
  public:
-  typedef subvector_stl_reverse_iterator_ptr pointer;
+  using pointer = subvector_stl_reverse_iterator_ptr;
 
   subvector_stl_reverse_iterator() = default;
   subvector_stl_reverse_iterator(XprType& xpr, Index index) : Base(xpr, index) {}
+  subvector_stl_reverse_iterator(const typename Base::non_const_iterator& other) : Base(other) {}
 
   reference operator*() const { return (*mp_xpr).template subVector<Direction>(m_index); }
-  reference operator[](Index i) const { return (*mp_xpr).template subVector<Direction>(m_index + i); }
+  reference operator[](Index i) const { return (*mp_xpr).template subVector<Direction>(m_index - i); }
   pointer operator->() const { return (*mp_xpr).template subVector<Direction>(m_index); }
 };
 

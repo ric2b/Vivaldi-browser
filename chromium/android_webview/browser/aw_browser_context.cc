@@ -22,13 +22,13 @@
 #include "android_webview/browser/aw_contents_origin_matcher.h"
 #include "android_webview/browser/aw_download_manager_delegate.h"
 #include "android_webview/browser/aw_http_cache_manager.h"
-#include "android_webview/browser/aw_origin_matched_header.h"
 #include "android_webview/browser/aw_permission_manager.h"
 #include "android_webview/browser/aw_quota_manager_bridge.h"
 #include "android_webview/browser/aw_web_ui_controller_factory.h"
 #include "android_webview/browser/content_restriction/aw_content_restriction_blocked_navigation_tracker.h"
 #include "android_webview/browser/content_restriction/aw_content_restriction_manager_client.h"
 #include "android_webview/browser/cookie_manager.h"
+#include "android_webview/browser/http_headers/aw_origin_matched_header.h"
 #include "android_webview/browser/metrics/aw_metrics_service_client.h"
 #include "android_webview/browser/prefetch/aw_prefetch_prefs.h"
 #include "android_webview/browser/prefetch/aw_preloading_utils.h"
@@ -54,9 +54,11 @@
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/path_service.h"
+#include "base/strings/strcat.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/timer/elapsed_timer.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/cdm/browser/media_drm_storage_impl.h"
 #include "components/download/public/common/in_progress_download_manager.h"
@@ -176,7 +178,11 @@ AwBrowserContext::AwBrowserContext(std::string name,
   }
 
   EnsureResourceContextInitialized();
-  prefetch_manager_ = std::make_unique<AwPrefetchManager>(this);
+  {
+    SCOPED_UMA_HISTOGRAM_TIMER(
+        "Android.WebView.AwBrowserContext.CreateAwPrefetchManager.Duration");
+    prefetch_manager_ = std::make_unique<AwPrefetchManager>(this);
+  }
   preconnector_ = std::make_unique<AwPreconnector>(this);
 
   // This should be initialized as soon as possible when creating the profile,
@@ -194,7 +200,7 @@ AwBrowserContext::AwBrowserContext(std::string name,
   }
 
   content_restriction_manager_client_ =
-      std::make_unique<AwContentRestrictionManagerClient>();
+      AwContentRestrictionManagerClient::Create();
   content_restriction_blocked_navigation_tracker_ =
       std::make_unique<AwContentRestrictionBlockedNavigationTracker>();
   cross_origin_allow_list_matcher_ =
@@ -602,7 +608,6 @@ void AwBrowserContext::ConfigureNetworkContextParams(
   // policy. (http://crbug.com/921750).
   context_params->enforce_chrome_ct_policy = false;
 
-  context_params->enable_brotli = true;
   context_params->enable_zstd = true;
   context_params->stale_dns_enabled = enable_stale_dns_;
 
@@ -931,9 +936,16 @@ AwBrowserContext::CreateURLLoaderFactory() {
   url_loader_factory_params->is_orb_enabled = false;
   mojo::PendingRemote<network::mojom::URLLoaderFactory> factory;
 
+  bool was_blocked =
+      !GetDefaultStoragePartition()->IsNetworkContextInitialized();
+  base::ElapsedTimer timer;
+
   GetDefaultStoragePartition()->GetNetworkContext()->CreateURLLoaderFactory(
       factory.InitWithNewPipeAndPassReceiver(),
       std::move(url_loader_factory_params));
+
+  RecordNetworkContextInitializationBlocking("Other", timer.Elapsed(),
+                                             was_blocked);
 
   return factory;
 }
@@ -969,6 +981,22 @@ std::vector<std::string> AwBrowserContext::GetCrossOriginIsolatedAllowList(
 bool AwBrowserContext::AllowCrossOriginIsolatedApis(
     const url::Origin& origin) const {
   return cross_origin_allow_list_matcher_->Matches(origin);
+}
+
+void AwBrowserContext::RecordNetworkContextInitializationBlocking(
+    std::string_view operation_detail,
+    base::TimeDelta duration,
+    bool was_blocked) {
+  base::UmaHistogramBoolean(
+      base::StrCat({"Android.WebView.Startup.", operation_detail,
+                    "BlockedByNetworkContextInit"}),
+      was_blocked);
+  if (was_blocked) {
+    base::UmaHistogramTimes(
+        base::StrCat({"Android.WebView.Startup.", operation_detail,
+                      "BlockedByNetworkContextInit.Duration"}),
+        duration);
+  }
 }
 
 }  // namespace android_webview

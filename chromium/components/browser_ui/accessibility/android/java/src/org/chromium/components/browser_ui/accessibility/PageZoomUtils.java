@@ -8,9 +8,12 @@ import static org.chromium.content_public.browser.HostZoomMap.AVAILABLE_ZOOM_FAC
 import static org.chromium.content_public.browser.HostZoomMap.TEXT_SIZE_MULTIPLIER_RATIO;
 import static org.chromium.content_public.browser.HostZoomMap.getSystemFontScale;
 
+import android.content.Context;
+
 import org.chromium.base.ContextUtils;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.TriState;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.content_public.browser.BrowserContextHandle;
@@ -20,6 +23,7 @@ import org.chromium.content_public.browser.HostZoomMap;
 import org.chromium.ui.base.DeviceFormFactor;
 
 import java.util.Arrays;
+import java.util.Locale;
 
 // Vivaldi
 import org.chromium.build.BuildConfig;
@@ -68,7 +72,7 @@ public class PageZoomUtils {
     // default zoom value, (e.g. 0.03 = range of +/- 3%).
     private static final double DEFAULT_ZOOM_LEVEL_SNAP_RANGE = 0.03;
 
-    private static @Nullable Boolean sShouldShowMenuItemForTesting;
+    private static @TriState int sShouldShowMenuItemForTesting;
 
     /**
      * Bars have values 0 to 100 by default. For simplicity, we will keep these values and convert
@@ -243,7 +247,20 @@ public class PageZoomUtils {
      * @return boolean
      */
     public static boolean shouldShowZoomMenuItem() {
-        return shouldShowZoomMenuItem(null);
+        return shouldShowZoomMenuItem(null, null);
+    }
+
+    /**
+     * Returns true if the Zoom AppMenu item should be shown, false otherwise.
+     *
+     * <p>If there is a current user choice set in Accessibility Settings, respect and return the
+     * user setting. Otherwise, return true if there is an OS level font size set.
+     *
+     * @param context Context to check form factor.
+     * @return boolean
+     */
+    public static boolean shouldShowZoomMenuItem(@Nullable Context context) {
+        return shouldShowZoomMenuItem(context, null);
     }
 
     /**
@@ -253,11 +270,15 @@ public class PageZoomUtils {
      * user setting. Otherwise, return true if there is an OS level font size set or if the user has
      * ever set a custom zoom level for any site.
      *
-     * @param context BrowserContextHandle to check for custom zoom levels.
+     * @param context Context to check form factor.
+     * @param browserContextHandle BrowserContextHandle to check for custom zoom levels.
      * @return boolean
      */
-    public static boolean shouldShowZoomMenuItem(@Nullable BrowserContextHandle context) {
-        if (sShouldShowMenuItemForTesting != null) return sShouldShowMenuItemForTesting;
+    public static boolean shouldShowZoomMenuItem(
+            @Nullable Context context, @Nullable BrowserContextHandle browserContextHandle) {
+        if (sShouldShowMenuItemForTesting != TriState.NOT_SET) {
+            return sShouldShowMenuItemForTesting == TriState.TRUE;
+        }
         // Always respect the user's choice if the user has set this in Accessibility Settings.
         if (hasUserSetShouldAlwaysShowZoomMenuItemOption()) {
             if (shouldAlwaysShowZoomMenuItem()) {
@@ -283,9 +304,10 @@ public class PageZoomUtils {
 
         // If the user has ever set a custom zoom level, show the menu item.
         // This is restricted to LFF (Tablets) as UX has not approved this for mobile/phones.
-        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(ContextUtils.getApplicationContext())
-                && context != null
-                && !HostZoomMap.getAllHostZoomLevels(context).isEmpty()) {
+        Context displayContext = context != null ? context : ContextUtils.getApplicationContext();
+        if (DeviceFormFactor.isNonMultiDisplayContextOnTablet(displayContext)
+                && browserContextHandle != null
+                && !HostZoomMap.getAllHostZoomLevels(browserContextHandle).isEmpty()) {
             PageZoomUma.logAppMenuEnabledStateHistogram(
                     PageZoomUma.AccessibilityPageZoomAppMenuEnabledState.USER_HAS_CUSTOM_ZOOM);
             return true;
@@ -421,12 +443,43 @@ public class PageZoomUtils {
      *
      * @param isEnabled Should show the menu item or not.
      */
-    public static void setShouldShowMenuItemForTesting(@Nullable Boolean isEnabled) {
+    public static void setShouldShowMenuItemForTesting(@TriState int isEnabled) {
         sShouldShowMenuItemForTesting = isEnabled;
-        ResettersForTesting.register(() -> sShouldShowMenuItemForTesting = null);
+        ResettersForTesting.register(() -> sShouldShowMenuItemForTesting = TriState.NOT_SET);
     }
 
     public static long getReadableZoomLevel(double zoomFactor) {
         return Math.round(100 * convertZoomFactorToZoomLevel(zoomFactor));
+    }
+
+    /**
+     * Returns true if the zoom level can be decreased from the current zoom factor.
+     *
+     * @param zoomFactor The current zoom factor.
+     * @return boolean
+     */
+    public static boolean canDecreaseZoom(double zoomFactor) {
+        return MathUtils.roundTwoDecimalPlaces(zoomFactor) > AVAILABLE_ZOOM_FACTORS[0];
+    }
+
+    /**
+     * Returns true if the zoom level can be increased from the current zoom factor.
+     *
+     * @param zoomFactor The current zoom factor.
+     * @return boolean
+     */
+    public static boolean canIncreaseZoom(double zoomFactor) {
+        return MathUtils.roundTwoDecimalPlaces(zoomFactor)
+                < AVAILABLE_ZOOM_FACTORS[AVAILABLE_ZOOM_FACTORS.length - 1];
+    }
+
+    /**
+     * Formats the zoom factor as a percentage string (e.g. "100%").
+     *
+     * @param zoomFactor The zoom factor to format.
+     * @return String The formatted percentage string.
+     */
+    public static String formatZoomPercentage(double zoomFactor) {
+        return String.format(Locale.US, "%d%%", getReadableZoomLevel(zoomFactor));
     }
 }

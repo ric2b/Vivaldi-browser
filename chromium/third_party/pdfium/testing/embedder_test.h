@@ -7,15 +7,18 @@
 
 #include <stdint.h>
 
+#include <concepts>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "build/build_config.h"
 #include "core/fxcrt/bytestring.h"
+#include "core/fxcrt/check.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/unowned_ptr.h"
 #include "public/cpp/fpdf_scopers.h"
@@ -26,6 +29,7 @@
 #include "public/fpdfview.h"
 #include "testing/fake_file_access.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "testing/utils/pixel_diff_util.h"
 
 class TestLoader;
 
@@ -92,6 +96,9 @@ class EmbedderTest : public ::testing::Test,
     virtual void DoURIActionWithKeyboardModifier(FPDF_FORMFILLINFO* info,
                                                  FPDF_BYTESTRING uri,
                                                  int modifiers) {}
+
+    // Equivalent to FPDF_FORMFILLINFO::FFI_ExecuteNamedAction().
+    virtual void ExecuteNamedAction(FPDF_BYTESTRING name) {}
   };
 
   class ScopedSavedDoc {
@@ -157,8 +164,18 @@ class EmbedderTest : public ::testing::Test,
   void TearDown() override;
 
   Delegate* GetDelegate() { return delegate_; }
-  void SetDelegate(Delegate* delegate) {
-    delegate_ = delegate ? delegate : default_delegate_.get();
+
+  // Creates and installs a delegate owned by this fixture. The delegate stays
+  // alive until TearDown() closes the document and restores the default
+  // delegate. This method may only be called once per fixture.
+  template <std::derived_from<Delegate> T, typename... Args>
+  T& SetOwnedDelegate(Args&&... args) {
+    CHECK(!owned_delegate_);
+    auto delegate = std::make_unique<T>(std::forward<Args>(args)...);
+    T& result = *delegate;
+    owned_delegate_ = std::move(delegate);
+    delegate_ = owned_delegate_.get();
+    return result;
   }
 
   void SetFormFillInfoVersion(int form_fill_info_version) {
@@ -333,18 +350,12 @@ class EmbedderTest : public ::testing::Test,
   //
   // This is similar to the behavior in testing/tools/pngdiffer.py.
   //
-  // `max_pixel_per_channel_delta` can optionally be set to tolerate minor pixel
-  // discrepancies. The default is exact matching.
+  // `options` can optionally be set to tolerate minor pixel discrepancies.
+  // The default is exact matching.
   static void CompareBitmapWithExpectationSuffix(
       FPDF_BITMAP bitmap,
       std::string_view expectation_png_name,
-      int max_pixel_per_channel_delta = 0);
-
-  // Same as `CompareBitmapWithExpectationSuffix()`, but automatically
-  // applies platform-specific tolerance.
-  static void CompareBitmapWithFuzzyExpectationSuffix(
-      FPDF_BITMAP bitmap,
-      std::string_view expectation_png_name);
+      const DiffOptions& options = kExactDiffOptions);
 
   void ClearString() { data_string_.clear(); }
   const std::string& GetString() const { return data_string_; }
@@ -359,8 +370,6 @@ class EmbedderTest : public ::testing::Test,
   ScopedSavedDoc OpenScopedSavedDocumentWithPassword(
       const ByteString& password);
   ScopedSavedPage LoadScopedSavedPage(int page_index);
-  FPDF_PAGE LoadSavedPage(int page_index);
-  void CloseSavedPage(FPDF_PAGE page);
 
   // See comments for CompareBitmap() and CompareBitmapWithExpectationSuffix()
   // above.
@@ -368,15 +377,12 @@ class EmbedderTest : public ::testing::Test,
                             std::string_view expectation_png_name);
   void VerifySavedRenderingWithExpectationSuffix(
       FPDF_PAGE page,
-      std::string_view expectation_png_name);
-  void VerifySavedRenderingWithFuzzyExpectationSuffix(
-      FPDF_PAGE page,
-      std::string_view expectation_png_name);
+      std::string_view expectation_png_name,
+      const DiffOptions& options = kExactDiffOptions);
   void VerifySavedDocument(std::string_view expectation_png_name);
   void VerifySavedDocumentWithExpectationSuffix(
-      std::string_view expectation_png_name);
-  void VerifySavedDocumentWithFuzzyExpectationSuffix(
-      std::string_view expectation_png_name);
+      std::string_view expectation_png_name,
+      const DiffOptions& options = kExactDiffOptions);
 
   void SetWholeFileAvailable();
 
@@ -415,14 +421,24 @@ class EmbedderTest : public ::testing::Test,
   // in the destructor of the scoped methods.
   void CloseSavedDocument();
 
+  // Helper for loading saved pages. Callers should use the Scoped methods that
+  // manage lifetime automatically.
+  FPDF_PAGE LoadSavedPage(int page_index);
+
+  // Closes a page loaded via LoadSavedPage(). This must only be invoked in
+  // pages loaded by the helper above.
+  void CloseSavedPage(FPDF_PAGE page);
+
   void UnloadPageCommon(FPDF_PAGE page, bool do_events);
   FPDF_PAGE LoadPageCommon(int page_index, bool do_events);
 
   ScopedFPDFBitmap VerifySavedRenderingCommon(FPDF_PAGE page);
   ScopedFPDFBitmap VerifySavedDocumentCommon();
 
+  // Keep `delegate_` after both possible pointees so it is destroyed first.
   std::unique_ptr<Delegate> default_delegate_;
-  Delegate* delegate_;
+  std::unique_ptr<Delegate> owned_delegate_;
+  UnownedPtr<Delegate> delegate_;
 
 #ifdef PDF_ENABLE_XFA
   int form_fill_info_version_ = 2;

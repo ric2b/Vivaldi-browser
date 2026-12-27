@@ -69,6 +69,7 @@ angle_requestable_extensions = [
     "GL_ANGLE_texture_compression_dxt5",
     "GL_ANGLE_texture_multisample",
     "GL_ANGLE_texture_rectangle",
+    "GL_ANGLE_trim_memory",
     "GL_ANGLE_vulkan_image",
     "GL_ANGLE_yuv_internal_format",
     "GL_CHROMIUM_color_buffer_float_rgb",
@@ -259,7 +260,6 @@ angle_es_only_extensions = [
     "GL_CHROMIUM_bind_uniform_location",
     "GL_CHROMIUM_copy_compressed_texture",
     "GL_CHROMIUM_copy_texture",
-    "GL_CHROMIUM_framebuffer_mixed_samples",
 ]
 
 gles_es_only_extensions = [
@@ -296,6 +296,7 @@ gles1_extensions = [
     "GL_OES_point_size_array",
     "GL_OES_point_sprite",
     "GL_OES_query_matrix",
+    "GL_OES_stencil8",
     "GL_OES_texture_cube_map",
     "GL_OES_texture_mirrored_repeat",
 ]

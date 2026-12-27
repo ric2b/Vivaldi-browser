@@ -7,11 +7,12 @@ package org.chromium.chrome.browser.tasks.tab_management;
 import static org.chromium.chrome.browser.tabmodel.TabGroupUtils.createNewGroupForTabs;
 import static org.chromium.chrome.browser.tabmodel.TabGroupUtils.findSingleTabGroupIfPresent;
 
+import android.content.Context;
+
 import org.chromium.base.Token;
 import org.chromium.base.metrics.RecordUserAction;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabGroupUtils.TabGroupCreationCallback;
 import org.chromium.chrome.browser.tabmodel.TabGroupUtils.TabMovedCallback;
@@ -23,9 +24,8 @@ import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.SheetState;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController.StateChangeReason;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetObserver;
-import org.chromium.components.browser_ui.bottomsheet.EmptyBottomSheetObserver;
-import org.chromium.components.tab_group_sync.SavedTabGroup;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
+import org.chromium.components.tab_group_sync.TabGroupUiActionHandler;
 import org.chromium.ui.modelutil.MVCListAdapter;
 import org.chromium.ui.modelutil.MVCListAdapter.ModelList;
 import org.chromium.ui.modelutil.PropertyModel;
@@ -35,13 +35,18 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+// Vivaldi
+import java.util.ArrayList;
+
+import org.vivaldi.browser.tasks.tab_management.PendingLongPressTabHolder;
+
 /**
  * Mediator class for the Tab Group List Bottom Sheet. This mediator contains the logic for bottom
  * sheet user interactions.
  */
 @NullMarked
 public class TabGroupListBottomSheetMediator {
-
+    private final Context mContext;
     private final BottomSheetController mBottomSheetController;
     private final TabGroupListBottomSheetCoordinatorDelegate mDelegate;
     private final ModelList mModelList;
@@ -50,11 +55,12 @@ public class TabGroupListBottomSheetMediator {
     private final TabGroupCreationCallback mTabGroupCreationCallback;
     private final FaviconResolver mFaviconResolver;
     private final @Nullable TabGroupSyncService mTabGroupSyncService;
+    private final @Nullable TabGroupUiActionHandler mTabGroupUiActionHandler;
     private final boolean mShowNewGroup;
     private boolean mCurrentlyShowing;
 
     private final BottomSheetObserver mBottomSheetObserver =
-            new EmptyBottomSheetObserver() {
+            new BottomSheetObserver() {
 
                 @Override
                 public void onSheetClosed(@StateChangeReason int reason) {
@@ -64,6 +70,7 @@ public class TabGroupListBottomSheetMediator {
                     mCurrentlyShowing = false;
                     mBottomSheetController.removeObserver(mBottomSheetObserver);
                     mModelList.clear();
+                    mDelegate.invalidateContentHeight();
                 }
 
                 @Override
@@ -85,32 +92,38 @@ public class TabGroupListBottomSheetMediator {
             };
 
     /**
+     * @param context The {@link Context} to use.
      * @param modelList Side effect is adding items to this list.
      * @param tabModel Used to read current tab groups.
      * @param tabGroupCreationCallback Used to follow up on tab group creation.
      * @param tabMovedCallback Used to follow up on a tab being moved groups or ungrouped.
      * @param faviconResolver Used to fetch favicon images for some tabs.
      * @param tabGroupSyncService Used to fetch synced copy of tab groups.
+     * @param tabGroupUiActionHandler For UI actions on tab groups.
      * @param bottomSheetController Used to interact with the bottom sheet.
      * @param delegate Called on {@link BottomSheetObserver} calls.
      * @param supportsShowNewGroup Whether the 'New Tab Group' row is supported.
      */
     public TabGroupListBottomSheetMediator(
+            Context context,
             ModelList modelList,
             TabModel tabModel,
             TabGroupCreationCallback tabGroupCreationCallback,
             @Nullable TabMovedCallback tabMovedCallback,
             FaviconResolver faviconResolver,
             @Nullable TabGroupSyncService tabGroupSyncService,
+            @Nullable TabGroupUiActionHandler tabGroupUiActionHandler,
             BottomSheetController bottomSheetController,
             TabGroupListBottomSheetCoordinatorDelegate delegate,
             boolean supportsShowNewGroup) {
+        mContext = context;
         mModelList = modelList;
         mTabModel = tabModel;
         mTabGroupCreationCallback = tabGroupCreationCallback;
         mTabMovedCallback = tabMovedCallback;
         mFaviconResolver = faviconResolver;
         mTabGroupSyncService = tabGroupSyncService;
+        mTabGroupUiActionHandler = tabGroupUiActionHandler;
         mBottomSheetController = bottomSheetController;
         mDelegate = delegate;
         mShowNewGroup = supportsShowNewGroup;
@@ -123,6 +136,7 @@ public class TabGroupListBottomSheetMediator {
      * @param tabs The tabs to be added to a tab group.
      */
     void requestShowContent(List<Tab> tabs) {
+        mDelegate.invalidateContentHeight();
         // Populate the list of tabs before sending the show-content request to the delegate.
         // This allows us to know the height of the bottom sheet.
         populateList(tabs);
@@ -152,46 +166,27 @@ public class TabGroupListBottomSheetMediator {
     private void populateList(List<Tab> tabs) {
         mModelList.clear();
         @Nullable Token groupToNotBeIncluded = findSingleTabGroupIfPresent(tabs);
+        // Note(david@vivaldi.com): We always want all groups to be included in case there is a
+        // pending long press tab in the queue.
+        if (PendingLongPressTabHolder.hasPendingTab()) groupToNotBeIncluded = null;
         if (shouldShowNewGroupRow(tabs, groupToNotBeIncluded)) {
             insertNewGroupRow(tabs);
         }
 
-        if (mTabGroupSyncService != null) {
-            populateRegularTabGroups(tabs, groupToNotBeIncluded);
-        } else {
-            populateIncognitoTabGroups(tabs, groupToNotBeIncluded);
-        }
+        populateTabGroups(tabs, groupToNotBeIncluded);
     }
 
-    private void populateIncognitoTabGroups(List<Tab> tabs, @Nullable Token groupToNotBeIncluded) {
-        for (Token groupId : mTabModel.getAllTabGroupIds()) {
-            if (Objects.equals(groupToNotBeIncluded, groupId)) {
+    private void populateTabGroups(List<Tab> tabs, @Nullable Token groupToFilter) {
+        GroupWindowChecker windowChecker =
+                new GroupWindowChecker(mContext, mTabGroupSyncService, mTabModel);
+        List<GroupWindowInfo> sortedTabGroups = windowChecker.getDefaultSortedGroupList();
+
+        for (GroupWindowInfo tabGroup : sortedTabGroups) {
+            if (groupToFilter != null && Objects.equals(groupToFilter, tabGroup.localId)) {
                 continue;
             }
-
-            LocalTabGroupListBottomSheetRowMediator rowMediator =
-                    new LocalTabGroupListBottomSheetRowMediator(
-                            groupId,
-                            mTabModel,
-                            mFaviconResolver,
-                            () -> hide(StateChangeReason.INTERACTION_COMPLETE),
-                            mTabMovedCallback,
-                            tabs);
-            mModelList.add(
-                    new MVCListAdapter.ListItem(RowType.EXISTING_GROUP, rowMediator.getModel()));
-        }
-    }
-
-    private void populateRegularTabGroups(List<Tab> tabs, @Nullable Token groupToFilter) {
-        GroupWindowChecker windowChecker = new GroupWindowChecker(mTabGroupSyncService, mTabModel);
-        List<SavedTabGroup> sortedTabGroups =
-                windowChecker.getSortedGroupList(
-                        this::shouldShowGroupByState,
-                        (a, b) -> Long.compare(b.updateTimeMs, a.updateTimeMs));
-
-        for (SavedTabGroup tabGroup : sortedTabGroups) {
-            if (tabGroup.localId != null
-                    && Objects.equals(groupToFilter, tabGroup.localId.tabGroupId)) {
+            if (!TabGroupUiUtils.isValidDestination(
+                    tabGroup, mTabGroupSyncService, mTabGroupUiActionHandler)) {
                 continue;
             }
 
@@ -201,6 +196,7 @@ public class TabGroupListBottomSheetMediator {
                             mTabModel,
                             mFaviconResolver,
                             mTabGroupSyncService,
+                            mTabGroupUiActionHandler,
                             () -> hide(StateChangeReason.INTERACTION_COMPLETE),
                             mTabMovedCallback,
                             tabs);
@@ -213,8 +209,19 @@ public class TabGroupListBottomSheetMediator {
         Runnable onClickRunnable =
                 () -> {
                     RecordUserAction.record("TabGroupParity.BottomSheetRowSelection.NewGroup");
-                    createNewGroupForTabs(
-                            tabs, mTabModel, mTabMovedCallback, mTabGroupCreationCallback);
+
+                    // Note(david@vivaldic.com): Create and consume the pending tab (if one was
+                    // stashed via PendingTabLoadHolder.set()).
+                    List<Tab> modifiedTabList = new ArrayList<>(tabs);
+                    PendingLongPressTabHolder.consumePendingTab(mTabModel, tab -> {
+                        // Clear the group as we are leaving the origin page behind and create new
+                        // stack with the pending tab and a NTP.
+                        modifiedTabList.clear();
+                        modifiedTabList.add(tab);
+                    });
+
+                    createNewGroupForTabs( // Vivaldi uses the modifiedTabList here.
+                            modifiedTabList, mTabModel, mTabMovedCallback, mTabGroupCreationCallback);
                     hide(BottomSheetController.StateChangeReason.INTERACTION_COMPLETE);
                 };
 
@@ -253,13 +260,5 @@ public class TabGroupListBottomSheetMediator {
                 numGroups == 1 && (isSingleTabToBeMoved || groupToNotBeIncluded != null);
 
         return (numGroups == 0 || singleGroupPredicate || numGroups > 1) && mShowNewGroup;
-    }
-
-    private boolean shouldShowGroupByState(@GroupWindowState int groupWindowState) {
-        if (ChromeFeatureList.sCrossWindowTabGroupOperations.isEnabled()) {
-            return groupWindowState != GroupWindowState.HIDDEN;
-        }
-        return groupWindowState != GroupWindowState.IN_ANOTHER
-                && groupWindowState != GroupWindowState.HIDDEN;
     }
 }

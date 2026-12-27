@@ -109,25 +109,6 @@ std::optional<GraphOptimizationLevel> StringToOrtGraphOptimizationLevel(
   return std::nullopt;
 }
 
-std::optional<uint32_t> GetBatchedMatMulKDimensionLimit(
-    const OrtEpDevice* first_selected_device) {
-  const OrtApi* ort_api = PlatformFunctions::GetInstance()->ort_api();
-
-  std::string_view ep_name = ort_api->EpDevice_EpName(first_selected_device);
-  const auto iter = kKnownEPs.find(ep_name);
-  if (iter == kKnownEPs.end()) {
-    return std::nullopt;
-  }
-
-  OrtHardwareDeviceType hardware_device_type = ort_api->HardwareDevice_Type(
-      ort_api->EpDevice_Device(first_selected_device));
-  if (hardware_device_type != OrtHardwareDeviceType_NPU) {
-    return std::nullopt;
-  }
-
-  return iter->second.workarounds.npu_batched_matmul_k_dimension_limit;
-}
-
 ScopedOrtSessionOptions CreateBaseSessionOptions(
     std::string_view primary_ep_name) {
   const OrtApi* ort_api = PlatformFunctions::GetInstance()->ort_api();
@@ -223,6 +204,45 @@ ScopedOrtSessionOptions CreateBaseSessionOptions(
   return session_options;
 }
 
+// Builds the session options shared by both the GPU-process dispatch session
+// and the Compiler-process compile/warmup sessions.
+ScopedOrtSessionOptions CreateSessionOptionsForTargetDevice(
+    std::string_view ep_name,
+    const OrtEnv* env,
+    const OrtEpDevice* target_ort_device) {
+  const OrtApi* ort_api = PlatformFunctions::GetInstance()->ort_api();
+
+  ScopedOrtSessionOptions session_options = CreateBaseSessionOptions(ep_name);
+
+  // Directly bind the target device to the session options, bypassing the
+  // auto EP selection policy.
+  CHECK_STATUS(ort_api->SessionOptionsAppendExecutionProvider_V2(
+      session_options.get(), const_cast<OrtEnv*>(env), &target_ort_device,
+      /*num_ep_devices=*/1, /*ep_option_keys=*/nullptr,
+      /*ep_option_vals=*/nullptr, /*num_ep_options=*/0));
+
+  // Disable CPU EP fallback to ensure the session will be created on the
+  // expected EP device.
+  CHECK_STATUS(ort_api->AddSessionConfigEntry(
+      session_options.get(), kOrtSessionOptionsDisableCPUEPFallback, "1"));
+
+  // Setting the intra-op thread count to 1 stops ORT from spawning an intra-op
+  // thread pool, which it otherwise creates eagerly per session. The pool is
+  // only used to execute CPU kernels during graph execution, which never
+  // happens here since CPU EP fallback is disabled above.
+  CHECK_STATUS(ort_api->SetIntraOpNumThreads(session_options.get(), 1));
+
+  auto ep_it = kKnownEPs.find(ep_name);
+  if (ep_it != kKnownEPs.end()) {
+    for (const auto& [key, value] : ep_it->second.config_entries) {
+      CHECK_STATUS(ort_api->AddSessionConfigEntry(session_options.get(),
+                                                  key.c_str(), value.c_str()));
+    }
+  }
+
+  return session_options;
+}
+
 }  // namespace
 
 // static
@@ -279,47 +299,12 @@ SessionOptions::Create(mojom::CreateContextOptionsPtr context_options,
 }
 
 // static
-scoped_refptr<SessionOptions> SessionOptions::Create(
+scoped_refptr<SessionOptions> SessionOptions::CreateForDispatch(
     const EpDeviceInfo& target_device,
     scoped_refptr<Environment> env) {
-  // This overload is only used by the compiler process.
   CHECK(base::FeatureList::IsEnabled(mojom::features::kWebNNCompilerProcess));
 
   const OrtApi* ort_api = PlatformFunctions::GetInstance()->ort_api();
-
-  ScopedOrtSessionOptions session_options =
-      CreateBaseSessionOptions(target_device.ep_name);
-
-  // Consume the compiled model with graph optimizations disabled. In the
-  // offline-compile flow the GPU process loads a model that the sandboxed
-  // Compiler process already fully optimized (it runs at ORT_ENABLE_ALL, see
-  // compiler_context_impl_ort.cc), so re-optimizing here would be wasted work.
-  // More importantly, this is a security boundary: the high-privilege GPU
-  // process must not run graph transformation over attacker-influenced input,
-  // so all transformation is confined to the sandboxed Compiler process.
-  //
-  // This overload is also used by the Compiler process (CompileModel) and its
-  // EP warmup, where the level is ignored because
-  // CreateModelCompilationOptionsFromSessionOptions resets it; so setting it
-  // here effectively targets only the GPU-process dispatch session that
-  // consumes a precompiled model via CreateSessionFromArray. It overrides any
-  // --webnn-ort-graph-optimization-level switch applied in the base options,
-  // which is intended: the security boundary is not a debug-tunable knob.
-  CHECK_STATUS(ort_api->SetSessionGraphOptimizationLevel(session_options.get(),
-                                                         ORT_DISABLE_ALL));
-
-  // Disable CPU EP fallback to ensure the session will be created on the
-  // expected EP device.
-  CHECK_STATUS(ort_api->AddSessionConfigEntry(
-      session_options.get(), kOrtSessionOptionsDisableCPUEPFallback, "1"));
-
-  const auto ep_it = kKnownEPs.find(target_device.ep_name);
-  if (ep_it != kKnownEPs.end()) {
-    for (const auto& [key, value] : ep_it->second.config_entries) {
-      CHECK_STATUS(ort_api->AddSessionConfigEntry(session_options.get(),
-                                                  key.c_str(), value.c_str()));
-    }
-  }
 
   // The target device was validated and registered during Environment
   // initialization, so it must be present.
@@ -327,13 +312,68 @@ scoped_refptr<SessionOptions> SessionOptions::Create(
       env->FindRegisteredEpDevice(target_device);
   CHECK(target_ort_device);
 
-  // Directly bind the target device to the session options, bypassing the
-  // auto EP selection policy.
-  CHECK_STATUS(ort_api->SessionOptionsAppendExecutionProvider_V2(
-      session_options.get(), const_cast<OrtEnv*>(env->get()),
-      &target_ort_device,
-      /*num_ep_devices=*/1, /*ep_option_keys=*/nullptr,
-      /*ep_option_vals=*/nullptr, /*num_ep_options=*/0));
+  ScopedOrtSessionOptions session_options = CreateSessionOptionsForTargetDevice(
+      target_device.ep_name, env->get(), target_ort_device);
+
+  // Consume the compiled model with graph optimizations disabled. In the
+  // offline-compile flow the GPU process loads a model that the sandboxed
+  // Compiler process already fully optimized (it runs at ORT_ENABLE_ALL, see
+  // compiler_context_impl_ort.cc), so re-optimizing here would be wasted work.
+  // More importantly, this is a security boundary: the high-privilege GPU
+  // process must not run graph transformation over attacker-influenced input,
+  // so all transformation is confined to the sandboxed Compiler process. This
+  // overrides any --webnn-ort-graph-optimization-level switch applied in the
+  // base options, which is intended: the security boundary is not a
+  // debug-tunable knob.
+  CHECK_STATUS(ort_api->SetSessionGraphOptimizationLevel(session_options.get(),
+                                                         ORT_DISABLE_ALL));
+
+  // Disable model compilation in the GPU process, forcing all compilation on
+  // compiling EPs to only happen in the Compiler process. This way a
+  // compromised Compiler process can't cause the high-privilege GPU process to
+  // run less safe code than intended.
+  CHECK_STATUS(ort_api->AddSessionConfigEntry(
+      session_options.get(), kOrtSessionOptionsDisableModelCompile, "1"));
+
+  // Enforce the model format to be ONNX so ORT-format models are rejected.
+  // Ensure that a compromised Compiler process cannot feed a crafted ORT-format
+  // model buffer to the GPU process.
+  CHECK_STATUS(ort_api->AddSessionConfigEntry(
+      session_options.get(), kOrtSessionOptionsConfigLoadModelFormat, "ONNX"));
+
+  // Disable ahead-of-time function inlining to reduce the attack surface in the
+  // GPU process.
+  CHECK_STATUS(ort_api->AddSessionConfigEntry(
+      session_options.get(),
+      kOrtSessionOptionsDisableAheadOfTimeFunctionInlining, "1"));
+
+  // Block external initializer file reads. The all-zero volume GUID is never
+  // assigned by Windows, so ORT cannot resolve any external data path to a real
+  // file.
+  CHECK_STATUS(ort_api->AddSessionConfigEntry(
+      session_options.get(),
+      kOrtSessionOptionsModelExternalInitializersFileFolderPath,
+      "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\"));
+
+  return base::MakeRefCounted<SessionOptions>(
+      base::PassKey<SessionOptions>(), std::move(session_options),
+      std::move(env), target_ort_device, /*context_options=*/nullptr);
+}
+
+// static
+scoped_refptr<SessionOptions> SessionOptions::CreateForCompilation(
+    const EpDeviceInfo& target_device,
+    scoped_refptr<Environment> env) {
+  CHECK(base::FeatureList::IsEnabled(mojom::features::kWebNNCompilerProcess));
+
+  // The target device was validated and registered during Environment
+  // initialization, so it must be present.
+  const OrtEpDevice* target_ort_device =
+      env->FindRegisteredEpDevice(target_device);
+  CHECK(target_ort_device);
+
+  ScopedOrtSessionOptions session_options = CreateSessionOptionsForTargetDevice(
+      target_device.ep_name, env->get(), target_ort_device);
 
   return base::MakeRefCounted<SessionOptions>(
       base::PassKey<SessionOptions>(), std::move(session_options),
@@ -348,8 +388,6 @@ SessionOptions::SessionOptions(base::PassKey<SessionOptions>,
     : session_options_(std::move(session_options)),
       env_(std::move(env)),
       first_selected_device_(first_selected_device),
-      batched_matmul_k_dimension_limit_(
-          GetBatchedMatMulKDimensionLimit(first_selected_device)),
       context_options_(std::move(context_options)) {
   // Set the EP selection policy delegate if `context_options_` is provided.
   if (context_options_) {

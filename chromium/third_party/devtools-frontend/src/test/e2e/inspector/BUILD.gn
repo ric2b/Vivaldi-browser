@@ -9,8 +9,8 @@ ts_e2e_library("inspector") {
     "drawer.test.ts",
     "plus-button.test.ts",
   ]
-  deps = [
-    "../../shared",
+  ts_deps = [
     "../helpers",
+    "../shared",
   ]
 }

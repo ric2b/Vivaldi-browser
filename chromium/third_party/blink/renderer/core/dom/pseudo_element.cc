@@ -122,7 +122,7 @@ PseudoElement* PseudoElement::Create(Element* parent,
   if (pseudo_id == kPseudoIdInterestButton) {
     CHECK(RuntimeEnabledFeatures::HTMLInterestForInterestButtonPseudoEnabled(
         parent->GetDocument().GetExecutionContext()));
-    if (!parent->InterestForElement()) {
+    if (!parent->InterestForElement(Element::InterestForType::kExplicitOnly)) {
       // The `::interest-button` pseudo-element should only be created for
       // elements with the `interestfor` attribute.
       return nullptr;
@@ -400,8 +400,13 @@ const ComputedStyle* PseudoElement::CustomStyleForLayoutObject(
 bool PseudoElement::IsLayoutSiblingOfOriginatingElement(
     const Element& originating_element,
     PseudoId pseudo_id) {
-  if (originating_element.IsDocumentElement()) {
-    return false;
+  const Element* element = &originating_element;
+  if (const auto* pseudo = DynamicTo<PseudoElement>(element)) {
+    element = pseudo->parentElement();
+  }
+  CHECK(element);
+  if (element->IsDocumentElement()) {
+    return pseudo_id == kPseudoIdSkeleton;
   }
   return pseudo_id == kPseudoIdScrollButtonBlockStart ||
          pseudo_id == kPseudoIdScrollButtonInlineStart ||
@@ -410,7 +415,8 @@ bool PseudoElement::IsLayoutSiblingOfOriginatingElement(
          pseudo_id == kPseudoIdScrollButton ||
          pseudo_id == kPseudoIdScrollMarkerGroup ||
          pseudo_id == kPseudoIdScrollMarkerGroupAfter ||
-         pseudo_id == kPseudoIdScrollMarkerGroupBefore;
+         pseudo_id == kPseudoIdScrollMarkerGroupBefore ||
+         pseudo_id == kPseudoIdInterestButton;
 }
 
 bool PseudoElement::IsLayoutSiblingOfOriginatingElement() const {
@@ -617,6 +623,7 @@ void PseudoElement::AttachLayoutTree(AttachContext& context) {
     }
   }
 
+  DCHECK(CanGenerateContent());
   DCHECK(!style.ContentBehavesAsNormal());
   DCHECK(!style.ContentPreventsBoxGeneration());
 
@@ -698,7 +705,6 @@ bool PseudoElement::CanGenerateContent() const {
     case kPseudoIdScrollButtonInlineStart:
     case kPseudoIdScrollButtonInlineEnd:
     case kPseudoIdScrollButtonBlockEnd:
-    case kPseudoIdOverscrollAreaParent:
       return true;
     default:
       return false;
@@ -843,6 +849,7 @@ bool PseudoElementLayoutObjectIsNeeded(PseudoId pseudo_id,
     case kPseudoIdViewTransitionOld:
     case kPseudoIdColumn:
     case kPseudoIdOverscrollAreaParent:
+    case kPseudoIdSkeleton:
       return true;
     case kPseudoIdCheckMark:
     case kPseudoIdBefore:

@@ -29,15 +29,12 @@
 <translation id="1588870296199743671">Abrir ligazón con…</translation>
 <translation id="159359590073980872">Caché da imaxe</translation>
 <translation id="1601560923496285236">Aplicar</translation>
-<translation id="1603914832182249871">(Privada)</translation>
 <translation id="1627276047960621195">Descritores do ficheiro</translation>
 <translation id="1682548588986054654">Nova xanela de incógnito</translation>
 <translation id="1708338024780164500">(Inactivo)</translation>
-<translation id="1723824996674794290">&amp;Nova xanela</translation>
 <translation id="1729533290416704613">Tamén controla a páxina que se amosa ao buscar desde Omnibox.</translation>
 <translation id="174123615272205933">Personalizar</translation>
 <translation id="1744108098763830590">páxina en segundo plano</translation>
-<translation id="176587472219019965">&amp;Nova xanela</translation>
 <translation id="1769104665586091481">Abrir ligazón nunha nova &amp;xanela</translation>
 <translation id="1779468444204342338">Mínimo</translation>
 <translation id="1815083418640426271">Pegar como texto sen formato</translation>
@@ -66,7 +63,6 @@
 <translation id="2318143611928805047">Tamaño da páxina</translation>
 <translation id="2322193970951063277">Cabeceiras e rodapé</translation>
 <translation id="2326931316514688470">&amp;Recargar o aplicativo</translation>
-<translation id="2327492829706409234">Activar aplicativo</translation>
 <translation id="2348176352564285430">Aplicativo: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Selecciona o directorio da extensión.</translation>
 <translation id="2379281330731083556">Imprimir usando ao diálogo do sistema... <ph name="SHORTCUT_KEY" /></translation>
@@ -81,10 +77,8 @@
 <translation id="2550212893339833758">Memoria trasladada ao espazo de intercambio</translation>
 <translation id="2553440850688409052">Agochar este complemento</translation>
 <translation id="26224892172169984">Non permitir aos sitios procesar protocolos</translation>
-<translation id="2678063897982469759">Activar de novo</translation>
 <translation id="2721037002783622288">&amp;Buscar <ph name="SEARCH_ENGINE" /> por imaxe</translation>
 <translation id="2785873697295365461">Descritores do ficheiro</translation>
-<translation id="2850541429955027218">Engadir tema</translation>
 <translation id="2881076733170862447">Cando premas na extensión</translation>
 <translation id="2889064240420137087">Abrir ligazón con…</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> non se puido conectar coa impresora. Comproba que a impresora está enchufada e inténtao de novo.</translation>
@@ -109,7 +103,6 @@
 <translation id="3241680850019875542">Selecciona o cartafol raíz das extensións a empaquetar. Para actualizar unha extensión, selecciona tamén o ficheiro de chave privada para volver empregar.</translation>
 <translation id="3275778913554317645">Abrir como unha xanela</translation>
 <translation id="3280237271814976245">G&amp;ardar como...</translation>
-<translation id="3285322247471302225">Nova &amp;lapela</translation>
 <translation id="329838636886466101">Reparar</translation>
 <translation id="33022249435934718">GDI administra</translation>
 <translation id="3303818374450886607">Copias</translation>
@@ -138,10 +131,7 @@
 <translation id="3838085852053358637">Fallou ao cargar a extensión</translation>
 <translation id="383891835335927981">Ningún sitio foi ampliado ou reducido</translation>
 <translation id="385051799172605136">Volver</translation>
-<translation id="3905761538810670789">Reparar aplicativo</translation>
-<translation id="3908501907586732282">Activar extensión</translation>
 <translation id="3909701002594999354">Amosar todos os &amp;controis</translation>
-<translation id="3927932062596804919">Denegar</translation>
 <translation id="3936390757709632190">Abrir &amp;o audio nunha nova lapela</translation>
 <translation id="3948116654032448504">&amp;Buscar imaxe en <ph name="SEARCH_ENGINE" /></translation>
 <translation id="3979395879372752341">Nova extensión engadida (<ph name="EXTENSION_NAME" />)</translation>
@@ -157,7 +147,6 @@
 <translation id="4109898769411476438">Pechar navegador antes de importar</translation>
 <translation id="4131410914670010031">Negro e branco</translation>
 <translation id="4165986682804962316">Configuración do sitio</translation>
-<translation id="4200983522494130825">Nova &amp;lapela</translation>
 <translation id="4225397296022057997">En todos os sitios</translation>
 <translation id="4256316378292851214">Gar&amp;dar vídeo como…</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />KB (<ph name="NUM_KILOBYTES_LIVE" />KB activos)</translation>
@@ -188,7 +177,6 @@
 <translation id="4988526792673242964">Páxinas</translation>
 <translation id="49896407730300355">Xirar á &amp;esquerda</translation>
 <translation id="4989966318180235467">Inspeccionar páxina do &amp;fondo</translation>
-<translation id="5027562294707732951">Engadir extensión</translation>
 <translation id="5039804452771397117">Permitir</translation>
 <translation id="5057110919553308744">Cando premas a extensión</translation>
 <translation id="5059526285558225588">Escoller o que se compartirá</translation>
@@ -211,7 +199,6 @@
 <translation id="5425042808445046667">Continuar descargando</translation>
 <translation id="5427459444770871191">Xirar á &amp;dereita</translation>
 <translation id="5431318178759467895">Cor</translation>
-<translation id="5485102783864353244">Engadir aplicativo</translation>
 <translation id="5486561344817861625">Simular reinicio do navegador</translation>
 <translation id="5509693895992845810">Gardar &amp;como…</translation>
 <translation id="5542132724887566711">Perfil</translation>
@@ -275,7 +262,6 @@
 <translation id="6900284862687837908">Aplicativo de fondo:<ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">Seleccionar</translation>
 <translation id="6955446738988643816">Inspeccionar xanela emerxente</translation>
-<translation id="6970856801391541997">Imprimir páxinas específicas</translation>
 <translation id="6991665348624301627">Seleccionar un destino</translation>
 <translation id="7005848115657603926">Intervalo de páxinas inválido, usa <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marxe inferior</translation>
@@ -367,7 +353,6 @@ Garda o teu ficheiro de clave nun lugar seguro. Necesitaralo para crear versión
 <translation id="916607977885256133">Imaxe sobre imaxe</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" engadido</translation>
 <translation id="9218430445555521422">Establecer como predeterminado</translation>
-<translation id="93766956588638423">Reparar extensión</translation>
 <translation id="961012016278832836">Legado de Microsoft Edge</translation>
 <translation id="998747458861718449">I&amp;nspeccionar</translation>
 </translationbundle>

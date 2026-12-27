@@ -75,6 +75,7 @@ if (is_win || is_mac || is_linux) {
     ]
     outputs = [ _trimmed_license_path ]
   }
+
   action("generate_updater_license") {
     script = "//tools/licenses/licenses.py"
     _license_path = "$target_gen_dir/UNTRIMMED_LICENSE.$updater_product_full_name_dashed_lowercase"
@@ -591,7 +592,12 @@ if (is_win || is_mac || is_linux) {
       "tag_internal.h",
     ]
 
-    deps = [ "//base" ]
+    deps = [
+      "//base",
+      "//crypto",
+      "//services/data_decoder/public/cpp",
+      "//third_party/zlib",
+    ]
   }
 
   source_set("public_util") {
@@ -817,6 +823,7 @@ if (is_win || is_mac || is_linux) {
       _enterprise_companion_app_name =
           "${enterprise_companion_product_full_name}.app"
       _source_bundle_path = "$root_build_dir/EnterpriseCompanionTestApp/${_enterprise_companion_app_name}"
+
       copy("enterprise_companion_test_crx_exe") {
         sources = [ "${_source_bundle_path}/Contents/MacOS/${enterprise_companion_product_full_name}" ]
         outputs = [ "$target_gen_dir/enterprise_companion_test_crx_contents/${_enterprise_companion_app_name}/Contents/MacOS/{{source_file_part}}" ]
@@ -824,6 +831,7 @@ if (is_win || is_mac || is_linux) {
           "//chrome/enterprise_companion/mac:enterprise_companion_bundle_test",
         ]
       }
+
       copy("enterprise_companion_test_crx_pkginfo") {
         sources = [ "${_source_bundle_path}/Contents/PkgInfo" ]
         outputs = [ "$target_gen_dir/enterprise_companion_test_crx_contents/${_enterprise_companion_app_name}/Contents/{{source_file_part}}" ]
@@ -831,6 +839,7 @@ if (is_win || is_mac || is_linux) {
           "//chrome/enterprise_companion/mac:enterprise_companion_bundle_test",
         ]
       }
+
       copy("enterprise_companion_test_crx_plist") {
         sources = [ "${_source_bundle_path}/Contents/Info.plist" ]
         outputs = [ "$target_gen_dir/enterprise_companion_test_crx_contents/${_enterprise_companion_app_name}/Contents/{{source_file_part}}" ]
@@ -988,6 +997,7 @@ if (is_win || is_mac || is_linux) {
       "//components/policy/proto",
       "//components/prefs:test_support",
       "//components/update_client",
+      "//mojo/public/cpp/platform",
       "//net:test_support",
       "//testing/gmock",
       "//testing/gtest",
@@ -1036,6 +1046,8 @@ if (is_win || is_mac || is_linux) {
         "app/server/win/com_classes_legacy_unittest.cc",
         "app/server/win/com_classes_util_unittest.cc",
         "auto_run_on_os_upgrade_task_unittest.cc",
+        "ipc/ipc_security_win_unittest.cc",
+        "ipc/update_service_dialer_win_unittest.cc",
         "policy/win/group_policy_manager_unittest.cc",
         "test/integration_tests_win.cc",
         "test/integration_tests_win.h",
@@ -1056,7 +1068,11 @@ if (is_win || is_mac || is_linux) {
         "win/setup/setup_util_unittest.cc",
         "win/task_scheduler_unittest.cc",
         "win/ui/l10n_util_unittest.cc",
+        "win/ui/owner_draw_controls_test_api.h",
+        "win/ui/owner_draw_controls_unittest.cc",
         "win/ui/progress_wnd_unittest.cc",
+        "win/ui/ui_test_util.h",
+        "win/ui/ui_util_unittest.cc",
         "win/updater_tests.rc",
         "win/user_info_unittest.cc",
       ]
@@ -1081,6 +1097,8 @@ if (is_win || is_mac || is_linux) {
         "win/test:test_executables",
         "win/test:test_strings",
         "win/ui/resources",
+        "//components/named_mojo_ipc_server",
+        "//mojo/public/cpp/system",
       ]
 
       data_deps += [

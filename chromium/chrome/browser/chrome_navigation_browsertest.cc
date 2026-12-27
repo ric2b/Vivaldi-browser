@@ -21,12 +21,13 @@
 #include "chrome/browser/extensions/scoped_test_mv2_enabler.h"
 #include "chrome/browser/login_detection/login_detection_util.h"
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu_browsertest_util.h"
 #include "chrome/browser/renderer_context_menu/render_view_context_menu_test_util.h"
 #include "chrome/browser/tab_contents/navigation_metrics_recorder.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_view.h"
 #include "chrome/browser/ui/sad_tab_helper.h"
@@ -36,13 +37,14 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/profile_destruction_waiter.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "components/site_isolation/features.h"
 #include "components/site_isolation/pref_names.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/ukm/test_ukm_recorder.h"
 #include "components/url_formatter/url_formatter.h"
 #include "components/variations/active_field_trials.h"
@@ -51,6 +53,7 @@
 #include "content/public/browser/child_process_security_policy.h"
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/download_manager_delegate.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
@@ -61,6 +64,7 @@
 #include "content/public/browser/security_principal.h"
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
@@ -68,7 +72,6 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/download_test_observer.h"
-#include "content/public/test/fenced_frame_test_util.h"
 #include "content/public/test/navigation_handle_observer.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/url_loader_interceptor.h"
@@ -87,6 +90,8 @@
 #include "third_party/blink/public/common/page_state/page_state.h"
 #include "third_party/blink/public/mojom/context_menu/context_menu.mojom.h"
 #include "third_party/blink/public/mojom/use_counter/metrics/web_feature.mojom-shared.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 using ::testing::IsEmpty;
 using ::testing::UnorderedElementsAre;
@@ -2008,8 +2013,9 @@ IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
       browser()->GetProfile()->GetDownloadManager();
   manager->GetAllDownloads(&download_items);
   for (download::DownloadItem* item : download_items) {
-    if (!item->IsDone())
+    if (!item->IsDone()) {
       item->Cancel(true);
+    }
   }
 }
 
@@ -2135,7 +2141,7 @@ IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
 // https://crbug.com/40274462.
 IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
                        NavigationCanceledOnProfileShutdown) {
-  Browser* incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
   Profile* incognito_profile =
       browser()->GetProfile()->GetPrimaryOTRProfile(/*create_if_needed=*/false);
   ASSERT_TRUE(incognito_profile);
@@ -2189,11 +2195,13 @@ IN_PROC_BROWSER_TEST_F(ChromeNavigationBrowserTest,
 void ChromeNavigationBrowserTest::
     ExpectHideAndRestoreSadTabWhenNavigationCancels(bool cross_site) {
   // This test only applies when this policy is in place.
-  if (!content::ShouldSkipEarlyCommitPendingForCrashedFrame())
+  if (!content::ShouldSkipEarlyCommitPendingForCrashedFrame()) {
     return;
+  }
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  SadTabHelper* sad_tab_helper = SadTabHelper::FromWebContents(contents);
+  SadTabHelper* sad_tab_helper =
+      SadTabHelper::From(tabs::TabInterface::GetFromContents(contents));
 
   GURL url_start(embedded_test_server()->GetURL("a.com", "/title1.html"));
   GURL url_hung =
@@ -2258,7 +2266,8 @@ void ChromeNavigationBrowserTest::ExpectHideSadTabWhenNavigationCompletes(
     bool cross_site) {
   content::WebContents* contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  SadTabHelper* sad_tab_helper = SadTabHelper::FromWebContents(contents);
+  SadTabHelper* sad_tab_helper =
+      SadTabHelper::From(tabs::TabInterface::GetFromContents(contents));
 
   GURL url_start(embedded_test_server()->GetURL("a.com", "/title1.html"));
   GURL url_succeed = embedded_test_server()->GetURL(
@@ -2571,8 +2580,9 @@ class SiteIsolationForPasswordSitesBrowserTest
     auto& list =
         prefs->GetList(site_isolation::prefs::kUserTriggeredIsolatedOrigins);
     std::vector<std::string> sites;
-    for (const base::Value& value : list)
+    for (const base::Value& value : list) {
       sites.push_back(value.GetString());
+    }
     return sites;
   }
 
@@ -2605,8 +2615,9 @@ class SiteIsolationForPasswordSitesBrowserTest
 IN_PROC_BROWSER_TEST_F(SiteIsolationForPasswordSitesBrowserTest,
                        SiteIsIsolatedAfterEnteringPassword) {
   // This test requires dynamic isolated origins to be enabled.
-  if (!content::SiteIsolationPolicy::AreDynamicIsolatedOriginsEnabled())
+  if (!content::SiteIsolationPolicy::AreDynamicIsolatedOriginsEnabled()) {
     return;
+  }
 
   GURL url(embedded_https_test_server().GetURL("sub.foo.com",
                                                "/password/password_form.html"));
@@ -2760,10 +2771,10 @@ IN_PROC_BROWSER_TEST_F(SiteIsolationForPasswordSitesBrowserTest,
   // TODO(alexmos): This might change in the future if we decide to inherit
   // main profile's isolated origins in incognito. See
   // https://crbug.com/40602510.
-  Browser* incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
   ASSERT_TRUE(ui_test_utils::NavigateToURL(incognito, saved_url));
   content::WebContents* contents =
-      incognito->tab_strip_model()->GetActiveWebContents();
+      incognito->GetTabStripModel()->GetActiveWebContents();
   EXPECT_FALSE(contents->GetPrimaryMainFrame()
                    ->GetSiteInstance()
                    ->RequiresDedicatedProcess());
@@ -3038,8 +3049,9 @@ class SiteIsolationForCOOPBrowserTest : public ChromeNavigationBrowserTest {
     auto& dict =
         prefs->GetDict(site_isolation::prefs::kWebTriggeredIsolatedOrigins);
     std::vector<std::string> sites;
-    for (auto site_time_pair : dict)
+    for (auto site_time_pair : dict) {
       sites.push_back(site_time_pair.first);
+    }
     return sites;
   }
 
@@ -3116,14 +3128,14 @@ IN_PROC_BROWSER_TEST_F(SiteIsolationForCOOPBrowserTest, PersistAcrossRestarts) {
 // Check that COOP sites are not persisted in Incognito; the isolation should
 // only persist for the duration of the Incognito session.
 IN_PROC_BROWSER_TEST_F(SiteIsolationForCOOPBrowserTest, Incognito) {
-  Browser* incognito = CreateIncognitoBrowser();
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
 
   GURL coop_url = https_server()->GetURL(
       "foo.com", "/set-header?Cross-Origin-Opener-Policy: same-origin");
 
   ASSERT_TRUE(ui_test_utils::NavigateToURL(incognito, coop_url));
   content::WebContents* contents =
-      incognito->tab_strip_model()->GetActiveWebContents();
+      incognito->GetTabStripModel()->GetActiveWebContents();
   // Simulate user activation to isolate foo.com for the rest of the incognito
   // session.
   EXPECT_TRUE(ExecJs(contents, "// no-op"));
@@ -3204,33 +3216,6 @@ IN_PROC_BROWSER_TEST_F(SiteIsolationForCOOPBrowserTest,
               UnorderedElementsAre("https://coop1.com", "https://coop3.com",
                                    "https://coop4.com"));
 }
-
-class FencedFrameNavigationBrowserTest : public ChromeNavigationBrowserTest {
- public:
-  void SetUpOnMainThread() override {
-    ChromeNavigationBrowserTest::SetUpOnMainThread();
-
-    // Add content/test/data for cross_site_iframe_factory.html.
-    embedded_https_test_server().ServeFilesFromSourceDirectory(
-        "content/test/data");
-    embedded_https_test_server().SetSSLConfig(
-        net::EmbeddedTestServer::CERT_TEST_NAMES);
-  }
-
-  content::RenderFrameHost* primary_main_frame_host() {
-    return browser()
-        ->tab_strip_model()
-        ->GetActiveWebContents()
-        ->GetPrimaryMainFrame();
-  }
-
-  content::test::FencedFrameTestHelper& fenced_frame_test_helper() {
-    return fenced_frame_test_helper_;
-  }
-
- private:
-  content::test::FencedFrameTestHelper fenced_frame_test_helper_;
-};
 
 // This is a regression test for crbug.com/456473704. It tests that navigating
 // to a top-level data URL that inherits DocumentIsolationPolicy from the

@@ -15,8 +15,8 @@
 #include "components/safe_browsing/content/browser/safe_browsing_blocking_page.h"
 #include "components/safe_browsing/content/browser/safe_browsing_blocking_page_factory.h"
 #include "components/safe_browsing/content/browser/safe_browsing_controller_client.h"
+#include "components/safe_browsing/core/browser/db/sb_protocol_manager_util.h"
 #include "components/safe_browsing/core/browser/db/util.h"
-#include "components/safe_browsing/core/browser/db/v4_protocol_manager_util.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/security_interstitials/content/security_interstitial_controller_client.h"
 #include "components/security_interstitials/content/settings_page_helper.h"
@@ -96,7 +96,8 @@ class TestSafeBrowsingBlockingPage : public SafeBrowsingBlockingPage {
   TestSafeBrowsingBlockingPage(BaseUIManager* manager,
                                content::WebContents* web_contents,
                                const GURL& main_frame_url,
-                               const UnsafeResourceList& unsafe_resources)
+                               const UnsafeResourceList& unsafe_resources,
+                               bool is_proceed_anyway_disabled = false)
       : SafeBrowsingBlockingPage(
             manager,
             web_contents,
@@ -117,14 +118,14 @@ class TestSafeBrowsingBlockingPage : public SafeBrowsingBlockingPage {
             BaseSafeBrowsingErrorUI::SBErrorDisplayOptions(
                 BaseBlockingPage::IsMainPageResourceLoadPending(
                     unsafe_resources),
-                false,                 // is_extended_reporting_opt_in_allowed
-                false,                 // is_off_the_record
-                false,                 // is_extended_reporting_enabled
-                false,                 // is_extended_reporting_policy_managed
-                false,                 // is_enhanced_protection_enabled
-                false,                 // is_proceed_anyway_disabled
-                false,                 // should_open_links_in_new_tab
-                true,                  // always_show_back_to_safety
+                false,  // is_extended_reporting_opt_in_allowed
+                false,  // is_off_the_record
+                false,  // is_extended_reporting_enabled
+                false,  // is_extended_reporting_policy_managed
+                false,  // is_enhanced_protection_enabled
+                is_proceed_anyway_disabled,  // is_proceed_anyway_disabled
+                false,                       // should_open_links_in_new_tab
+                true,                        // always_show_back_to_safety
                 false,                 // is_enhanced_protection_message_enabled
                 false,                 // is_safe_browsing_managed
                 "cpn_safe_browsing"),  // help_center_article_link
@@ -132,7 +133,7 @@ class TestSafeBrowsingBlockingPage : public SafeBrowsingBlockingPage {
             /*navigation_observer_manager=*/nullptr,
             /*metrics_collector=*/nullptr,
             /*trigger_manager=*/nullptr,
-            /*is_proceed_anyway_disabled=*/false,
+            is_proceed_anyway_disabled,
             /*is_safe_browsing_surveys_enabled=*/true,
             /*trust_safety_sentiment_service_trigger=*/base::NullCallback(),
             /*ignore_auto_revocation_notifications_trigger=*/
@@ -165,7 +166,7 @@ class TestSafeBrowsingBlockingPageFactory
       const GURL& main_frame_url,
       const SafeBrowsingBlockingPage::UnsafeResourceList& unsafe_resources)
       override {
-    NOTREACHED();
+    return nullptr;
   }
 
   security_interstitials::SecurityInterstitialPage* CreateEnterpriseBlockPage(
@@ -174,13 +175,20 @@ class TestSafeBrowsingBlockingPageFactory
       const GURL& main_frame_url,
       const SafeBrowsingBlockingPage::UnsafeResourceList& unsafe_resources)
       override {
-    NOTREACHED();
+    return nullptr;
   }
 };
 
 class TestSafeBrowsingUIManagerDelegate
     : public SafeBrowsingUIManager::Delegate {
  public:
+  struct UrlFilteringEventParams {
+    GURL page_url;
+    std::string threat_type;
+    safe_browsing::RTLookupResponse rt_lookup_response;
+    bool is_bypassing_interstitial = false;
+  };
+
   TestSafeBrowsingUIManagerDelegate() {
     safe_browsing::RegisterProfilePrefs(pref_service_.registry());
   }
@@ -203,7 +211,11 @@ class TestSafeBrowsingUIManagerDelegate
       content::WebContents* web_contents,
       const GURL& page_url,
       const std::string& threat_type,
-      safe_browsing::RTLookupResponse rt_lookup_response) override {}
+      safe_browsing::RTLookupResponse rt_lookup_response,
+      bool is_bypassing_interstitial) override {
+    url_filtering_event_params_.push_back(
+        {page_url, threat_type, rt_lookup_response, is_bypassing_interstitial});
+  }
   prerender::NoStatePrefetchContents* GetNoStatePrefetchContentsIfExists(
       content::WebContents* web_contents) override {
     return nullptr;
@@ -228,9 +240,15 @@ class TestSafeBrowsingUIManagerDelegate
     is_hosting_extension_ = is_hosting_extension;
   }
 
+  const std::vector<UrlFilteringEventParams>& url_filtering_event_params()
+      const {
+    return url_filtering_event_params_;
+  }
+
  private:
   bool is_hosting_extension_ = false;
   TestingPrefServiceSimple pref_service_;
+  std::vector<UrlFilteringEventParams> url_filtering_event_params_;
 };
 
 class SafeBrowsingUIManagerTest : public content::RenderViewHostTestHarness {
@@ -822,6 +840,79 @@ TEST_F(SafeBrowsingUIManagerTest, RemoveAllowlistUrlSetThreatType_NonPending) {
   EXPECT_FALSE(ui_manager()->IsUrlAllowlistedOrPendingForWebContents(
       url, /*entry=*/nullptr, web_contents(), /*allowlist_only=*/true,
       &threat_type));
+}
+
+TEST_F(SafeBrowsingUIManagerTest,
+       ProceedAnywayDisabled_CommandReceivedDoesNotAllowlist) {
+  security_interstitials::UnsafeResource resource =
+      MakeUnsafeResourceAndStartNavigation(kBadURL);
+  resource.threat_source = ThreatSource::LOCAL_PVER4;
+  std::vector<security_interstitials::UnsafeResource> resources = {resource};
+  TestSafeBrowsingBlockingPage blocking_page(
+      ui_manager(), web_contents(), GURL(kBadURL), resources,
+      /*is_proceed_anyway_disabled=*/true);
+
+  // 1. Verify frontend string population: disableKeyboardOverride must be true.
+  base::DictValue load_time_data;
+  blocking_page.sb_error_ui()->PopulateStringsForHtml(load_time_data);
+  std::optional<bool> disable_keyboard =
+      load_time_data.FindBool("disableKeyboardOverride");
+  ASSERT_TRUE(disable_keyboard.has_value());
+  EXPECT_TRUE(disable_keyboard.value());
+
+  // 2. Verify backend command handling: CMD_PROCEED (1) must not allowlist URL.
+  blocking_page.CommandReceived("1");
+  EXPECT_FALSE(IsAllowlisted(resource));
+}
+
+// Tests that is_bypassing_interstitial is threaded correctly to the delegate
+// for each of the 3 URL filtering interstitial extension event call sites:
+// 1. OnBlockingPageDone after warning bypass (is_bypassing_interstitial=true)
+// 2. CreateBlockingPage for warning seen (is_bypassing_interstitial=false)
+// 3. CreateBlockingPage for block seen (is_bypassing_interstitial=false)
+TEST_F(SafeBrowsingUIManagerTest,
+       UrlFilteringInterstitialEventBypassingInterstitial) {
+  // Case 1: OnBlockingPageDone with MANAGED_POLICY_WARN and proceed=true ->
+  // ENTERPRISE_WARNED_BYPASS with is_bypassing_interstitial=true.
+  StartNavigation(kBadURL);
+  security_interstitials::UnsafeResource warn_resource =
+      MakeUnsafeResource(kBadURL, SBThreatType::SB_THREAT_TYPE_MANAGED_POLICY_WARN);
+  SimulateBlockingPageDone({warn_resource}, /*proceed=*/true);
+
+  ASSERT_EQ(1u, ui_manager_delegate()->url_filtering_event_params().size());
+  EXPECT_EQ("ENTERPRISE_WARNED_BYPASS",
+            ui_manager_delegate()->url_filtering_event_params()[0].threat_type);
+  EXPECT_TRUE(ui_manager_delegate()
+                  ->url_filtering_event_params()[0]
+                  .is_bypassing_interstitial);
+
+  // Case 2: CreateBlockingPage with MANAGED_POLICY_WARN ->
+  // ENTERPRISE_WARNED_SEEN with is_bypassing_interstitial=false.
+  ui_manager()->CreateBlockingPage(
+      web_contents(), GURL(kBadURL), warn_resource,
+      /*forward_extension_event=*/true,
+      /*blocked_page_shown_timestamp=*/std::nullopt);
+  ASSERT_EQ(2u, ui_manager_delegate()->url_filtering_event_params().size());
+  EXPECT_EQ("ENTERPRISE_WARNED_SEEN",
+            ui_manager_delegate()->url_filtering_event_params()[1].threat_type);
+  EXPECT_FALSE(ui_manager_delegate()
+                   ->url_filtering_event_params()[1]
+                   .is_bypassing_interstitial);
+
+  // Case 3: CreateBlockingPage with MANAGED_POLICY_BLOCK ->
+  // ENTERPRISE_BLOCKED_SEEN with is_bypassing_interstitial=false.
+  security_interstitials::UnsafeResource block_resource =
+      MakeUnsafeResource(kBadURL, SBThreatType::SB_THREAT_TYPE_MANAGED_POLICY_BLOCK);
+  ui_manager()->CreateBlockingPage(
+      web_contents(), GURL(kBadURL), block_resource,
+      /*forward_extension_event=*/true,
+      /*blocked_page_shown_timestamp=*/std::nullopt);
+  ASSERT_EQ(3u, ui_manager_delegate()->url_filtering_event_params().size());
+  EXPECT_EQ("ENTERPRISE_BLOCKED_SEEN",
+            ui_manager_delegate()->url_filtering_event_params()[2].threat_type);
+  EXPECT_FALSE(ui_manager_delegate()
+                   ->url_filtering_event_params()[2]
+                   .is_bypassing_interstitial);
 }
 
 }  // namespace safe_browsing

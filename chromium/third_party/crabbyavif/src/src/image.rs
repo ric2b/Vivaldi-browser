@@ -66,35 +66,45 @@ pub enum YuvRange {
 
 #[derive(Default)]
 pub struct Image {
+    // Image dimensions in pixels.
     pub width: u32,
     pub height: u32,
+    // Bit depth of the image per channel (8, 10, 12, 16, or 32).
     pub depth: u8,
 
+    // Format of the luma and chroma planes.
     pub yuv_format: PixelFormat,
     pub yuv_range: YuvRange,
     pub chroma_sample_position: ChromaSamplePosition,
 
+    // Presence and format of the alpha plane.
     pub alpha_present: bool,
     pub alpha_premultiplied: bool,
 
+    // Number of bytes per row for each plane.
     pub row_bytes: [u32; MAX_PLANE_COUNT],
 
+    // Luma, chroma, and alpha planes.
     pub planes: [Option<Pixels>; MAX_PLANE_COUNT],
 
+    // CICP triplet.
     pub color_primaries: ColorPrimaries,
     pub transfer_characteristics: TransferCharacteristics,
     pub matrix_coefficients: MatrixCoefficients,
 
+    // Render-related metadata.
     pub clli: Option<ContentLightLevelInformation>,
     pub pasp: Option<PixelAspectRatio>,
     pub clap: Option<CleanAperture>,
     pub irot_angle: Option<u8>,
     pub imir_axis: Option<u8>,
 
+    // Sequences of metadata bytes.
     pub exif: Vec<u8>,
     pub icc: Vec<u8>,
     pub xmp: Vec<u8>,
 
+    // These fields are only filled by the decoder and are ignored by the encoder.
     pub image_sequence_track_present: bool,
     pub progressive_state: ProgressiveState,
 }
@@ -114,16 +124,16 @@ impl Image {
             // Fields requiring dynamic allocation.
             row_bytes: [0; MAX_PLANE_COUNT],
             planes: [const { None }; MAX_PLANE_COUNT],
-            exif: vec![],
-            icc: vec![],
-            xmp: vec![],
+            exif: Vec::new(),
+            icc: Vec::new(),
+            xmp: Vec::new(),
 
             // All other field values can be copied.
             ..*self
         }
     }
 
-    pub(crate) fn try_deep_clone(&self) -> AvifResult<Self> {
+    pub fn try_deep_clone(&self) -> AvifResult<Self> {
         let mut image = self.shallow_clone();
         for plane in ALL_PLANES.iter().filter(|p| self.has_plane(**p)) {
             // Allocate and copy row by row to avoid carrying large row padding
@@ -141,12 +151,9 @@ impl Image {
                 }
             }
         }
-        image.exif = self
-            .exif
-            .try_clone()
-            .map_err(AvifError::map_out_of_memory)?;
-        image.icc = self.icc.try_clone().map_err(AvifError::map_out_of_memory)?;
-        image.xmp = self.xmp.try_clone().map_err(AvifError::map_out_of_memory)?;
+        image.exif = self.exif.try_clone()?;
+        image.icc = self.icc.try_clone()?;
+        image.xmp = self.xmp.try_clone()?;
         Ok(image)
     }
 
@@ -388,13 +395,13 @@ impl Image {
 
     #[cfg(any(feature = "libyuv", feature = "jpegxl"))]
     pub(crate) fn plane_row_bytes(&self) -> AvifResult<[i32; 4]> {
-        Ok(ALL_PLANES.map(|x| {
-            if self.has_plane(x) {
-                i32_from_u32(self.plane_data(x).unwrap().row_bytes).unwrap()
-            } else {
-                0
+        let mut row_bytes = [0i32; 4];
+        for plane in ALL_PLANES {
+            if self.has_plane(plane) {
+                row_bytes[plane.as_usize()] = i32_from_u32(self.row_bytes[plane.as_usize()])?;
             }
-        }))
+        }
+        Ok(row_bytes)
     }
 
     #[cfg(any(feature = "dav1d", feature = "avm"))]
@@ -475,19 +482,31 @@ impl Image {
                 for y in 0..src_plane.height {
                     let src_row = image.row(plane, y)?;
                     let dst_row = self.row_mut(plane, y)?;
-                    let dst_slice = &mut dst_row[0..src_row.len()];
+                    let src_len = src_row.len();
+                    let dst_slice = dst_row
+                        .get_mut(0..src_len)
+                        .ok_or(AvifError::UnknownError("".into()))?;
                     dst_slice.copy_from_slice(src_row);
-                    let dst_slice = &mut dst_row[src_row.len()..];
-                    dst_slice.fill(*src_row.last().unwrap());
+                    let last_pixel = *src_row.last().ok_or(AvifError::UnknownError("".into()))?;
+                    let dst_slice = dst_row
+                        .get_mut(src_len..)
+                        .ok_or(AvifError::UnknownError("".into()))?;
+                    dst_slice.fill(last_pixel);
                 }
             } else {
                 for y in 0..src_plane.height {
                     let src_row = image.row16(plane, y)?;
                     let dst_row = self.row16_mut(plane, y)?;
-                    let dst_slice = &mut dst_row[0..src_row.len()];
+                    let src_len = src_row.len();
+                    let dst_slice = dst_row
+                        .get_mut(0..src_len)
+                        .ok_or(AvifError::UnknownError("".into()))?;
                     dst_slice.copy_from_slice(src_row);
-                    let dst_slice = &mut dst_row[src_row.len()..];
-                    dst_slice.fill(*src_row.last().unwrap());
+                    let last_pixel = *src_row.last().ok_or(AvifError::UnknownError("".into()))?;
+                    let dst_slice = dst_row
+                        .get_mut(src_len..)
+                        .ok_or(AvifError::UnknownError("".into()))?;
+                    dst_slice.fill(last_pixel);
                 }
             }
         }
@@ -512,39 +531,47 @@ impl Image {
         ]
     }
 
-    #[cfg(any(feature = "encoder", feature = "png"))]
-    pub(crate) fn is_opaque(&self) -> bool {
+    // This function is not used in all configurations.
+    #[allow(dead_code)]
+    pub fn is_opaque(&self) -> AvifResult<bool> {
         if let Some(plane_data) = self.plane_data(Plane::A) {
             let opaque_value = self.max_channel();
             if self.depth == 8 {
                 for y in 0..plane_data.height {
-                    let row = self.row(Plane::A, y).unwrap();
+                    let row = self.row(Plane::A, y)?;
                     if !row.iter().all(|pixel| *pixel == opaque_value as u8) {
-                        return false;
+                        return Ok(false);
                     }
                 }
             } else {
                 for y in 0..plane_data.height {
-                    let row = self.row16(Plane::A, y).unwrap();
+                    let row = self.row16(Plane::A, y)?;
                     if !row.iter().all(|pixel| *pixel == opaque_value) {
-                        return false;
+                        return Ok(false);
                     }
                 }
             }
         }
-        true
+        Ok(true)
     }
 
-    pub(crate) fn fill_plane_with_value(&mut self, plane: Plane, value: u16) -> AvifResult<()> {
+    pub fn fill_plane_with_value(&mut self, plane: Plane, value: u16) -> AvifResult<()> {
         if let Some(plane_data) = self.plane_data(plane) {
+            let width = plane_data.width as usize;
             if self.depth == 8 {
                 for y in 0..plane_data.height {
-                    let row = &mut self.row_mut(plane, y).unwrap()[..plane_data.width as usize];
+                    let row = self
+                        .row_mut(plane, y)?
+                        .get_mut(..width)
+                        .ok_or(AvifError::NoContent)?;
                     row.fill(value as u8);
                 }
             } else {
                 for y in 0..plane_data.height {
-                    let row = &mut self.row16_mut(plane, y).unwrap()[..plane_data.width as usize];
+                    let row = self
+                        .row16_mut(plane, y)?
+                        .get_mut(..width)
+                        .ok_or(AvifError::NoContent)?;
                     row.fill(value);
                 }
             }

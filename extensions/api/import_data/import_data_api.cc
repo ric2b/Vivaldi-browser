@@ -13,6 +13,7 @@
 
 #include "base/base_paths.h"
 #include "base/lazy_instance.h"
+#include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/stl_util.h"
 #include "base/strings/string_number_conversions.h"
@@ -72,6 +73,8 @@
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/foundation_util.h"
 #endif
+
+#include "third_party/re2/src/re2/re2.h"
 
 class Browser;
 
@@ -154,6 +157,21 @@ std::istream& safeGetline(std::istream& is, std::string& line, bool& crlf) {
         line += (char)c;
     }
   }
+}
+
+// Returns true if the line marks a start of an mbox message.
+// I.e. it starts with "From " and ends with a timestamp of correct format.
+// E.g.: From user@example.com ... Mon Feb 02 13:46:44 2026
+// The risk is that a body starts with such a line.
+// This approach is more reliable than what we had before when we were making
+// sure that the next line starts with "X-". That was fine for filres coming
+// from Thunderbird but not for files coming from Apple Mail, for instance.
+bool IsMboxMessageStartLine(const std::string& line) {
+  static const base::NoDestructor<re2::RE2> pattern(
+      "^From .*(Mon|Tue|Wed|Thu|Fri|Sat|Sun) "
+      "(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+      "\\d{1,2} \\d{2}:\\d{2}:\\d{2} \\d{4}$");
+  return re2::RE2::FullMatch(line, *pattern);
 }
 
 constexpr std::string_view ImportItemToString(
@@ -359,31 +377,16 @@ bool ImportDataAPI::ReadThunderbirdMessage(std::string& content,
 
     // Saves a little bit of time.
     if (line.length() > 0 && line[0] == 'F') {
-      // Test whether line begin with "From " and is a potential header.
-      if (line.rfind("From ", 0) == 0 && !first_pass) {
-        // Keep this line in case of false positive.
-        std::string from_buffer = line;
-
-        // Keep track of header length, i.e. backwards seek for next read.
+      // Test whether line begin with "From " and matches the expected format.
+      if (!first_pass && line.rfind("From ", 0) == 0 &&
+          IsMboxMessageStartLine(line)) {
+        // Next message starts here: put the 'From ' line back and stop.
         int seek = line.length() + (crlf_ending ? 2 : 1);
-
-        if (safeGetline(thunderbird_mailbox_, line, crlf_ending)) {
-          // Found start of next message. Put the header back and bail.
-          if (line.rfind("X-", 0) == 0) {
-            seek += line.length() + (crlf_ending ? 2 : 1);
-            thunderbird_mailbox_.seekg(-seek, std::ios::cur);
-            break;
-            // False positive. Innocent 'From ' spotted in message.
-          } else {
-            content += from_buffer;
-            content += '\n';
-            seek = line.length() + (crlf_ending ? 2 : 1);
-            thunderbird_mailbox_.seekg(-seek, std::ios::cur);
-            continue;
-          }
-        }
+        thunderbird_mailbox_.seekg(-seek, std::ios::cur);
+        break;
       }
     }
+
     first_pass = false;
     content += line;
     content += '\n';
@@ -676,9 +679,6 @@ ExtensionFunction::ResponseAction ImportDataStartImportFunction::Run() {
   }
 
   imported_items_ = (selected_items & supported_items);
-  if (!imported_items_) {
-    return RespondNow(Error("There were no settings to import."));
-  }
 
   source_profile.selected_profile_name = params->profile_name;
 

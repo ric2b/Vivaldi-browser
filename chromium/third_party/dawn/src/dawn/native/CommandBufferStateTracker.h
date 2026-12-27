@@ -54,14 +54,14 @@ class CommandBufferStateTracker {
     CommandBufferStateTracker& operator=(CommandBufferStateTracker&&);
 
     // Non-state-modifying validation functions
-    MaybeError ValidateCanDispatch();
-    MaybeError ValidateCanDraw();
-    MaybeError ValidateCanDrawIndexed();
-    MaybeError ValidateNoDifferentTextureViewsOnSameTexture();
-    MaybeError ValidateBufferInRangeForVertexBuffer(uint32_t vertexCount, uint32_t firstVertex);
-    MaybeError ValidateBufferInRangeForInstanceBuffer(uint32_t instanceCount,
-                                                      uint32_t firstInstance);
-    MaybeError ValidateIndexBufferInRange(uint32_t indexCount, uint32_t firstIndex);
+    MaybeValError ValidateCanDispatch();
+    MaybeValError ValidateCanDraw();
+    MaybeValError ValidateCanDrawIndexed();
+    MaybeValError ValidateNoDifferentTextureViewsOnSameTexture();
+    MaybeValError ValidateBufferInRangeForVertexBuffer(uint32_t vertexCount, uint32_t firstVertex);
+    MaybeValError ValidateBufferInRangeForInstanceBuffer(uint32_t instanceCount,
+                                                         uint32_t firstInstance);
+    MaybeValError ValidateIndexBufferInRange(uint32_t indexCount, uint32_t firstIndex);
 
     // State-modifying methods
     void SetComputePipeline(ComputePipelineBase* pipeline);
@@ -71,6 +71,7 @@ class CommandBufferStateTracker {
                       BindGroupBase* bindgroup,
                       ityp::span<BindingIndex, const uint32_t> dynamicOffsets);
     void SetResourceTable(ResourceTableBase* resourceTable);
+    void SetRenderBundleHasResourceTable();
     void SetIndexBuffer(BufferBase* buffer,
                         wgpu::IndexFormat format,
                         uint64_t offset,
@@ -87,6 +88,7 @@ class CommandBufferStateTracker {
     ResourceTableBase* GetResourceTable() const;
     ityp::span<BindingIndex, const uint32_t> GetDynamicOffsets(BindGroupIndex index) const;
     bool HasPipeline() const;
+    bool HasResourceTable() const;
     bool IndexBufferSet() const;
     RenderPipelineBase* GetRenderPipeline() const;
     ComputePipelineBase* GetComputePipeline() const;
@@ -97,9 +99,9 @@ class CommandBufferStateTracker {
     uint64_t GetIndexBufferOffset() const;
 
   private:
-    MaybeError ValidateOperation(ValidationAspects requiredAspects);
+    MaybeValError ValidateOperation(ValidationAspects requiredAspects);
     void RecomputeLazyAspects(ValidationAspects aspects);
-    MaybeError CheckMissingAspects(ValidationAspects aspects);
+    MaybeValError CheckMissingAspects(ValidationAspects aspects);
 
     void SetPipelineCommon(PipelineBase* pipeline);
 
@@ -119,6 +121,7 @@ class CommandBufferStateTracker {
     RAW_PTR_EXCLUSION PerBindGroup<BindGroupBase*> mBindgroups = {};
     PerBindGroup<ityp::vector<BindingIndex, uint32_t>> mDynamicOffsets;
     RAW_PTR_EXCLUSION ResourceTableBase* mResourceTable = nullptr;
+    bool mHasResourceTable = false;
 
     RAW_PTR_EXCLUSION PipelineLayoutBase* mLastPipelineLayout = nullptr;
     RAW_PTR_EXCLUSION PipelineBase* mLastPipeline = nullptr;

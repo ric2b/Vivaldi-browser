@@ -31,12 +31,14 @@
 #include "chrome/browser/component_updater/first_party_sets_component_installer.h"
 #include "chrome/browser/component_updater/pki_metadata_component_installer.h"
 #include "chrome/browser/enterprise/encryption/cache_encryption_provider_impl.h"
+#include "chrome/browser/glic/public/glic_cors_exempt_headers.h"
 #include "chrome/browser/net/chrome_mojo_proxy_resolver_factory.h"
 #include "chrome/browser/net/convert_explicitly_allowed_network_ports_pref.h"
 #include "chrome/browser/net/default_dns_over_https_config_source.h"
 #include "chrome/browser/safe_browsing/safe_browsing_service.h"
 #include "chrome/browser/ssl/sct_reporting_service.h"
 #include "chrome/browser/ssl/ssl_config_service_manager.h"
+#include "chrome/browser/task_manager/sampling/task_manager_impl.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
@@ -45,6 +47,7 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/common/request_header_integrity/buildflags.h"
 #include "components/certificate_transparency/ct_known_logs.h"
+#include "components/contextual_tasks/public/features.h"
 #include "components/embedder_support/user_agent_utils.h"
 #include "components/enterprise/encryption/cache/utils.h"
 #include "components/net_log/net_export_file_writer.h"
@@ -788,7 +791,27 @@ SystemNetworkContextManager::GetStubResolverConfigReader() {
   return &GetInstance()->stub_resolver_config_reader_;
 }
 
+// static
 void SystemNetworkContextManager::OnNetworkServiceCreated(
+    network::mojom::NetworkService* network_service,
+    PrefService* pref_service) {
+  // Create SystemNetworkContextManager if it has not been created yet. We need
+  // to set up global NetworkService state before anything else uses it and this
+  // is the first opportunity to initialize SystemNetworkContextManager with the
+  // NetworkService.
+  if (!HasInstance()) {
+    CreateInstance(pref_service);
+  }
+
+  GetInstance()->OnNetworkServiceCreatedInternal(network_service);
+
+  if (task_manager::TaskManagerImpl::IsCreated() &&
+      task_manager::TaskManagerImpl::GetInstance()->is_running()) {
+    network_service->EnableDataUseUpdates(true);
+  }
+}
+
+void SystemNetworkContextManager::OnNetworkServiceCreatedInternal(
     network::mojom::NetworkService* network_service) {
   // On network service restart, it's possible for |url_loader_factory_| to not
   // be disconnected yet (so any consumers of GetURLLoaderFactory() in network
@@ -955,8 +978,11 @@ void SystemNetworkContextManager::ConfigureDefaultNetworkContextParams(
   request_header_integrity::RequestHeaderIntegrityURLLoaderThrottle::
       UpdateCorsExemptHeaders(network_context_params);
 #endif  // BUILDFLAG(ENABLE_REQUEST_HEADER_INTEGRITY)
-
-  network_context_params->enable_brotli = true;
+  network_context_params->cors_exempt_header_list.push_back(
+      contextual_tasks::kContextualTasksSearchCapabilitiesHeaderName);
+#if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+  glic::UpdateCorsExemptHeaders(network_context_params);
+#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 
   network_context_params->enable_zstd = true;
 
@@ -1039,12 +1065,12 @@ SystemNetworkContextManager::GetNetExportFileWriter() {
 }
 
 void SystemNetworkContextManager::UpdateTrustAnchorIDs(
-    std::vector<std::vector<uint8_t>> trust_anchor_ids,
-    std::vector<std::vector<uint8_t>> mtc_trust_anchor_ids,
-    int64_t mtc_update_time_seconds) {
+    base::span<const std::vector<uint8_t>> classic_trust_anchor_ids,
+    base::span<const std::vector<uint8_t>> mtc_standalone_only_trust_anchor_ids,
+    std::optional<SSLConfigServiceMtcLandmarkInfo> mtc_landmark_info) {
   ssl_config_service_manager_.UpdateTrustAnchorIDs(
-      std::move(trust_anchor_ids), std::move(mtc_trust_anchor_ids),
-      mtc_update_time_seconds);
+      classic_trust_anchor_ids, mtc_standalone_only_trust_anchor_ids,
+      std::move(mtc_landmark_info));
 }
 
 // static

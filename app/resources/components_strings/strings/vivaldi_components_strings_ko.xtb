@@ -14,6 +14,7 @@
 <translation id="1555191101192706055">방문하려고 한 사이트의 공격자가 홈페이지를 변경하거나 방문하는 사이트에서 추가 광고를 표시하는 등 탐색 방식에 영향을 주는 유해한 소프트웨어를 설치하도록 유도할 수 있습니다.</translation>
 <translation id="1559528461873125649">해당 파일이나 디렉토리가 없습니다</translation>
 <translation id="1640244768702815859"><ph name="BEGIN_LINK" />사이트의 메인 페이지를 방문<ph name="END_LINK" />해 보세요.</translation>
+<translation id="1644574205037202324">방문 기록</translation>
 <translation id="1645368109819982629">지원되지 않는 프로토콜</translation>
 <translation id="1662550410081243962">결제수단 저장 및 자동 입력</translation>
 <translation id="1710259589646384581">OS</translation>
@@ -165,6 +166,7 @@
 <translation id="7210863904660874423"><ph name="HOST_NAME" />에서 보안 기준을 준수하지 않습니다.</translation>
 <translation id="7219179957768738017"><ph name="SSL_VERSION" /> 연결입니다.</translation>
 <translation id="7221855153210829124">알림 표시</translation>
+<translation id="722454870747268814">새 시크릿 탭</translation>
 <translation id="7353601530677266744">명령줄</translation>
 <translation id="7419106976560586862">프로필 경로</translation>
 <translation id="7518003948725431193">다음 웹 주소(<ph name="URL" />)에 대해 발견된 웹페이지가 없습니다</translation>
@@ -180,6 +182,7 @@
 <translation id="7878562273885520351">비밀번호가 유출될 수도 있음</translation>
 <translation id="7951415247503192394">(32비트)</translation>
 <translation id="7953236668995583915">이 페이지를 새로고침하여 이 사이트에 업데이트된 설정 적용</translation>
+<translation id="8076492880354921740">탭</translation>
 <translation id="808894953321890993">비밀번호 변경</translation>
 <translation id="8149426793427495338">컴퓨터가 절전 모드 상태입니다.</translation>
 <translation id="8150722005171944719"><ph name="URL" />의 파일을 읽을 수 없습니다. 삭제 또는 이동되었거나 파일 사용 권한이 액세스를 차단할 수도 있습니다.</translation>

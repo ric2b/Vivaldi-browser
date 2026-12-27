@@ -26,7 +26,7 @@
 #include "components/autofill/core/browser/data_model/payments/credit_card_cloud_token_data.h"
 #include "components/autofill/core/browser/data_model/payments/credit_card_test_api.h"
 #include "components/autofill/core/browser/payments/payments_customer_data.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
 #include "components/autofill/core/browser/webdata/payments/payments_autofill_table.h"
 #include "components/autofill/core/browser/webdata/payments/payments_sync_bridge_test_util.h"
 #include "components/autofill/core/browser/webdata/payments/payments_sync_util.h"
@@ -36,7 +36,6 @@
 #include "components/autofill/core/common/credit_card_network_identifiers.h"
 #include "components/facilitated_payments/core/features/features.h"
 #include "components/sync/base/client_tag_hash.h"
-#include "components/sync/protocol/autofill_offer_specifics.pb.h"
 #include "components/sync/protocol/autofill_specifics.pb.h"
 #include "components/sync/protocol/autofill_wallet_usage_specifics.pb.h"
 #include "components/sync/protocol/entity_data.h"
@@ -216,11 +215,11 @@ TEST_F(PaymentsSyncBridgeUtilTest, PopulateWalletTypesFromSyncData) {
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(2U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 2U);
 
-  EXPECT_EQ("deadbeef", customer_data.back().customer_id);
+  EXPECT_EQ(customer_data.back().customer_id, "deadbeef");
 
-  EXPECT_EQ("data1", cloud_token_data.back().instrument_token);
+  EXPECT_EQ(cloud_token_data.back().instrument_token, "data1");
 
   // The first card's nickname is empty.
   EXPECT_TRUE(wallet_cards.front().nickname().empty());
@@ -392,7 +391,7 @@ TEST_P(PaymentsSyncBridgeUtilCardBenefitsSyncTest,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  EXPECT_EQ(2U, wallet_cards.size());
+  EXPECT_EQ(wallet_cards.size(), 2U);
 
   // Verify that the `product_terms_url` and `card_benefit` are set correctly.
   if (IsBenefitsSyncEnabled()) {
@@ -474,9 +473,9 @@ TEST_P(PaymentsSyncBridgeUtilCardCategoryBenefitsTest, VerifyBenefitCategory) {
 
   if (GetCardBenefitCategory() ==
       CreditCardCategoryBenefit::BenefitCategory::kUnknownBenefitCategory) {
-    ASSERT_EQ(0U, benefits.size());
+    ASSERT_EQ(benefits.size(), 0U);
   } else {
-    ASSERT_EQ(1U, benefits.size());
+    ASSERT_EQ(benefits.size(), 1U);
     //  This call is correct only because we know that the
     // `CreditCardCategoryBenefit` alternative is active at index 0
     CreditCardCategoryBenefit* category_benefit_alternative =
@@ -585,7 +584,7 @@ TEST_P(PaymentsSyncBridgeUtilCardBenefitsSourceSyncTest, BenefitSourceMapping) {
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
   EXPECT_EQ(wallet_cards.front().benefit_source(), GetBenefitSourceString());
 }
 
@@ -615,7 +614,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
 
   CopyRelevantWalletMetadataAndCvc(table, &wallet_cards);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
 
   // Make sure the wallet card replace its billing address id for the one that
   // was saved on disk.
@@ -647,7 +646,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
 
   CopyRelevantWalletMetadataAndCvc(table, &wallet_cards);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
 
   // Make sure the local address billing id that was saved on disk did not
   // replace the new one.
@@ -678,10 +677,10 @@ TEST_F(PaymentsSyncBridgeUtilTest,
 
   CopyRelevantWalletMetadataAndCvc(table, &wallet_cards);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
 
   // Make sure the use stats from disk were kept
-  EXPECT_EQ(3U, wallet_cards.back().usage_history().use_count());
+  EXPECT_EQ(wallet_cards.back().usage_history().use_count(), 3U);
   EXPECT_EQ(disk_time, wallet_cards.back().usage_history().use_date());
 }
 
@@ -704,75 +703,10 @@ TEST_F(PaymentsSyncBridgeUtilTest,
 
   CopyRelevantWalletMetadataAndCvc(table, &wallet_cards);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
 
   // Verify the wallet credential (CVC) data.
-  EXPECT_EQ(u"123", wallet_cards.back().cvc());
-}
-
-// Test to ensure the general-purpose fields from an AutofillOfferData are
-// correctly converted to an AutofillOfferSpecifics.
-TEST_F(PaymentsSyncBridgeUtilTest, OfferSpecificsFromOfferData) {
-  sync_pb::AutofillOfferSpecifics offer_specifics;
-  AutofillOfferData offer_data = test::GetCardLinkedOfferData1();
-  SetAutofillOfferSpecificsFromOfferData(offer_data, &offer_specifics);
-
-  EXPECT_EQ(offer_specifics.id(), offer_data.GetOfferId());
-  EXPECT_EQ(offer_specifics.offer_details_url(),
-            offer_data.GetOfferDetailsUrl());
-  EXPECT_EQ(offer_specifics.offer_expiry_date(),
-            (offer_data.GetExpiry() - base::Time::UnixEpoch()).InSeconds());
-  EXPECT_EQ(offer_specifics.merchant_domain().size(),
-            (int)offer_data.GetMerchantOrigins().size());
-  for (int i = 0; i < offer_specifics.merchant_domain().size(); ++i) {
-    EXPECT_EQ(offer_specifics.merchant_domain(i),
-              offer_data.GetMerchantOrigins()[i].spec());
-  }
-  EXPECT_EQ(offer_specifics.display_strings().value_prop_text(),
-            offer_data.GetDisplayStrings().value_prop_text);
-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-  EXPECT_EQ(offer_specifics.display_strings().see_details_text_mobile(),
-            offer_data.GetDisplayStrings().see_details_text);
-  EXPECT_EQ(offer_specifics.display_strings().usage_instructions_text_mobile(),
-            offer_data.GetDisplayStrings().usage_instructions_text);
-#else
-  EXPECT_EQ(offer_specifics.display_strings().see_details_text_desktop(),
-            offer_data.GetDisplayStrings().see_details_text);
-  EXPECT_EQ(offer_specifics.display_strings().usage_instructions_text_desktop(),
-            offer_data.GetDisplayStrings().usage_instructions_text);
-#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
-}
-
-// Test to ensure the card-linked offer-specific fields from an
-// AutofillOfferData are correctly converted to an AutofillOfferSpecifics.
-TEST_F(PaymentsSyncBridgeUtilTest, OfferSpecificsFromCardLinkedOfferData) {
-  sync_pb::AutofillOfferSpecifics offer_specifics;
-  AutofillOfferData offer_data = test::GetCardLinkedOfferData1();
-  SetAutofillOfferSpecificsFromOfferData(offer_data, &offer_specifics);
-
-  EXPECT_TRUE(offer_specifics.percentage_reward().percentage() ==
-                  offer_data.GetOfferRewardAmount() ||
-              offer_specifics.fixed_amount_reward().amount() ==
-                  offer_data.GetOfferRewardAmount());
-  EXPECT_EQ(offer_specifics.card_linked_offer_data().instrument_id().size(),
-            (int)offer_data.GetEligibleInstrumentIds().size());
-  for (int i = 0;
-       i < offer_specifics.card_linked_offer_data().instrument_id().size();
-       ++i) {
-    EXPECT_EQ(offer_specifics.card_linked_offer_data().instrument_id(i),
-              offer_data.GetEligibleInstrumentIds()[i]);
-  }
-}
-
-// Test to ensure the promo code offer-specific fields from an AutofillOfferData
-// are correctly converted to an AutofillOfferSpecifics.
-TEST_F(PaymentsSyncBridgeUtilTest, OfferSpecificsFromPromoCodeOfferData) {
-  sync_pb::AutofillOfferSpecifics offer_specifics;
-  AutofillOfferData offer_data = test::GetPromoCodeOfferData();
-  SetAutofillOfferSpecificsFromOfferData(offer_data, &offer_specifics);
-
-  EXPECT_EQ(offer_specifics.promo_code_offer_data().promo_code(),
-            offer_data.GetPromoCode());
+  EXPECT_EQ(wallet_cards.back().cvc(), u"123");
 }
 
 // Ensures that the ShouldResetAutofillWalletData function works correctly, if
@@ -791,7 +725,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
   EXPECT_FALSE(AreAnyItemsDifferent(old_offer_data, new_offer_data));
 
   new_offer_data.front().SetOfferIdForTesting(
-      new_offer_data.at(0).GetOfferId() + 456);
+      new_offer_data.at(0).GetOfferId() + "456");
   EXPECT_TRUE(AreAnyItemsDifferent(old_offer_data, new_offer_data));
 
   CreditCardBenefit merchant_benefit =
@@ -829,61 +763,6 @@ TEST_F(PaymentsSyncBridgeUtilTest,
   std::vector<CreditCardBenefit> new_card_benefits = {
       test::GetActiveCreditCardMerchantBenefit()};
   EXPECT_TRUE(AreAnyItemsDifferent(old_card_benefits, new_card_benefits));
-}
-
-// Ensures that function IsOfferSpecificsValid is working correctly.
-TEST_F(PaymentsSyncBridgeUtilTest, IsOfferSpecificsValid) {
-  sync_pb::AutofillOfferSpecifics specifics;
-  SetAutofillOfferSpecificsFromOfferData(test::GetCardLinkedOfferData1(),
-                                         &specifics);
-  // Expects default card-linked offer specifics is valid.
-  EXPECT_TRUE(IsOfferSpecificsValid(specifics));
-
-  specifics.clear_id();
-  // Expects specifics without id to be invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-
-  SetAutofillOfferSpecificsFromOfferData(test::GetCardLinkedOfferData1(),
-                                         &specifics);
-  specifics.clear_merchant_domain();
-  // Expects specifics without merchant domain to be invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-  specifics.add_merchant_domain("invalid url");
-  // Expects specifics with an invalid merchant_domain to be invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-
-  SetAutofillOfferSpecificsFromOfferData(test::GetCardLinkedOfferData1(),
-                                         &specifics);
-  specifics.mutable_card_linked_offer_data()->clear_instrument_id();
-  // Expects card-linked offer specifics without linked card instrument id to be
-  // invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-  specifics.clear_card_linked_offer_data();
-  // Expects specifics without card linked offer data or promo code offer data
-  // to be invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-
-  SetAutofillOfferSpecificsFromOfferData(test::GetCardLinkedOfferData1(),
-                                         &specifics);
-  specifics.mutable_percentage_reward()->set_percentage("5");
-  // Expects card-linked offer specifics without correct reward text to be
-  // invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-  specifics.clear_percentage_reward();
-  // Expects card-linked offer specifics without reward text to be invalid.
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
-  specifics.mutable_fixed_amount_reward()->set_amount("$5");
-  // Expects card-linked offer specifics with only fixed amount reward text to
-  // be valid.
-  EXPECT_TRUE(IsOfferSpecificsValid(specifics));
-
-  SetAutofillOfferSpecificsFromOfferData(test::GetPromoCodeOfferData(),
-                                         &specifics);
-  // Expects default promo code offer specifics is valid.
-  EXPECT_TRUE(IsOfferSpecificsValid(specifics));
-  // Expects promo code offer specifics without promo code to be invalid.
-  specifics.mutable_promo_code_offer_data()->clear_promo_code();
-  EXPECT_FALSE(IsOfferSpecificsValid(specifics));
 }
 
 // Test to ensure that Wallet Usage Data for virtual card retrieval is correctly
@@ -1198,7 +1077,7 @@ TEST_F(PaymentsSyncBridgeUtilTest, PopulateBankAccountFromSyncData) {
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(1u, bank_accounts.size());
+  ASSERT_EQ(bank_accounts.size(), 1u);
   EXPECT_EQ(expected_bank_account, bank_accounts.at(0));
 }
 
@@ -1258,7 +1137,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(1u, payment_instruments.size());
+  ASSERT_EQ(payment_instruments.size(), 1u);
   sync_pb::PaymentInstrument payment_instrument = payment_instruments.at(0);
   EXPECT_EQ(payment_instrument_ewallet_account_specifics.payment_instrument()
                 .instrument_id(),
@@ -1330,7 +1209,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  EXPECT_EQ(0u, payment_instruments.size());
+  EXPECT_EQ(payment_instruments.size(), 0u);
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
@@ -1374,7 +1253,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(1u, payment_instruments.size());
+  ASSERT_EQ(payment_instruments.size(), 1u);
   sync_pb::PaymentInstrument payment_instrument = payment_instruments.at(0);
   ASSERT_TRUE(
       payment_instrument_linked_bnpl_issuer_specifics.has_payment_instrument());
@@ -1436,7 +1315,7 @@ TEST_F(PaymentsSyncBridgeUtilTest,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(0u, payment_instruments.size());
+  ASSERT_EQ(payment_instruments.size(), 0u);
 }
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
         // BUILDFLAG(IS_CHROMEOS)
@@ -1483,7 +1362,7 @@ TEST_P(PaymentsSyncBridgeUtilTest_WalletCardMapping,
                                   bank_accounts, benefits, payment_instruments,
                                   payment_instrument_creation_options);
 
-  ASSERT_EQ(1U, wallet_cards.size());
+  ASSERT_EQ(wallet_cards.size(), 1U);
   EXPECT_EQ(test_case.card_network, wallet_cards.front().network());
 }
 

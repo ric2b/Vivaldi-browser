@@ -24,6 +24,7 @@ config("features") {
     "VIVALDI_BUILD",
     "CHROMIUM_BUILD",
     "WIDEVINE_CDM_VERSION_STRING=\"1.0.123.456\"",
+    "BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V=0",
   ]
   if (system_proprietary_codecs) {
     defines += [ "USE_SYSTEM_PROPRIETARY_CODECS" ]

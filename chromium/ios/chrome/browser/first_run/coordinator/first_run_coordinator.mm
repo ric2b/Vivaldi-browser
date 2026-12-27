@@ -30,7 +30,6 @@
 #import "ios/chrome/browser/first_run/public/features.h"
 #import "ios/chrome/browser/first_run/public/first_run_screen_delegate.h"
 #import "ios/chrome/browser/first_run/public/first_run_util.h"
-#import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/screen/ui_bundled/screen_provider.h"
 #import "ios/chrome/browser/screen/ui_bundled/screen_type.h"
 #import "ios/chrome/browser/search_engine_choice/coordinator/search_engine_choice_coordinator.h"
@@ -50,10 +49,10 @@
 #import "base/functional/bind.h"
 #import "base/functional/concurrent_closures.h"
 #import "components/prefs/pref_service.h"
+#import "ios/adblocker/vivaldi_atb_manager.h"
 #import "ios/chrome/browser/main/ui/browser_layout_view_controller.h"
 #import "ios/chrome/browser/shared/model/application_context/application_context.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
-#import "ios/ui/ad_tracker_blocker/manager/vivaldi_atb_manager.h"
 #import "ios/ui/helpers/vivaldi_global_helpers.h"
 #import "ios/ui/helpers/vivaldi_uiview_layout_helper.h"
 #import "ios/ui/modal_page/modal_page_commands.h"
@@ -91,6 +90,7 @@ class FirstRunCoordinatorMetricsHelper final {
 
 #if defined(VIVALDI_BUILD)
                                    HistorySyncCoordinatorDelegate,
+                                   VivaldiATBConsumer,
                                    ModalPageCommands>
 #else
                                    HistorySyncCoordinatorDelegate>
@@ -102,6 +102,7 @@ class FirstRunCoordinatorMetricsHelper final {
 // Vivaldi
 @property(strong,nonatomic)
     VivaldiOnboardingActionsBridge *onboardingActionsBridge;
+@property(nonatomic, strong) VivaldiATBManager*  adblockManager;
 @property(nonatomic, weak) id<ModalPageCommands> modalPageHandler;
 @property(nonatomic, strong) ModalPageCoordinator* modalPageCoordinator;
 @property(nonatomic, strong) UIViewController* onboardingVC;
@@ -123,8 +124,7 @@ class FirstRunCoordinatorMetricsHelper final {
                             screenProvider:(ScreenProvider*)screenProvider {
   self = [super initWithBaseViewController:viewController browser:browser];
   if (self) {
-    CHECK_EQ(browser->type(), Browser::Type::kRegular,
-             base::NotFatalUntil::M145);
+    CHECK_EQ(browser->type(), Browser::Type::kRegular);
     _screenProvider = screenProvider;
     _navigationController =
         [[UINavigationController alloc] initWithNavigationBarClass:nil
@@ -181,6 +181,8 @@ class FirstRunCoordinatorMetricsHelper final {
   if (vivaldi::IsVivaldiRunning()) {
     UIViewController* presentingViewController =
         _navigationController.presentingViewController;
+    [self.adblockManager disconnect];
+    self.adblockManager = nil;
     // Vivaldi hosts onboarding as a child view controller, so there is no
     // presenting view controller to invoke the dismissal completion.
     BOOL shouldRunCompletionManually =
@@ -220,20 +222,20 @@ class FirstRunCoordinatorMetricsHelper final {
   // Vivaldi
   _onboardingVC = nil;
   _onboardingActionsBridge = nil;
+  [self.adblockManager disconnect];
+  self.adblockManager = nil;
   // End Vivaldi
 
   [self presentScreen:[self.screenProvider nextScreenType]];
 
-  if (base::FeatureList::IsEnabled(first_run::kManualLogUploadsInTheFRE)) {
-    // Trigger a metrics log upload with the MetricsService.
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(^{
-          std::unique_ptr<first_run::FirstRunCoordinatorMetricsHelper>
-              metricsHelper = std::make_unique<
-                  first_run::FirstRunCoordinatorMetricsHelper>();
-          metricsHelper->StartOutOfBandUploadIfPossible();
-        }));
-  }
+  // Trigger a metrics log upload with the MetricsService.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(^{
+        std::unique_ptr<first_run::FirstRunCoordinatorMetricsHelper>
+            metricsHelper =
+                std::make_unique<first_run::FirstRunCoordinatorMetricsHelper>();
+        metricsHelper->StartOutOfBandUploadIfPossible();
+      }));
 }
 
 #pragma mark - Helper
@@ -257,30 +259,31 @@ class FirstRunCoordinatorMetricsHelper final {
     WriteFirstRunSentinel();
     [self.delegate didFinishFirstRun];
 
-    if (self.browser == nullptr) {
-      // Speculative fix for some of the crashes in crbug.com/474279386. There
-      // is most likely an underlying issue somewhere in the cleanup logic, but
-      // null checking here should at least prevent some crashes.
-      return;
-    }
+    if (!first_run::IsPostFREIphInProfileAgentEnabled()) {
+      if (self.browser == nullptr) {
+        // Speculative fix for some of the crashes in crbug.com/474279386. There
+        // is most likely an underlying issue somewhere in the cleanup logic,
+        // but null checking here should at least prevent some crashes.
+        return;
+      }
 
-    if (IsAppStoreInAppEventsEnabled() && self.profile &&
-        self.profile->GetPrefs() &&
-        self.profile->GetPrefs()->GetBoolean(
-            prefs::kAppStoreGeminiPromoTriggered)) {
-      // If first run started due to app store external action, do not show
-      // any follow up IPH.
-      return;
-    }
+      if (self.profile && self.profile->GetPrefs() &&
+          self.profile->GetPrefs()->GetBoolean(
+              prefs::kAppStoreGeminiPromoTriggered)) {
+        // If first run started due to app store external action, do not show
+        // any follow up IPH.
+        return;
+      }
 
-    if (IsBestOfAppLensAnimatedPromoEnabled()) {
-      // Present the Lens entrypoint IPH.
-      [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                          NewTabPageCommands) presentLensIconBubble];
-    } else {
-      // Present feed swipe IPH.
-      [HandlerForProtocol(self.browser->GetCommandDispatcher(),
-                          NewTabPageCommands) presentFeedSwipeFirstRunBubble];
+      if (IsBestOfAppLensAnimatedPromoEnabled()) {
+        // Present the Lens entrypoint IPH.
+        [HandlerForProtocol(self.browser->GetCommandDispatcher(),
+                            NewTabPageCommands) presentLensIconBubble];
+      } else {
+        // Present feed swipe IPH.
+        [HandlerForProtocol(self.browser->GetCommandDispatcher(),
+                            NewTabPageCommands) presentFeedSwipeFirstRunBubble];
+      }
     }
 
     return;
@@ -377,6 +380,10 @@ class FirstRunCoordinatorMetricsHelper final {
 
   // Initiate the onboarding pages
   self.onboardingActionsBridge = [[VivaldiOnboardingActionsBridge alloc] init];
+  self.adblockManager =
+      [[VivaldiATBManager alloc] initWithBrowser:self.browser];
+  self.adblockManager.consumer = self;
+  [self updateOnboardingBlockingOptions];
   UIViewController *onboardingVC =
       [self.onboardingActionsBridge makeViewController];
   _onboardingVC = onboardingVC;
@@ -436,13 +443,8 @@ class FirstRunCoordinatorMetricsHelper final {
   }];
 
   [self.onboardingActionsBridge
-    observeAdblockerSettingChange:^(ATBSettingType setting) {
-    // Create a weak reference and store the settings to pref.
-    VivaldiATBManager* adblockManager =
-        [[VivaldiATBManager alloc] initWithBrowser:self.browser];
-    if (!adblockManager)
-      return;
-    [adblockManager setExceptionFromBlockingType:setting];
+    observeAdblockerSettingChange:^(VivaldiATBBlockingOption* option) {
+    [self.adblockManager setGlobalBlockingOption:option];
   }];
 
   [self.onboardingActionsBridge
@@ -465,6 +467,30 @@ class FirstRunCoordinatorMetricsHelper final {
   [self.onboardingActionsBridge observeOnboardingFinishedState:^{
     [self finishOnboardingAfterPersistingPrefs];
   }];
+}
+
+- (void)updateOnboardingBlockingOptions {
+  if (self.adblockManager.isLoaded) {
+    [self.onboardingActionsBridge
+        setBlockingOptions:self.adblockManager.blockingOptions
+            selectedOption:self.adblockManager.globalBlockingOption];
+  }
+}
+
+- (void)ruleServiceStateDidLoad {
+  [self updateOnboardingBlockingOptions];
+}
+
+- (void)globalBlockingCategoryDidChange:(adblock_filter::CategoryGroup)group
+                               category:
+                                   (adblock_filter::SelectedCategory)category {
+  [self updateOnboardingBlockingOptions];
+}
+
+- (void)blockingCategoryNameDidChange:(adblock_filter::BlockingCategory)category
+                             wasAdded:(BOOL)wasAdded
+                                 name:(NSString*)name {
+  [self updateOnboardingBlockingOptions];
 }
 
 - (void)finishOnboardingAfterPersistingPrefs {
@@ -499,6 +525,8 @@ class FirstRunCoordinatorMetricsHelper final {
 }
 
 - (void)dismissOnboarding {
+  [self.adblockManager disconnect];
+  self.adblockManager  = nil;
   if (_onboardingVC) {
     // Enable browser view accessibility after onboarding.
     if (self.onboardingCoveredViewController) {

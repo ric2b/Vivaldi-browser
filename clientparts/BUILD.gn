@@ -8,6 +8,7 @@ source_set("clientparts") {
   deps = [
     "//base",
     "//chrome/app/resources:platform_locale_settings",
+    "//components/embedder_support:user_agent",
     "//components/prefs",
     "//content/public/browser",
     "//skia",

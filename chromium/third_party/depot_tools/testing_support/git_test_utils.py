@@ -8,7 +8,6 @@ import copy
 import datetime
 import hashlib
 import os
-import shutil
 
 # Do not use subprocess2 as we won't be able to test encoding failures
 import subprocess
@@ -91,7 +90,7 @@ class OrderedSet(collections.abc.MutableSet):
             prev[2] = nxt
             nxt[1] = prev
 
-    def pop(self, last=True):  # pylint: disable=arguments-differ
+    def pop(self, last=True):
         if not self:
             raise KeyError("set is empty")
         key = self.end[1][0] if last else self.end[2][0]
@@ -137,6 +136,11 @@ class GitRepoSchema(object):
     Every unique terminal commit gets a branch 'branch_%(commit)s'
     Last commit in First line is the branch 'main'
     Root commits get a ref 'root_%(commit)s'
+
+    Merge commits (commits with multiple parents, like D above) preserve graph
+    topology and inherit parent 0's file tree without automatic 3-way merging.
+    Any desired file modifications or merge conflict resolutions should be
+    specified in the commit data for that commit.
 
     Timestamps are in topo order, earlier commits (as indicated by their
     presence in the schema) get earlier timestamps. Stamps start at the Unix
@@ -202,7 +206,7 @@ class GitRepoSchema(object):
 
         Throws an AssertionError if it detects a cycle.
         """
-        for commits in (l.split() for l in schema.splitlines() if l.strip()):
+        for commits in (l.split() for l in schema.splitlines() if l.strip()):  # noqa: E741
             parent = None
             for commit in commits:
                 self.add_partial(commit, parent)
@@ -311,11 +315,31 @@ class GitRepo(object):
         )
         self.git("config", "user.name", "testcase")
         self.git("config", "user.email", "testcase@example.com")
-        for commit in schema.walk():
-            self._add_schema_commit(commit, schema.data_for(commit.name))
-            self.last_commit = self[commit.name]
-        if schema.main:
-            self.git("update-ref", "refs/heads/main", self[schema.main])
+
+        marks_file = os.path.join(self.repo_path, ".git", "marks.txt")
+        stream, last_commit_name, marks = self._generate_fast_import(schema)
+        rslt = self.git(
+            "fast-import",
+            "--quiet",
+            "--export-marks=.git/marks.txt",
+            input=stream,
+        )
+        assert rslt.retcode == 0, f"fast-import failed with {rslt.retcode}"
+
+        if os.path.exists(marks_file):
+            mark_to_commit = {v: k for k, v in marks.items()}
+            with open(marks_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line:
+                        mark_str, sha = line.split(" ", 1)
+                        mark_id = int(mark_str.lstrip(":"))
+                        if mark_id in mark_to_commit:
+                            self.commit_map[mark_to_commit[mark_id]] = sha
+
+        if last_commit_name:
+            self.last_commit = self[last_commit_name]
+            self.git("checkout", "--detach", "-q", self.last_commit)
 
     def __getitem__(self, commit_name):
         """Gets the hash of a commit by its schema name.
@@ -326,60 +350,178 @@ class GitRepo(object):
         """
         return self.commit_map[commit_name]
 
-    def _add_schema_commit(self, commit, commit_data):
-        commit_data = commit_data or {}
+    def _generate_fast_import(self, schema):
+        """Generates a git fast-import stream for a GitRepoSchema.
 
+        The generation walks the schema in topological order (roots to tips) and
+        constructs a fast-import byte stream that builds the repository in a
+        single pass:
+          1. Assigns a unique 1-based mark (:1, :2, ...) to each commit in the
+             schema walk.
+          2. Tracks virtual file trees per commit (`commit_trees`), inheriting
+             the state from parent 0 and applying commit-specific additions,
+             modifications, and deletions.
+          3. Emits commit objects with author/committer timestamps, parent links
+             (`from` / `merge`), inline file data, and lightweight tag refs
+             (`refs/tags/tag_<name>`).
+          4. Emits branch pointer resets for root commits (`refs/heads/root_<name>`),
+             leaf/tip commits (`refs/heads/branch_<name>`), and the default
+             branch (`refs/heads/main`).
+
+        Returns:
+            A tuple of (stream_bytes, last_commit_name, marks_dict) where:
+              - stream_bytes (bytearray): Fast-import commands to pipe to git.
+              - last_commit_name (str): Name of the last commit processed in topo order.
+              - marks_dict (dict): Map of schema commit name to integer mark ID.
+        """
+        stream = bytearray()
+        marks = {}
+        commit_trees = {}
+        date_val = self._date
+        last_commit_name = None
+
+        for i, commit in enumerate(schema.walk(), start=1):
+            marks[commit.name] = i
+            data = schema.data_for(commit.name) or {}
+
+            commit_bytes, current_tree, date_val = (
+                self._format_fast_import_commit(
+                    commit=commit,
+                    mark=i,
+                    data=data,
+                    marks=marks,
+                    commit_trees=commit_trees,
+                    date_val=date_val,
+                )
+            )
+            stream.extend(commit_bytes)
+            commit_trees[commit.name] = current_tree
+            last_commit_name = commit.name
+
+        if schema.main:
+            stream.extend(
+                f"reset refs/heads/{DEFAULT_BRANCH}\nfrom :{marks[schema.main]}\n".encode(
+                    "utf-8"
+                )
+            )
+
+        self._date = date_val
+        return stream, last_commit_name, marks
+
+    @staticmethod
+    def _to_utc_epoch(dt):
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return int(dt.timestamp())
+
+    @staticmethod
+    def _format_file_modify(mode, path, content):
+        return (
+            f"M {mode} inline {path}\ndata {len(content)}\n".encode("utf-8")
+            + content
+            + b"\n"
+        )
+
+    def _format_fast_import_commit(
+        self, commit, mark, data, marks, commit_trees, date_val
+    ):
+        # Author and Committer timestamps
+        author_date = data.get(self.AUTHOR_DATE, date_val)
+        if self.AUTHOR_DATE not in data:
+            date_val += datetime.timedelta(days=1)
+        committer_date = data.get(self.COMMITTER_DATE, date_val)
+        if self.COMMITTER_DATE not in data:
+            date_val += datetime.timedelta(days=1)
+
+        author_name = data.get(self.AUTHOR_NAME, self.DEFAULT_AUTHOR_NAME)
+        author_email = data.get(self.AUTHOR_EMAIL, self.DEFAULT_AUTHOR_EMAIL)
+        committer_name = data.get(
+            self.COMMITTER_NAME, self.DEFAULT_COMMITTER_NAME
+        )
+        committer_email = data.get(
+            self.COMMITTER_EMAIL, self.DEFAULT_COMMITTER_EMAIL
+        )
+        author_epoch = self._to_utc_epoch(author_date)
+        committer_epoch = self._to_utc_epoch(committer_date)
+
+        # Header & Parents
+        msg_bytes = f"{commit.name}\n".encode("utf-8")
+        header_lines = [
+            f"commit refs/tags/tag_{commit.name}",
+            f"mark :{mark}",
+            f"author {author_name} <{author_email}> {author_epoch} +0000",
+            f"committer {committer_name} <{committer_email}> {committer_epoch} +0000",
+            f"data {len(msg_bytes)}",
+            commit.name,
+        ]
+
+        current_tree = {}
         if commit.parents:
             parents = list(commit.parents)
-            self.git("checkout", "--detach", "-q", self[parents[0]])
-            if len(parents) > 1:
-                self.git(
-                    "merge",
-                    "--no-commit",
-                    "-q",
-                    *[self[x] for x in parents[1:]],
-                )
+            header_lines.append(f"from :{marks[parents[0]]}")
+            current_tree = dict(commit_trees.get(parents[0], {}))
+            for p in parents[1:]:
+                header_lines.append(f"merge :{marks[p]}")
         else:
-            self.git("checkout", "--orphan", "root_%s" % commit.name)
-            self.git("rm", "-rf", ".")
+            header_lines.append("deleteall")
 
-        env = self.get_git_commit_env(commit_data)
+        header_bytes = ("\n".join(header_lines) + "\n").encode("utf-8")
 
-        for fname, file_data in commit_data.items():
-            # If it isn't a string, it's one of the special keys.
-            if not isinstance(fname, str):
+        file_bytes = bytearray()
+
+        # File modifications & deletions
+        for raw_path, fdata in data.items():
+            if not isinstance(raw_path, str):
                 continue
-
-            deleted = False
-            if "data" in file_data:
-                data = file_data.get("data")
-                if data is None:
-                    deleted = True
-                    self.git("rm", fname)
-                else:
-                    path = os.path.join(self.repo_path, fname)
-                    pardir = os.path.dirname(path)
-                    if not os.path.exists(pardir):
-                        os.makedirs(pardir)
-                    with open(path, "wb") as f:
-                        f.write(data)
-
-            mode = file_data.get("mode")
-            if mode and not deleted:
-                os.chmod(path, mode)
-
-            self.git("add", fname)
-
-        rslt = self.git("commit", "--allow-empty", "-m", commit.name, env=env)
-        assert rslt.retcode == 0, "Failed to commit %s" % str(commit)
-        self.commit_map[commit.name] = self.git(
-            "rev-parse", "HEAD"
-        ).stdout.strip()
-        self.git("tag", "tag_%s" % commit.name, self[commit.name])
-        if commit.is_branch:
-            self.git(
-                "branch", "-f", "branch_%s" % commit.name, self[commit.name]
+            path = raw_path.replace("\\", "/").lstrip("/")
+            assert "data" in fdata, (
+                f"File entry '{raw_path}' in commit '{commit.name}' must specify 'data'"
             )
+            content = fdata["data"]
+            if content is None:
+                file_bytes.extend(f"D {path}\n".encode("utf-8"))
+                current_tree.pop(path, None)
+            else:
+                mode_val = fdata.get("mode")
+                if mode_val is not None:
+                    if isinstance(mode_val, int):
+                        mode = "100755" if (mode_val & 0o111) else "100644"
+                    else:
+                        mode = str(mode_val)
+                elif path in current_tree:
+                    mode = current_tree[path]["mode"]
+                else:
+                    mode = "100644"
+
+                if isinstance(content, str):
+                    content = content.encode("utf-8")
+
+                current_tree[path] = {"data": content, "mode": mode}
+                file_bytes.extend(self._format_file_modify(mode, path, content))
+
+        # Post-commit branch & root refs
+        ref_lines = []
+        if not commit.parents:
+            ref_lines.extend(
+                [
+                    f"reset refs/heads/root_{commit.name}",
+                    f"from :{mark}",
+                ]
+            )
+        if commit.is_branch:
+            ref_lines.extend(
+                [
+                    f"reset refs/heads/branch_{commit.name}",
+                    f"from :{mark}",
+                ]
+            )
+
+        ref_bytes = (
+            ("\n".join(ref_lines) + "\n").encode("utf-8") if ref_lines else b""
+        )
+
+        commit_bytes = header_bytes + file_bytes + ref_bytes
+        return commit_bytes, current_tree, date_val
 
     def get_git_commit_env(self, commit_data=None):
         commit_data = commit_data or {}

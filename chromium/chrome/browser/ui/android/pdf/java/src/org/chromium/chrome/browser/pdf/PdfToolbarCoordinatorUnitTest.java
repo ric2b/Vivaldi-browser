@@ -6,34 +6,36 @@ package org.chromium.chrome.browser.pdf;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyFloat;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import android.app.Activity;
-import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import androidx.constraintlayout.widget.ConstraintLayout;
+import androidx.core.view.AccessibilityDelegateCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.AdditionalMatchers;
 import org.mockito.Mock;
-import org.mockito.MockitoAnnotations;
+import org.mockito.junit.MockitoJUnit;
+import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.DisableFeatures;
@@ -42,12 +44,17 @@ import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.pdf.PdfUtils.PdfToolbarAction;
 import org.chromium.ui.base.TestActivity;
-import org.chromium.ui.widget.ChromePopupWindow;
-import org.chromium.ui.widget.UiWidgetFactory;
+import org.chromium.ui.listmenu.ListMenuButton;
 
 @RunWith(BaseRobolectricTestRunner.class)
 @EnableFeatures({ChromeFeatureList.INLINE_PDF_V2, ChromeFeatureList.INLINE_PDF_V2_DOWNLOAD})
 public class PdfToolbarCoordinatorUnitTest {
+    private static final String TITLE = "test_title.pdf";
+    private static final int PAGE_COUNT = 100;
+    private static final String INITIAL_PAGE_NUMBER = "50";
+
+    @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
+
     @Rule
     public ActivityScenarioRule<TestActivity> mActivityScenarioRule =
             new ActivityScenarioRule<>(TestActivity.class);
@@ -57,51 +64,44 @@ public class PdfToolbarCoordinatorUnitTest {
     private Activity mActivity;
     private View mPdfPageView;
     private PdfToolbarCoordinator mPdfToolbarCoordinator;
-    private AutoCloseable mCloseableMocks;
-    private UiWidgetFactory mMockUiWidgetFactory;
-    private ChromePopupWindow mSpyPopupWindow;
 
     @Before
     public void setUp() {
-        mCloseableMocks = MockitoAnnotations.openMocks(this);
         mActivityScenarioRule.getScenario().onActivity(activity -> mActivity = activity);
 
-        mMockUiWidgetFactory = mock(UiWidgetFactory.class);
-        mSpyPopupWindow = spy(new ChromePopupWindow(mActivity));
-        UiWidgetFactory.setInstance(mMockUiWidgetFactory);
-        when(mMockUiWidgetFactory.createPopupWindow(any())).thenReturn(mSpyPopupWindow);
-        doNothing()
-                .when(mSpyPopupWindow)
-                .showAtLocation(any(View.class), anyInt(), anyInt(), anyInt());
-
+        PdfUtils.setInlinePdfV2EditEnabledForTesting(true);
         mPdfPageView = LayoutInflater.from(mActivity).inflate(R.layout.pdf_page, null);
         mPdfToolbarCoordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
-        mPdfToolbarCoordinator.onDocumentLoaded(100, "test_title.pdf");
-        mPdfToolbarCoordinator.onViewportChanged(98, 1); // 0-indexed page 98
-
+        mPdfToolbarCoordinator.onDocumentLoaded(PAGE_COUNT, TITLE);
+        mPdfToolbarCoordinator.onViewportChanged(
+                Integer.parseInt(INITIAL_PAGE_NUMBER) - 1, /* zoomLevel= */ 1); // 0-indexed
     }
 
-    @After
-    public void tearDown() throws Exception {
-        mCloseableMocks.close();
-        UiWidgetFactory.setInstance(null);
+    private void setToolbarWidth(int widthDp) {
+        PdfToolbar toolbar = mPdfPageView.findViewById(R.id.pdf_toolbar);
+        setToolbarWidth(toolbar, widthDp);
+    }
+
+    private void setToolbarWidth(PdfToolbar toolbar, int widthDp) {
+        float density = mActivity.getResources().getDisplayMetrics().density;
+        int widthPx = (int) (widthDp * density);
+        toolbar.measure(
+                View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(56, View.MeasureSpec.EXACTLY));
+        toolbar.layout(0, 0, widthPx, 56);
     }
 
     @Test
     public void testPageNumberEdit() {
-        // Default current page is 99 (1-indexed), total is 100
         EditText currentPage = mPdfPageView.findViewById(R.id.current_page);
-
-        // Request focus to enable editing
-        assertTrue(currentPage.requestFocus());
-        assertTrue(currentPage.isFocused());
-
+        int targetPage = Integer.parseInt(INITIAL_PAGE_NUMBER) + 1;
         // Simulate typing valid page and submitting
-        currentPage.setText("50");
-        currentPage.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        currentPage.requestFocus();
+        currentPage.setText(String.valueOf(targetPage));
+        currentPage.onEditorAction(EditorInfo.IME_ACTION_GO);
 
-        // Should navigate to 0-indexed page 49
-        verify(mDelegate).navigateToPage(49);
+        // Should navigate to 0-indexed target page
+        verify(mDelegate).navigateToPage(targetPage - 1);
 
         // Verify it loses focus
         assertFalse(currentPage.isFocused());
@@ -112,49 +112,106 @@ public class PdfToolbarCoordinatorUnitTest {
         EditText currentPage = mPdfPageView.findViewById(R.id.current_page);
 
         // Out of bounds high
-        assertTrue(currentPage.requestFocus());
-        assertTrue(currentPage.isFocused());
-        currentPage.setText("101");
-        currentPage.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        // Should NOT navigate to 100
-        verify(mDelegate, org.mockito.Mockito.never()).navigateToPage(100);
-        // Should revert to 99
-        assertEquals("99", currentPage.getText().toString());
+        currentPage.requestFocus();
+        currentPage.setText(String.valueOf(PAGE_COUNT + 1));
+        currentPage.onEditorAction(EditorInfo.IME_ACTION_GO);
+        // Should NOT navigate
+        verify(mDelegate, never()).navigateToPage(PAGE_COUNT); // 0-indexed
+        // Should revert to initial page number
+        assertEquals(INITIAL_PAGE_NUMBER, currentPage.getText().toString());
         assertFalse(currentPage.isFocused());
 
         // Out of bounds low
-        assertTrue(currentPage.requestFocus());
-        assertTrue(currentPage.isFocused());
+        currentPage.requestFocus();
         currentPage.setText("0");
-        currentPage.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        verify(mDelegate, org.mockito.Mockito.never()).navigateToPage(-1);
-        // Should revert to 99
-        assertEquals("99", currentPage.getText().toString());
+        currentPage.onEditorAction(EditorInfo.IME_ACTION_GO);
+        verify(mDelegate, never()).navigateToPage(-1); // 0-indexed
+        // Should revert to initial page number
+        assertEquals(INITIAL_PAGE_NUMBER, currentPage.getText().toString());
         assertFalse(currentPage.isFocused());
 
         // Number overflow / excessively large input string
-        assertTrue(currentPage.requestFocus());
-        assertTrue(currentPage.isFocused());
+        currentPage.requestFocus();
         currentPage.setText("7868768761");
-        currentPage.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        // Should revert to 99
-        assertEquals("99", currentPage.getText().toString());
+        currentPage.onEditorAction(EditorInfo.IME_ACTION_GO);
+        // Should revert to initial page number
+        assertEquals(INITIAL_PAGE_NUMBER, currentPage.getText().toString());
         assertFalse(currentPage.isFocused());
     }
 
     @Test
     public void testViewportChanged() {
-        mPdfToolbarCoordinator.onViewportChanged(5, 1);
+        mPdfToolbarCoordinator.onViewportChanged(/* firstVisiblePage= */ 5, /* zoomLevel= */ 1);
         TextView currentPage = mPdfPageView.findViewById(R.id.current_page);
         TextView pageCountDivider = mPdfPageView.findViewById(R.id.page_count_divider);
         TextView pageCount = mPdfPageView.findViewById(R.id.page_count);
         TextView zoomValue = mPdfPageView.findViewById(R.id.zoom_value);
         // Current page is firstVisiblePage + 1
         assertEquals(
-                "6 / 100",
+                "6 / " + PAGE_COUNT,
                 currentPage.getText().toString()
                         + pageCountDivider.getText().toString()
                         + pageCount.getText().toString());
+        assertEquals("100%", zoomValue.getText().toString());
+    }
+
+    @Test
+    public void testDefaultZoomNormalizedTo100Percent() {
+        // Create a new coordinator and simulate initial document load with non-1.0 default zoom
+        // (e.g. 0.6f)
+        PdfToolbarCoordinator coordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        coordinator.onDocumentLoaded(50, "sample.pdf");
+        coordinator.setDefaultZoomLevel(0.6f);
+        coordinator.onViewportChanged(0, 0.6f);
+
+        TextView zoomValue = mPdfPageView.findViewById(R.id.zoom_value);
+        // Initial zoom of 0.6f should be normalized and displayed as 100%
+        assertEquals("100%", zoomValue.getText().toString());
+        assertEquals(0.6f, coordinator.getDefaultZoomLevel(), 0.001f);
+
+        // Zooming to 1.2f (2x default zoom) should read as 200%
+        coordinator.onViewportChanged(0, 1.2f);
+        assertEquals("200%", zoomValue.getText().toString());
+
+        // Zooming to 0.3f (0.5x default zoom) should read as 50%
+        coordinator.onViewportChanged(0, 0.3f);
+        assertEquals("50%", zoomValue.getText().toString());
+    }
+
+    @Test
+    public void testZoomButtonsScaleRelativeDefaultZoom() {
+        PdfToolbarCoordinator coordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        coordinator.onDocumentLoaded(50, "sample.pdf");
+        coordinator.setDefaultZoomLevel(0.6f);
+        coordinator.onViewportChanged(0, 0.6f); // Default zoom = 0.6f (100% display)
+
+        View zoomIncreaseButton = mPdfPageView.findViewById(R.id.zoom_increase_button);
+        zoomIncreaseButton.performClick();
+        // Next display step after 1.0f is 1.1f -> engine zoom = 1.1f * 0.6f = 0.66f
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(1.1f * 0.6f, 0.001f));
+
+        View zoomDecreaseButton = mPdfPageView.findViewById(R.id.zoom_decrease_button);
+        zoomDecreaseButton.performClick();
+        // Previous display step before 1.0f is 0.9f -> engine zoom = 0.9f * 0.6f = 0.54f
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(0.9f * 0.6f, 0.001f));
+    }
+
+    @Test
+    public void testDocumentReloadResetsDefaultZoom() {
+        PdfToolbarCoordinator coordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        coordinator.onDocumentLoaded(50, "first.pdf");
+        coordinator.setDefaultZoomLevel(0.6f);
+        coordinator.onViewportChanged(0, 0.6f);
+        assertEquals(0.6f, coordinator.getDefaultZoomLevel(), 0.001f);
+
+        // Reload a new document with different initial zoom (e.g. 1.5f)
+        coordinator.onDocumentLoaded(10, "second.pdf");
+        assertEquals(-1.0f, coordinator.getDefaultZoomLevel(), 0.001f);
+
+        coordinator.setDefaultZoomLevel(1.5f);
+        coordinator.onViewportChanged(0, 1.5f);
+        assertEquals(1.5f, coordinator.getDefaultZoomLevel(), 0.001f);
+        TextView zoomValue = mPdfPageView.findViewById(R.id.zoom_value);
         assertEquals("100%", zoomValue.getText().toString());
     }
 
@@ -176,7 +233,7 @@ public class PdfToolbarCoordinatorUnitTest {
         TextView pageCountDivider = mPdfPageView.findViewById(R.id.page_count_divider);
         TextView pageCount = mPdfPageView.findViewById(R.id.page_count);
         assertEquals(
-                "99 / 100",
+                INITIAL_PAGE_NUMBER + " / " + PAGE_COUNT,
                 currentPage.getText().toString()
                         + pageCountDivider.getText().toString()
                         + pageCount.getText().toString());
@@ -184,19 +241,115 @@ public class PdfToolbarCoordinatorUnitTest {
         assertEquals("100%", zoomValue.getText().toString());
     }
 
+    @Test
+    public void testCurrentPageAccessibilityNodeInfo() {
+        EditText currentPage = mPdfPageView.findViewById(R.id.current_page);
+        AccessibilityDelegateCompat delegate = ViewCompat.getAccessibilityDelegate(currentPage);
+        assertNotNull(delegate);
+        AccessibilityNodeInfoCompat info = AccessibilityNodeInfoCompat.obtain();
+        delegate.onInitializeAccessibilityNodeInfo(currentPage, info);
+        assertEquals("Page 50 of 100", info.getStateDescription().toString());
+
+        mPdfToolbarCoordinator.onViewportChanged(9, 1.0f);
+        info = AccessibilityNodeInfoCompat.obtain();
+        delegate.onInitializeAccessibilityNodeInfo(currentPage, info);
+        assertEquals("Page 10 of 100", info.getStateDescription().toString());
+
+        mPdfToolbarCoordinator.onDocumentLoaded(200, "new_title.pdf");
+        info = AccessibilityNodeInfoCompat.obtain();
+        delegate.onInitializeAccessibilityNodeInfo(currentPage, info);
+        assertEquals("Page 10 of 200", info.getStateDescription().toString());
+    }
+
     // Regression test: onViewportChanged with a zoom value just below 5.0
     // formats as "500%" via "%.0f%%", which parses back to exactly 5.0f.  When the user then
-    // clicks zoom-in, getNextZoomLevel(5.0f, true) used to throw IndexOutOfBoundsException
+    // clicks zoom-in, getNextEngineZoomLevel(5.0f, true) used to throw IndexOutOfBoundsException
     // because the while-loop advanced index to mZoomLevels.size().
     @Test
     public void testZoomIncrease_atMaxZoom_doesNotCrash() {
-        // 4.999f < 5.0f, so the zoom-increase button is enabled...
         mPdfToolbarCoordinator.onViewportChanged(0, 4.999f);
-        // ...but "%.0f%%" rounds 499.9 → "500%", which parses back to 5.0f.
         View zoomIncreaseButton = mPdfPageView.findViewById(R.id.zoom_increase_button);
         // Should not throw and should clamp to the maximum zoom level (5.0f).
         zoomIncreaseButton.performClick();
         verify(mDelegate).changeZoomLevel(5.0f);
+    }
+
+    @Test
+    public void testZoomButtonsEnablement_atBoundaries() {
+        View zoomIncreaseButton = mPdfPageView.findViewById(R.id.zoom_increase_button);
+        View zoomDecreaseButton = mPdfPageView.findViewById(R.id.zoom_decrease_button);
+
+        // At minimum zoom (0.25f): decrease is disabled, increase is enabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.25f);
+        assertFalse(zoomDecreaseButton.isEnabled());
+        assertTrue(zoomIncreaseButton.isEnabled());
+
+        // Within ZOOM_EPSILON above minimum zoom (e.g. 0.254f <= 0.255f): decrease is disabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.254f);
+        assertFalse(zoomDecreaseButton.isEnabled());
+        assertTrue(zoomIncreaseButton.isEnabled());
+
+        // Beyond ZOOM_EPSILON above minimum zoom (e.g. 0.256f > 0.255f): decrease is enabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.256f);
+        assertTrue(zoomDecreaseButton.isEnabled());
+        assertTrue(zoomIncreaseButton.isEnabled());
+
+        // At maximum zoom (5.0f): increase is disabled, decrease is enabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 5.0f);
+        assertTrue(zoomDecreaseButton.isEnabled());
+        assertFalse(zoomIncreaseButton.isEnabled());
+
+        // Within ZOOM_EPSILON below maximum zoom (e.g. 4.996f >= 4.995f): increase is disabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 4.996f);
+        assertTrue(zoomDecreaseButton.isEnabled());
+        assertFalse(zoomIncreaseButton.isEnabled());
+
+        // Beyond ZOOM_EPSILON below maximum zoom (e.g. 4.994f < 4.995f): increase is enabled.
+        mPdfToolbarCoordinator.onViewportChanged(0, 4.994f);
+        assertTrue(zoomDecreaseButton.isEnabled());
+        assertTrue(zoomIncreaseButton.isEnabled());
+    }
+
+    @Test
+    public void testZoomWithFloatingPointImprecision() {
+        View zoomIncreaseButton = mPdfPageView.findViewById(R.id.zoom_increase_button);
+        View zoomDecreaseButton = mPdfPageView.findViewById(R.id.zoom_decrease_button);
+
+        // Slightly above 0.33f (e.g. 0.331f) matches 0.33f and should step down to 0.25f
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.331f);
+        zoomDecreaseButton.performClick();
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(0.25f, 0.001f));
+
+        // Slightly below 0.33f (e.g. 0.329f) matches 0.33f and should step up to 0.5f
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.329f);
+        zoomIncreaseButton.performClick();
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(0.5f, 0.001f));
+
+        // Slightly below 1.0f (e.g. 0.999f) matches 1.0f and should step up to 1.1f
+        mPdfToolbarCoordinator.onViewportChanged(0, 0.999f);
+        zoomIncreaseButton.performClick();
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(1.1f, 0.001f));
+
+        // Slightly above 1.0f (e.g. 1.001f) matches 1.0f and should step down to 0.9f
+        mPdfToolbarCoordinator.onViewportChanged(0, 1.001f);
+        zoomDecreaseButton.performClick();
+        verify(mDelegate).changeZoomLevel(AdditionalMatchers.eq(0.9f, 0.001f));
+    }
+
+    @Test
+    public void testTwoPagesPerRowToggle_convertsDisplayZoomToEngineZoom() {
+        mPdfToolbarCoordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        mPdfToolbarCoordinator.onDocumentLoaded(10, TITLE);
+        mPdfToolbarCoordinator.setDefaultZoomLevel(0.5f);
+        mPdfToolbarCoordinator.onViewportChanged(0, 1.0f); // display zoom = 1.0f / 0.5f = 2.0f
+
+        ListView listView = openMoreMenu();
+        View itemView = listView.getAdapter().getView(0, null, listView);
+
+        itemView.performClick();
+        // Display zoom is 2.0f; engine zoom passed to delegate should be 2.0f * 0.5f = 1.0f
+        verify(mDelegate)
+                .toggleTwoPagesPerRow(eq(true), AdditionalMatchers.eq(1.0f, 0.001f), eq(0));
     }
 
     @Test
@@ -221,50 +374,43 @@ public class PdfToolbarCoordinatorUnitTest {
     public void testFitToPageToggle_recordsMetric() {
         View fitToPageButton = mPdfPageView.findViewById(R.id.fit_to_page_button);
 
-        // First click (vertical)
-        var histogramWatcherVertical =
+        // First click (fit to page)
+        var histogramWatcherFitToPage =
                 HistogramWatcher.newSingleRecordWatcher(
-                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_PAGE_VERTICAL);
+                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_PAGE);
         fitToPageButton.performClick();
-        histogramWatcherVertical.assertExpected();
+        histogramWatcherFitToPage.assertExpected();
 
-        // Second click (horizontal)
-        var histogramWatcherHorizontal =
+        // Second click (fit to width)
+        var histogramWatcherFitToWidth =
                 HistogramWatcher.newSingleRecordWatcher(
-                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_PAGE_HORIZONTAL);
+                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_WIDTH);
         fitToPageButton.performClick();
-        histogramWatcherHorizontal.assertExpected();
+        histogramWatcherFitToWidth.assertExpected();
     }
 
     @Test
     public void testFitToPageViaMenu_recordsMetric() {
-        PdfToolbar toolbar = mPdfPageView.findViewById(R.id.pdf_toolbar);
-        float density = mActivity.getResources().getDisplayMetrics().density;
         // Layout narrow to hide fit-to-page button and show it in the menu
-        int widthPx = (int) (680 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(680);
 
-        View moreMenuButton = mPdfPageView.findViewById(R.id.more_menu_button);
-        moreMenuButton.performClick();
-
-        View contentView = mSpyPopupWindow.getContentView();
-        android.widget.ListView listView = contentView.findViewById(R.id.menu_list);
+        ListView listView = openMoreMenu();
         View fitItemView = null;
         for (int i = 0; i < listView.getAdapter().getCount(); i++) {
             View itemView = listView.getAdapter().getView(i, null, listView);
             TextView textView = itemView.findViewById(R.id.menu_item_text);
             String text = textView.getText().toString();
-            if (text.equals(mActivity.getString(R.string.pdf_fit_height))
+            if (text.equals(mActivity.getString(R.string.pdf_fit_page))
                     || text.equals(mActivity.getString(R.string.pdf_fit_width))) {
                 fitItemView = itemView;
                 break;
             }
         }
-        org.junit.Assert.assertNotNull("Fit to page menu item should be found", fitItemView);
+        assertNotNull("Fit to page menu item should be found", fitItemView);
 
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
-                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_PAGE_VERTICAL);
+                        "Android.Pdf.ToolbarAction", PdfToolbarAction.FIT_TO_PAGE);
         fitItemView.performClick();
         histogramWatcher.assertExpected();
     }
@@ -278,18 +424,17 @@ public class PdfToolbarCoordinatorUnitTest {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Android.Pdf.ToolbarAction", PdfToolbarAction.PAGE_NAVIGATION);
-        currentPage.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+        currentPage.onEditorAction(EditorInfo.IME_ACTION_GO);
         histogramWatcher.assertExpected();
     }
 
     @Test
     public void testOnDocumentLoaded() {
-        // Initial state from constructor is 99/100
-        mPdfToolbarCoordinator.onDocumentLoaded(50, "test_title.pdf");
+        mPdfToolbarCoordinator.onDocumentLoaded(/* pageCount= */ 50, TITLE);
         TextView currentPage = mPdfPageView.findViewById(R.id.current_page);
         TextView pageCount = mPdfPageView.findViewById(R.id.page_count);
-        // Current page remains 99 (default), total page count becomes 50
-        assertEquals("99", currentPage.getText().toString());
+        // Current page remains default, total page count becomes 50
+        assertEquals(INITIAL_PAGE_NUMBER, currentPage.getText().toString());
         assertEquals("50", pageCount.getText().toString());
         TextView title = mPdfPageView.findViewById(R.id.pdf_title);
         assertEquals("test_title.pdf", title.getText().toString());
@@ -297,31 +442,34 @@ public class PdfToolbarCoordinatorUnitTest {
 
     @Test
     public void testFitToPageToggle() {
-        // Default current page is 99 (1-indexed), so pageIndex should be 98.
+        // Default current page is 1-indexed, so pageIndex should be INITIAL_PAGE_NUMBER - 1.
         View fitToPageButton = mPdfPageView.findViewById(R.id.fit_to_page_button);
+        int targetPageIndex = Integer.parseInt(INITIAL_PAGE_NUMBER) - 1;
 
-        // Initial state: click triggers fit-to-height and changes state to fit-to-width.
-        fitToPageButton.performClick();
-        verify(mDelegate).toggleFitToPage(true, 98);
+        assertEquals(
+                mActivity.getString(R.string.pdf_fit_page),
+                fitToPageButton.getContentDescription().toString());
 
-        // Second click triggers fit-to-width and changes state back to fit-to-height.
+        // Initial state: click triggers fit-to-page and changes state to fit-to-width.
         fitToPageButton.performClick();
-        verify(mDelegate).toggleFitToPage(false, 98);
+        verify(mDelegate).toggleFitToPage(true, targetPageIndex);
+        assertEquals(
+                mActivity.getString(R.string.pdf_fit_width),
+                fitToPageButton.getContentDescription().toString());
+
+        // Second click triggers fit-to-width and changes state back to fit-to-page.
+        fitToPageButton.performClick();
+        verify(mDelegate).toggleFitToPage(false, targetPageIndex);
+        assertEquals(
+                mActivity.getString(R.string.pdf_fit_page),
+                fitToPageButton.getContentDescription().toString());
     }
 
     @Test
     public void testTwoPagesPerRowToggle_viaMenu_toggleBehavior() {
         // 1. Initial State: Single Page View is active (TWO_PAGES_PER_ROW_ACTIVE = false)
-        // Click more menu button
-        View moreMenuButton = mPdfPageView.findViewById(R.id.more_menu_button);
-        org.junit.Assert.assertNotNull("More menu button should not be null", moreMenuButton);
-        moreMenuButton.performClick();
-
-        // Get content view
-        View contentView = mSpyPopupWindow.getContentView();
-        org.junit.Assert.assertNotNull("Popup content view should not be null", contentView);
-        android.widget.ListView listView = contentView.findViewById(R.id.menu_list);
-        org.junit.Assert.assertNotNull("List view should be found", listView);
+        ListView listView = openMoreMenu();
+        assertNotNull("List view should be found", listView);
 
         // Verify first item is "Two-page view" and has NO checkmark
         View itemView = listView.getAdapter().getView(0, null, listView);
@@ -333,22 +481,12 @@ public class PdfToolbarCoordinatorUnitTest {
 
         // Click "Two-page view" -> toggles to true
         itemView.performClick();
-        verify(mDelegate).toggleTwoPagesPerRow(true, 1.0f, 98);
-        verify(mSpyPopupWindow).dismiss();
+        verify(mDelegate)
+                .toggleTwoPagesPerRow(true, 1.0f, Integer.parseInt(INITIAL_PAGE_NUMBER) - 1);
 
         // 2. Second State: Two Page View is active (TWO_PAGES_PER_ROW_ACTIVE = true)
-        // Reset the spy for the next popup window creation
-        mSpyPopupWindow = spy(new ChromePopupWindow(mActivity));
-        when(mMockUiWidgetFactory.createPopupWindow(any())).thenReturn(mSpyPopupWindow);
-        doNothing()
-                .when(mSpyPopupWindow)
-                .showAtLocation(any(View.class), anyInt(), anyInt(), anyInt());
-
-        // Click more menu button again
-        moreMenuButton.performClick();
-
-        contentView = mSpyPopupWindow.getContentView();
-        listView = contentView.findViewById(R.id.menu_list);
+        // Re-open the menu
+        listView = openMoreMenu();
 
         // Verify first item is now "Single page view" and has NO checkmark
         itemView = listView.getAdapter().getView(0, null, listView);
@@ -360,15 +498,90 @@ public class PdfToolbarCoordinatorUnitTest {
 
         // Click "Single page view" -> toggles to false
         itemView.performClick();
-        verify(mDelegate).toggleTwoPagesPerRow(false, 1.0f, 98);
-        verify(mSpyPopupWindow).dismiss();
+        verify(mDelegate)
+                .toggleTwoPagesPerRow(false, 1.0f, Integer.parseInt(INITIAL_PAGE_NUMBER) - 1);
+    }
+
+    @Test
+    public void testTwoPagesPerRowToggle_landsOnFirstPage() {
+        // Assume pages 3 and 4 (0-indexed 2 and 3) are visible in two-page view.
+        // calculateCurrentPage sets firstVisiblePage to 2 (Page 3).
+        mPdfToolbarCoordinator.onViewportChanged(2, 1.0f);
+        TextView currentPage = mPdfPageView.findViewById(R.id.current_page);
+        assertEquals("3", currentPage.getText().toString());
+
+        // Toggle to two-page view
+        ListView listView = openMoreMenu();
+        View itemView = listView.getAdapter().getView(0, null, listView);
+        itemView.performClick();
+        verify(mDelegate).toggleTwoPagesPerRow(true, 1.0f, 2);
+
+        // In two-page view, viewport reports page 2 (page 3)
+        mPdfToolbarCoordinator.onViewportChanged(2, 1.0f);
+        assertEquals("3", currentPage.getText().toString());
+
+        // Toggle to single page view
+        listView = openMoreMenu();
+        itemView = listView.getAdapter().getView(0, null, listView);
+        itemView.performClick();
+
+        // Verify it switches to single page view landing on page 3 (0-indexed 2)
+        verify(mDelegate).toggleTwoPagesPerRow(false, 1.0f, 2);
+    }
+
+    @Test
+    public void testTwoPagesPerRowToggle_beforeViewportChanged() {
+        mPdfToolbarCoordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        ListView listView = openMoreMenu();
+        View itemView = listView.getAdapter().getView(0, null, listView);
+
+        itemView.performClick();
+        verify(mDelegate).toggleTwoPagesPerRow(true, 1.0f, 0);
+    }
+
+    @Test
+    public void testFitToPageToggle_beforeViewportChanged() {
+        PdfToolbarCoordinator coordinator = new PdfToolbarCoordinator(mPdfPageView, mDelegate);
+        View fitToPageButton = mPdfPageView.findViewById(R.id.fit_to_page_button);
+        fitToPageButton.performClick();
+        verify(mDelegate).toggleFitToPage(true, 0);
+    }
+
+    @Test
+    public void testTwoPagesPerRowReset() {
+        ListView listView = openMoreMenu();
+
+        View itemView = listView.getAdapter().getView(0, null, listView);
+        itemView.performClick();
+
+        mPdfToolbarCoordinator.resetTwoPagesPerRow();
+        // Re-open the menu
+        listView = openMoreMenu();
+
+        itemView = listView.getAdapter().getView(0, null, listView);
+        TextView textView = itemView.findViewById(R.id.menu_item_text);
+        assertEquals(
+                mActivity.getString(R.string.pdf_two_page_view), textView.getText().toString());
+    }
+
+    @Test
+    public void testOnDocumentLoaded_resetsTwoPagesPerRow() {
+        ListView listView = openMoreMenu();
+        View itemView = listView.getAdapter().getView(0, null, listView);
+        itemView.performClick();
+
+        // Reload and re-open the menu
+        mPdfToolbarCoordinator.onDocumentLoaded(PAGE_COUNT, TITLE);
+        listView = openMoreMenu();
+
+        itemView = listView.getAdapter().getView(0, null, listView);
+        TextView textView = itemView.findViewById(R.id.menu_item_text);
+        assertEquals(
+                mActivity.getString(R.string.pdf_two_page_view), textView.getText().toString());
     }
 
     @Test
     public void testAdaptiveHiding() {
-        PdfToolbar toolbar = mPdfPageView.findViewById(R.id.pdf_toolbar);
-        org.junit.Assert.assertNotNull("Toolbar should not be null", toolbar);
-
         View downloadButton = mPdfPageView.findViewById(R.id.download_button);
         View fitToPageButton = mPdfPageView.findViewById(R.id.fit_to_page_button);
         View zoomDecreaseButton = mPdfPageView.findViewById(R.id.zoom_decrease_button);
@@ -376,15 +589,13 @@ public class PdfToolbarCoordinatorUnitTest {
         View editButton = mPdfPageView.findViewById(R.id.edit_button);
         View title = mPdfPageView.findViewById(R.id.pdf_title);
 
-        View pageZoomDivider = mPdfPageView.findViewById(R.id.page_zoom_divider);
+        View centerGroup = mPdfPageView.findViewById(R.id.pdf_toolbar_group_center);
+        View navZoomDivider = mPdfPageView.findViewById(R.id.nav_zoom_divider);
         View zoomFitDivider = mPdfPageView.findViewById(R.id.zoom_fit_divider);
         View fitEditDivider = mPdfPageView.findViewById(R.id.fit_edit_divider);
 
-        float density = mActivity.getResources().getDisplayMetrics().density;
-
         // State 1: Wide screen (e.g. 900dp) -> All should be visible
-        int widthPx = (int) (900 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(900);
 
         assertEquals(
                 PdfUtils.isInlinePdfV2Enabled() ? View.VISIBLE : View.GONE,
@@ -393,9 +604,10 @@ public class PdfToolbarCoordinatorUnitTest {
         assertEquals(View.VISIBLE, zoomDecreaseButton.getVisibility());
         assertEquals(View.VISIBLE, currentPage.getVisibility());
         assertEquals(View.VISIBLE, editButton.getVisibility());
-        assertEquals(View.VISIBLE, pageZoomDivider.getVisibility());
+        assertEquals(View.VISIBLE, navZoomDivider.getVisibility());
         assertEquals(View.VISIBLE, zoomFitDivider.getVisibility());
         assertEquals(View.VISIBLE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, centerGroup.getVisibility());
 
         // Verify title is constrained to center group
         ConstraintLayout.LayoutParams layoutParams =
@@ -403,66 +615,66 @@ public class PdfToolbarCoordinatorUnitTest {
         assertEquals(R.id.pdf_toolbar_group_center, layoutParams.endToStart);
 
         // State 2: Narrower (e.g. 780dp) -> Download should be GONE, others VISIBLE
-        widthPx = (int) (780 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(780);
         assertEquals(View.GONE, downloadButton.getVisibility());
         assertEquals(View.VISIBLE, fitToPageButton.getVisibility());
         assertEquals(View.VISIBLE, zoomDecreaseButton.getVisibility());
         assertEquals(View.VISIBLE, currentPage.getVisibility());
         assertEquals(View.VISIBLE, editButton.getVisibility());
-        assertEquals(View.VISIBLE, pageZoomDivider.getVisibility());
+        assertEquals(View.VISIBLE, navZoomDivider.getVisibility());
         assertEquals(View.VISIBLE, zoomFitDivider.getVisibility());
         assertEquals(View.VISIBLE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, centerGroup.getVisibility());
 
         // State 3: Narrower (e.g. 720dp) -> Download GONE, others VISIBLE (was Download and Rotate
         // GONE)
-        widthPx = (int) (720 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(720);
         assertEquals(View.GONE, downloadButton.getVisibility());
         assertEquals(View.VISIBLE, fitToPageButton.getVisibility());
         assertEquals(View.VISIBLE, zoomDecreaseButton.getVisibility());
         assertEquals(View.VISIBLE, currentPage.getVisibility());
         assertEquals(View.VISIBLE, editButton.getVisibility());
-        assertEquals(View.VISIBLE, pageZoomDivider.getVisibility());
+        assertEquals(View.VISIBLE, navZoomDivider.getVisibility());
         assertEquals(View.VISIBLE, zoomFitDivider.getVisibility());
         assertEquals(View.VISIBLE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, centerGroup.getVisibility());
 
         // State 4: Narrower (e.g. 680dp) -> Download, Fit GONE (was Download, Rotate, Fit GONE)
-        widthPx = (int) (680 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(680);
         assertEquals(View.GONE, downloadButton.getVisibility());
         assertEquals(View.GONE, fitToPageButton.getVisibility());
         assertEquals(View.VISIBLE, zoomDecreaseButton.getVisibility());
         assertEquals(View.VISIBLE, currentPage.getVisibility());
         assertEquals(View.VISIBLE, editButton.getVisibility());
-        assertEquals(View.VISIBLE, pageZoomDivider.getVisibility());
+        assertEquals(View.VISIBLE, navZoomDivider.getVisibility());
         assertEquals(View.GONE, zoomFitDivider.getVisibility());
-        assertEquals(View.GONE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, centerGroup.getVisibility());
 
         // State 5: Narrower (e.g. 620dp) -> Download, Fit, Zoom GONE (was Download, Rotate, Fit,
         // Zoom GONE)
-        widthPx = (int) (620 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(620);
         assertEquals(View.GONE, downloadButton.getVisibility());
         assertEquals(View.GONE, fitToPageButton.getVisibility());
         assertEquals(View.GONE, zoomDecreaseButton.getVisibility());
         assertEquals(View.VISIBLE, currentPage.getVisibility());
         assertEquals(View.VISIBLE, editButton.getVisibility());
-        assertEquals(View.GONE, pageZoomDivider.getVisibility());
+        assertEquals(View.GONE, navZoomDivider.getVisibility());
         assertEquals(View.GONE, zoomFitDivider.getVisibility());
-        assertEquals(View.GONE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, fitEditDivider.getVisibility());
+        assertEquals(View.VISIBLE, centerGroup.getVisibility());
 
         // State 6: Most narrow (e.g. 550dp) -> All center gone, only print/menu/title remain
-        widthPx = (int) (550 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(550);
         assertEquals(View.GONE, downloadButton.getVisibility());
         assertEquals(View.GONE, fitToPageButton.getVisibility());
         assertEquals(View.GONE, zoomDecreaseButton.getVisibility());
         assertEquals(View.GONE, currentPage.getVisibility());
         assertEquals(View.GONE, editButton.getVisibility());
-        assertEquals(View.GONE, pageZoomDivider.getVisibility());
+        assertEquals(View.GONE, navZoomDivider.getVisibility());
         assertEquals(View.GONE, zoomFitDivider.getVisibility());
         assertEquals(View.GONE, fitEditDivider.getVisibility());
+        assertEquals(View.GONE, centerGroup.getVisibility());
 
         // Print and More menu should still be visible
         View printButton = mPdfPageView.findViewById(R.id.print_button);
@@ -476,49 +688,42 @@ public class PdfToolbarCoordinatorUnitTest {
     }
 
     @Test
-    public void testKeyboardShortcuts_zoomIn() {
-        // Current zoom is 1.0f (set in setUp)
-        // Next zoom should be 1.1f
-        KeyEvent event =
-                new KeyEvent(
-                        0,
-                        0,
-                        KeyEvent.ACTION_DOWN,
-                        KeyEvent.KEYCODE_EQUALS,
-                        0,
-                        KeyEvent.META_CTRL_ON);
-        assertTrue(mPdfToolbarCoordinator.onKey(mPdfPageView, KeyEvent.KEYCODE_EQUALS, event));
-        verify(mDelegate).changeZoomLevel(1.1f);
+    public void testGetNextEngineZoomLevel_increase() {
+        // Current zoom is 1.0f
+        mPdfToolbarCoordinator.onViewportChanged(98, 1.0f);
+        assertEquals(1.1f, mPdfToolbarCoordinator.getNextEngineZoomLevel(true), 0.001f);
+
+        // Zoom level not in list: 1.05f
+        mPdfToolbarCoordinator.onViewportChanged(98, 1.05f);
+        assertEquals(1.1f, mPdfToolbarCoordinator.getNextEngineZoomLevel(true), 0.001f);
     }
 
     @Test
-    public void testKeyboardShortcuts_zoomOut() {
-        // Current zoom is 1.0f (set in setUp)
-        // Previous zoom should be 0.9f
-        KeyEvent event =
-                new KeyEvent(
-                        0,
-                        0,
-                        KeyEvent.ACTION_DOWN,
-                        KeyEvent.KEYCODE_MINUS,
-                        0,
-                        KeyEvent.META_CTRL_ON);
-        assertTrue(mPdfToolbarCoordinator.onKey(mPdfPageView, KeyEvent.KEYCODE_MINUS, event));
-        verify(mDelegate).changeZoomLevel(0.9f);
+    public void testGetNextEngineZoomLevel_decrease() {
+        // Current zoom is 1.0f
+        mPdfToolbarCoordinator.onViewportChanged(98, 1.0f);
+        assertEquals(0.9f, mPdfToolbarCoordinator.getNextEngineZoomLevel(false), 0.001f);
+
+        // Zoom level not in list: 1.05f
+        mPdfToolbarCoordinator.onViewportChanged(98, 1.05f);
+        assertEquals(1.0f, mPdfToolbarCoordinator.getNextEngineZoomLevel(false), 0.001f);
     }
 
     @Test
-    public void testKeyboardShortcuts_noCtrl() {
-        // Simulate "=" without CTRL
-        KeyEvent event = new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_EQUALS, 0, 0);
-        assertFalse(mPdfToolbarCoordinator.onKey(mPdfPageView, KeyEvent.KEYCODE_EQUALS, event));
-        verify(mDelegate, org.mockito.Mockito.never()).changeZoomLevel(anyFloat());
+    public void testGetNextEngineZoomLevel_boundary() {
+        // Max zoom is 5.0f
+        mPdfToolbarCoordinator.onViewportChanged(98, 5.0f);
+        assertNull(mPdfToolbarCoordinator.getNextEngineZoomLevel(true));
+
+        // Min zoom is 0.25f
+        mPdfToolbarCoordinator.onViewportChanged(98, 0.25f);
+        assertNull(mPdfToolbarCoordinator.getNextEngineZoomLevel(false));
     }
 
     @Test
     public void testPrintButtonClick() {
         View printButton = mPdfPageView.findViewById(R.id.print_button);
-        org.junit.Assert.assertNotNull("Print button should not be null", printButton);
+        assertNotNull("Print button should not be null", printButton);
         printButton.performClick();
         verify(mDelegate).print();
     }
@@ -526,48 +731,66 @@ public class PdfToolbarCoordinatorUnitTest {
     @Test
     public void testEditButtonClick() {
         View editButton = mPdfPageView.findViewById(R.id.edit_button);
-        org.junit.Assert.assertNotNull("Edit button should not be null", editButton);
+        assertNotNull("Edit button should not be null", editButton);
+
+        var histogramExpectation =
+                HistogramWatcher.newSingleRecordWatcher(
+                        "Android.Pdf.ToolbarAction", PdfToolbarAction.ANNOTATION);
 
         // Initial state: EDIT_MODE_ACTIVE is false (default)
-        // Click should toggle it to true, calling setEditMode(true)
+        // Click should enter edit mode, calling enterEditMode()
         editButton.performClick();
-        verify(mDelegate).setEditMode(true);
+        verify(mDelegate).enterEditMode();
+        histogramExpectation.assertExpected();
 
         // Now set the model to active (simulating delegate callback -> coordinator -> model update)
         mPdfToolbarCoordinator.setEditModeActive(true);
 
-        // Click again should toggle it to false, calling setEditMode(false)
+        histogramExpectation =
+                HistogramWatcher.newBuilder().expectNoRecords("Android.Pdf.ToolbarAction").build();
+
+        // Click again while already in edit mode: should NOT exit edit mode or call exitEditMode()
         editButton.performClick();
-        verify(mDelegate).setEditMode(false);
+        verify(mDelegate, never()).exitEditMode();
+        histogramExpectation.assertExpected();
+    }
+
+    @Test
+    public void testEditButton_EditDisabled() {
+        PdfUtils.setInlinePdfV2EditEnabledForTesting(false);
+        View pageView = LayoutInflater.from(mActivity).inflate(R.layout.pdf_page, null);
+        PdfToolbarCoordinator coordinator = new PdfToolbarCoordinator(pageView, mDelegate);
+        PdfToolbar toolbar = pageView.findViewById(R.id.pdf_toolbar);
+        View editButton = pageView.findViewById(R.id.edit_button);
+        View fitEditDivider = pageView.findViewById(R.id.fit_edit_divider);
+
+        // Wide screen (e.g. 900dp) -> Edit button and fit_edit_divider should be
+        // GONE when edit is disabled
+        setToolbarWidth(toolbar, 900);
+
+        assertEquals(View.GONE, editButton.getVisibility());
+        assertEquals(View.GONE, fitEditDivider.getVisibility());
     }
 
     @Test
     @DisableFeatures(ChromeFeatureList.INLINE_PDF_V2_DOWNLOAD)
     public void testDownloadButton_FeatureDisabled() {
-        PdfToolbar toolbar = mPdfPageView.findViewById(R.id.pdf_toolbar);
-        org.junit.Assert.assertNotNull("Toolbar should not be null", toolbar);
-
         View downloadButton = mPdfPageView.findViewById(R.id.download_button);
-        float density = mActivity.getResources().getDisplayMetrics().density;
 
         // Wide screen (e.g. 900dp) -> Should still be GONE because feature is disabled
-        int widthPx = (int) (900 * density);
-        toolbar.layout(0, 0, widthPx, 56);
+        setToolbarWidth(900);
 
         assertEquals(View.GONE, downloadButton.getVisibility());
     }
 
     @Test
     public void testDoneButtonVisibilityAndClick() {
-        PdfToolbar toolbar = mPdfPageView.findViewById(R.id.pdf_toolbar);
         View doneButton = mPdfPageView.findViewById(R.id.done_button);
         View editButton = mPdfPageView.findViewById(R.id.edit_button);
-        org.junit.Assert.assertNotNull("Done button should not be null", doneButton);
-        float density = mActivity.getResources().getDisplayMetrics().density;
+        assertNotNull("Done button should not be null", doneButton);
 
         // 1. Initial State: Edit mode inactive, wide screen -> Done button GONE
-        int wideWidthPx = (int) (900 * density);
-        toolbar.layout(0, 0, wideWidthPx, 56);
+        setToolbarWidth(900);
         assertEquals(View.GONE, doneButton.getVisibility());
 
         // 2. Wide screen, Edit mode active -> Done button VISIBLE (along with edit button)
@@ -576,14 +799,13 @@ public class PdfToolbarCoordinatorUnitTest {
         assertEquals(View.VISIBLE, doneButton.getVisibility());
 
         // 3. Narrow screen (edit button hidden), Edit mode active -> Done button still VISIBLE
-        int narrowWidthPx = (int) (550 * density);
-        toolbar.layout(0, 0, narrowWidthPx, 56);
+        setToolbarWidth(550);
         assertEquals(View.GONE, editButton.getVisibility());
         assertEquals(View.VISIBLE, doneButton.getVisibility());
 
-        // 4. Click Done button -> should call setEditMode(false)
+        // 4. Click Done button -> should call exitEditMode()
         doneButton.performClick();
-        verify(mDelegate).setEditMode(false);
+        verify(mDelegate).exitEditMode();
 
         // 5. Narrow screen, Edit mode inactive -> Done button GONE
         mPdfToolbarCoordinator.setEditModeActive(false);
@@ -603,11 +825,7 @@ public class PdfToolbarCoordinatorUnitTest {
     @Test
     public void testTwoPagesPerRowToggle_viaMenu_recordsMetric() {
         // Initial state is single page view (two page view inactive)
-        View moreMenuButton = mPdfPageView.findViewById(R.id.more_menu_button);
-        moreMenuButton.performClick();
-
-        View contentView = mSpyPopupWindow.getContentView();
-        android.widget.ListView listView = contentView.findViewById(R.id.menu_list);
+        ListView listView = openMoreMenu();
         View itemView = listView.getAdapter().getView(0, null, listView); // Two-page view item
 
         // Click "Two-page view" -> toggles to true, should record TWO_PAGE_VIEW
@@ -617,18 +835,8 @@ public class PdfToolbarCoordinatorUnitTest {
         itemView.performClick();
         histogramWatcher.assertExpected();
 
-        // Reset the spy for the next popup window creation
-        mSpyPopupWindow = spy(new ChromePopupWindow(mActivity));
-        when(mMockUiWidgetFactory.createPopupWindow(any())).thenReturn(mSpyPopupWindow);
-        doNothing()
-                .when(mSpyPopupWindow)
-                .showAtLocation(any(View.class), anyInt(), anyInt(), anyInt());
-
-        // Click more menu button again
-        moreMenuButton.performClick();
-
-        contentView = mSpyPopupWindow.getContentView();
-        listView = contentView.findViewById(R.id.menu_list);
+        // Reopen the menu
+        listView = openMoreMenu();
         itemView = listView.getAdapter().getView(0, null, listView); // Single page view item
 
         // Click "Single page view" -> toggles to false, should record SINGLE_PAGE_VIEW
@@ -641,11 +849,7 @@ public class PdfToolbarCoordinatorUnitTest {
 
     @Test
     public void testDocumentPropertiesClick_recordsMetric() {
-        View moreMenuButton = mPdfPageView.findViewById(R.id.more_menu_button);
-        moreMenuButton.performClick();
-
-        View contentView = mSpyPopupWindow.getContentView();
-        android.widget.ListView listView = contentView.findViewById(R.id.menu_list);
+        ListView listView = openMoreMenu();
         View propertiesItemView = null;
         for (int i = 0; i < listView.getAdapter().getCount(); i++) {
             View itemView = listView.getAdapter().getView(i, null, listView);
@@ -657,13 +861,20 @@ public class PdfToolbarCoordinatorUnitTest {
                 break;
             }
         }
-        org.junit.Assert.assertNotNull(
-                "Document properties menu item should be found", propertiesItemView);
+        assertNotNull("Document properties menu item should be found", propertiesItemView);
 
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Android.Pdf.ToolbarAction", PdfToolbarAction.DOCUMENT_PROPERTIES);
         propertiesItemView.performClick();
         histogramWatcher.assertExpected();
+    }
+
+    private ListView openMoreMenu() {
+        ListMenuButton menuButton = mPdfPageView.findViewById(R.id.more_menu_button);
+        menuButton.setAttachedToWindowForTesting();
+        menuButton.showMenu();
+        View contentView = mPdfToolbarCoordinator.getListMenuForTesting().getContentView();
+        return contentView.findViewById(R.id.menu_list);
     }
 }

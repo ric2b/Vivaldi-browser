@@ -18,6 +18,7 @@
 #include "base/notreached.h"
 #include "base/numerics/checked_math.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "components/viz/common/resources/shared_image_format_utils.h"
 #include "gpu/command_buffer/client/client_shared_image.h"
@@ -126,10 +127,7 @@ class TestBufferCollection {
 };
 #endif
 
-TestSharedImageInterface::TestSharedImageInterface() {
-  InitializeSharedImageCapabilities();
-}
-
+TestSharedImageInterface::TestSharedImageInterface() = default;
 TestSharedImageInterface::~TestSharedImageInterface() = default;
 
 // static
@@ -209,6 +207,9 @@ scoped_refptr<ClientSharedImage> TestSharedImageInterface::CreateSharedImage(
   // sampling is set only with a native GMB handle.
   if (si_info_copy.format.PrefersExternalSampler()) {
     si_info_copy.format.ClearPrefersExternalSampler();
+    if (si_info_copy.alpha_type == kPremul_SkAlphaType) {
+      si_info_copy.alpha_type = kUnpremul_SkAlphaType;
+    }
   }
 
   auto gmb_handle = CreateGMBHandle(si_info.format, si_info_copy.size);
@@ -244,6 +245,9 @@ TestSharedImageInterface::CreateSharedImage(
   if (buffer_handle.type == gfx::SHARED_MEMORY_BUFFER &&
       si_info_copy.format.PrefersExternalSampler()) {
     si_info_copy.format.ClearPrefersExternalSampler();
+    if (si_info_copy.alpha_type == kPremul_SkAlphaType) {
+      si_info_copy.alpha_type = kUnpremul_SkAlphaType;
+    }
   }
 
   return base::MakeRefCounted<ClientSharedImage>(
@@ -330,7 +334,7 @@ scoped_refptr<ClientSharedImage> TestSharedImageInterface::ImportSharedImage(
 }
 
 void TestSharedImageInterface::DestroySharedImage(
-    const SyncToken& sync_token,
+    std::vector<SyncToken> sync_tokens,
     const Mailbox& mailbox) {
   base::AutoLock locked(lock_);
   if (most_recent_mappable_shared_image_ &&
@@ -339,7 +343,7 @@ void TestSharedImageInterface::DestroySharedImage(
   }
 
   shared_images_.erase(mailbox);
-  most_recent_destroy_token_ = sync_token;
+  most_recent_destroy_tokens_ = std::move(sync_tokens);
 
   if (test_client_) {
     test_client_->DidDestroySharedImage();
@@ -398,6 +402,13 @@ void TestSharedImageInterface::VerifySyncToken(SyncToken& sync_token) {
 
 void TestSharedImageInterface::WaitSyncToken(const SyncToken& sync_token) {
   NOTREACHED();
+}
+
+void TestSharedImageInterface::SignalSyncToken(
+    std::vector<SyncToken> sync_tokens,
+    base::OnceClosure callback) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, std::move(callback));
 }
 
 bool TestSharedImageInterface::CanVerifySyncToken(
@@ -474,21 +485,6 @@ TestSharedImageInterface::GetCapabilities() {
 void TestSharedImageInterface::SetCapabilities(
     const SharedImageCapabilities& caps) {
   shared_image_capabilities_ = caps;
-  InitializeSharedImageCapabilities();
-}
-
-void TestSharedImageInterface::InitializeSharedImageCapabilities() {
-#if BUILDFLAG(IS_MAC)
-  // Initialize `texture_target_for_io_surfaces` to a value that is valid for
-  // ClientSharedImage to use, as unittests broadly create and use
-  // SharedImageCapabilities instances without initializing this field. The
-  // specific value is chosen to match the historical default value that was
-  // used when this state was accessed via a global variable.
-  if (!shared_image_capabilities_.texture_target_for_io_surfaces) {
-    shared_image_capabilities_.texture_target_for_io_surfaces =
-        GL_TEXTURE_RECTANGLE_ARB;
-  }
-#endif
 }
 
 }  // namespace gpu

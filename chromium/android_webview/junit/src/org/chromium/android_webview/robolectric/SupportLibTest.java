@@ -4,12 +4,9 @@
 
 package org.chromium.android_webview.robolectric;
 
-import androidx.test.filters.SmallTest;
-
 import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.annotation.Config;
 
 import org.chromium.android_webview.common.AwFeatures;
 import org.chromium.android_webview.common.WebViewCachedFlags;
@@ -31,10 +28,8 @@ import java.util.Set;
  * androidx.webkit 1.0.0 assumes these features are present and calls the methods.
  */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class SupportLibTest {
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testFeaturesExist() {
         WebViewCachedFlags.initForTesting(new InMemorySharedPreferences());
@@ -45,7 +40,6 @@ public class SupportLibTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testEnqueuePreconnectFeatureSupportedWhenLazyProfileEnabled() {
         InMemorySharedPreferences prefs = new InMemorySharedPreferences();
@@ -61,7 +55,6 @@ public class SupportLibTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testEnqueuePreconnectFeatureNotSupportedWhenLazyProfileDisabled() {
         InMemorySharedPreferences prefs = new InMemorySharedPreferences();
@@ -77,7 +70,6 @@ public class SupportLibTest {
     }
 
     @Test
-    @SmallTest
     @Feature({"AndroidWebView"})
     public void testMethodsExist() {
         testMethodExists(WebMessageBoundaryInterface.class, "getData", null, String.class);

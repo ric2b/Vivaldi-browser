@@ -4,8 +4,9 @@
 
 #include "chrome/browser/component_updater/pki_metadata_component_installer.h"
 
+#include <stdint.h>
+
 #include <algorithm>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
@@ -15,6 +16,7 @@
 #include "base/base64.h"
 #include "base/check.h"
 #include "base/compiler_specific.h"
+#include "base/containers/extend.h"
 #include "base/containers/flat_map.h"
 #include "base/containers/span.h"
 #include "base/containers/to_vector.h"
@@ -38,6 +40,7 @@
 #include "chrome/browser/component_updater/pki_metadata_fastpush_component_installer_policy.h"
 #include "chrome/browser/net/key_pinning.pb.h"
 #include "chrome/browser/net/system_network_context_manager.h"
+#include "chrome/browser/ssl/ssl_config_service_manager.h"
 #include "content/public/browser/network_service_instance.h"
 #include "net/base/features.h"
 #include "net/base/hash_value.h"
@@ -99,8 +102,12 @@ const int64_t kMaxSupportedSignerSetCompatibilityVersion = 1;
 // Ignore any MtcMetadata component update data that is older than this amount.
 // The MTC Metadata has a short useful lifetime, and since it impacts Trust
 // Anchor ID data that is sent over the wire, using a stale update would just
-// result in sending useless data for TAIs that don't work anymore.
-constexpr base::TimeDelta kMaxMtcMetadataAge = base::Days(7);
+// result in sending TAIs with landmarks that aren't usable anymore (although
+// they still indicate support for the corresponding standalone ID, at that
+// point it's better to switch to only sending the standalone ID instead.)
+//
+// CQRP draft policy allows up to 47 days as the max cert lifetime.
+constexpr base::TimeDelta kMaxMtcMetadataAge = base::Days(47);
 
 const base::FilePath::CharType kCTConfigProtoFileName[] =
     FILE_PATH_LITERAL("ct_config.pb");
@@ -154,14 +161,9 @@ network::mojom::CTLogInfo::LogType ProtoLogTypeToLogType(
 // Converts a protobuf repeated bytes array to an array of uint8_t arrays.
 std::vector<std::vector<uint8_t>> BytesArrayFromProtoBytes(
     const google::protobuf::RepeatedPtrField<std::string>& proto_bytes) {
-  std::vector<std::vector<uint8_t>> bytes;
-  bytes.reserve(proto_bytes.size());
-  std::ranges::transform(
-      proto_bytes, std::back_inserter(bytes), [](const std::string& element) {
-        const auto bytes = base::as_byte_span(element);
-        return std::vector<uint8_t>(bytes.begin(), bytes.end());
-      });
-  return bytes;
+  return base::ToVector(proto_bytes, [](const std::string& element) {
+    return base::ToVector(base::as_byte_span(element));
+  });
 }
 
 // Converts a protobuf repeated bytes array to an array of SHA256HashValues.
@@ -195,27 +197,29 @@ PKIMetadataComponentInstallerService::PKIMetadataComponentInstallerService() {
   // to initialize the data from the compiled in versions so that on
   // startup/first run the TAI data is calculated correctly regardless which
   // order and timing the components initialize in.
-  crs_trust_anchor_ids_ =
-      net::TrustStoreChrome::GetTrustAnchorIDsFromCompiledInRootStore();
+  if (base::FeatureList::IsEnabled(net::features::kNonMtcTrustAnchorIDs)) {
+    crs_trust_anchor_ids_ =
+        net::TrustStoreChrome::GetTrustAnchorIDsFromCompiledInRootStore();
+  }
 
   if (base::FeatureList::IsEnabled(net::features::kVerifyMTCs)) {
-    auto trusted_mtc_logids =
-        net::TrustStoreChrome::GetTrustedMtcLogIDsFromCompiledInRootStore();
-    crs_trusted_mtc_logids_ = absl::flat_hash_set<std::vector<uint8_t>>(
-        trusted_mtc_logids.begin(), trusted_mtc_logids.end());
+    auto trusted_mtc_ca_ids =
+        net::TrustStoreChrome::GetTrustedMtcCaIDsFromCompiledInRootStore();
+    crs_trusted_mtc_ca_ids_ = absl::flat_hash_set<std::vector<uint8_t>>(
+        trusted_mtc_ca_ids.begin(), trusted_mtc_ca_ids.end());
   }
 }
 
-PKIMetadataComponentInstallerService::MtcLogIdAndLandmarkTrustAnchorId::
-    MtcLogIdAndLandmarkTrustAnchorId() = default;
-PKIMetadataComponentInstallerService::MtcLogIdAndLandmarkTrustAnchorId::
-    ~MtcLogIdAndLandmarkTrustAnchorId() = default;
-PKIMetadataComponentInstallerService::MtcLogIdAndLandmarkTrustAnchorId::
-    MtcLogIdAndLandmarkTrustAnchorId(MtcLogIdAndLandmarkTrustAnchorId&&) =
+PKIMetadataComponentInstallerService::MtcCaIdAndLandmarkTrustAnchorIds::
+    MtcCaIdAndLandmarkTrustAnchorIds() = default;
+PKIMetadataComponentInstallerService::MtcCaIdAndLandmarkTrustAnchorIds::
+    ~MtcCaIdAndLandmarkTrustAnchorIds() = default;
+PKIMetadataComponentInstallerService::MtcCaIdAndLandmarkTrustAnchorIds::
+    MtcCaIdAndLandmarkTrustAnchorIds(MtcCaIdAndLandmarkTrustAnchorIds&&) =
         default;
-PKIMetadataComponentInstallerService::MtcLogIdAndLandmarkTrustAnchorId::
-    MtcLogIdAndLandmarkTrustAnchorId(
-        const MtcLogIdAndLandmarkTrustAnchorId& other) = default;
+PKIMetadataComponentInstallerService::MtcCaIdAndLandmarkTrustAnchorIds::
+    MtcCaIdAndLandmarkTrustAnchorIds(
+        const MtcCaIdAndLandmarkTrustAnchorIds& other) = default;
 
 #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
 // static
@@ -334,7 +338,14 @@ void PKIMetadataComponentInstallerService::UpdateChromeRootStoreOnUI(
     ChromeRootStoreAndMtcConfig root_store_and_mtc_config) {
   auto& [chrome_root_store, mtc_config] = root_store_and_mtc_config;
   if (chrome_root_store.has_value()) {
-    UpdateCRSTrustAnchorIDs(chrome_root_store.value());
+    bool updated_tai = UpdateCRSTrustAnchorIDs(chrome_root_store.value());
+    if (mtc_config.has_value() &&
+        UpdateSignerSetTrustAnchorIDs(mtc_config.value())) {
+      updated_tai = true;
+    }
+    if (updated_tai) {
+      UpdateTrustAnchorIDsImpl();
+    }
 
     content::GetCertVerifierServiceFactory()->UpdateChromeRootStore(
         std::move(chrome_root_store.value()), std::move(mtc_config),
@@ -362,63 +373,106 @@ void PKIMetadataComponentInstallerService::UpdateMtcMetadataOnUI(
           weak_factory_.GetWeakPtr()));
 }
 
-void PKIMetadataComponentInstallerService::UpdateTrustAnchorIDsImpl() {
-  // Start with trust anchor ids of the CRS trusted anchors.
-  std::vector<std::vector<uint8_t>> trust_anchor_ids = crs_trust_anchor_ids_;
-
-  std::vector<std::vector<uint8_t>> mtc_trust_anchor_ids;
-  if (base::FeatureList::IsEnabled(net::features::kVerifyMTCs)) {
-    // Add trust anchor ids for MTC trusted subtrees.
-    //
-    // Intersect the trusted subtree anchors log_ids from fastpush, with the MTC
-    // trust anchor log_ids, and add these subtree TAIs to trust_anchor_ids.
-    //
-    // The intersection is necessary since the components update on different
-    // schedules, so it's possible to have the trusted subtrees for a MTC
-    // anchor that isn't trusted in the Chrome Root Store (or vice versa, but
-    // that doesn't matter here).
-    // A site using such a subtree will not actually be trusted unless the
-    // matching anchor is present in the CRS, so advertising support for it in
-    // TAI would lead to asking sites to send certs we can't actually verify.
-    for (const auto& signatureless_tai :
-         mtc_log_id_landmark_trust_anchor_ids_) {
-      if (crs_trusted_mtc_logids_.contains(signatureless_tai.anchor_log_id)) {
-        DVLOG(1) << "using signatureless TAI "
-                 << net::x509_util::RelativeOidToString(
-                        signatureless_tai.landmark_trust_anchor_id)
-                 << " for trusted MTC Anchor log_id="
-                 << net::x509_util::RelativeOidToString(
-                        signatureless_tai.anchor_log_id);
-        mtc_trust_anchor_ids.push_back(
-            signatureless_tai.landmark_trust_anchor_id);
-      } else {
-        DVLOG(1) << "ignoring signatureless TAI "
-                 << net::x509_util::RelativeOidToString(
-                        signatureless_tai.landmark_trust_anchor_id)
-                 << " as no trusted MTC Anchor found with log_id="
-                 << net::x509_util::RelativeOidToString(
-                        signatureless_tai.anchor_log_id);
-      }
-    }
+std::optional<SSLConfigServiceMtcLandmarkInfo>
+PKIMetadataComponentInstallerService::CalculateTrustAnchorIdsWithLandmarks() {
+  if (mtc_ca_id_landmark_trust_anchor_ids_.empty()) {
+    // There is no landmark data from the fastpush component.
+    return std::nullopt;
   }
 
+  std::vector<std::vector<uint8_t>>
+      mtc_landmark_and_standalone_trust_anchor_ids;
+  absl::flat_hash_set<std::vector<uint8_t>> trusted_mtc_ca_ids =
+      crs_trusted_mtc_ca_ids_;
+  for (const auto& landmark_info : mtc_ca_id_landmark_trust_anchor_ids_) {
+    if (!trusted_mtc_ca_ids.contains(landmark_info.ca_id)) {
+      // The fastpush component contained data for a CA that isn't trusted in
+      // the signer set. Ignore it.
+      continue;
+    }
+    // If we have landmark group TAI(s) for a MTC CA, they also imply trust
+    // of the standalone CA ID, so we don't need to advertise that
+    // separately. Remove the CA ID from the list that will be advertised.
+    trusted_mtc_ca_ids.erase(landmark_info.ca_id);
+
+    // Add the landmark group IDs to the result.
+    base::Extend(mtc_landmark_and_standalone_trust_anchor_ids,
+                 landmark_info.landmark_trust_anchor_ids);
+  }
+
+  if (mtc_landmark_and_standalone_trust_anchor_ids.empty()) {
+    // There was landmark data from the fastpush component, but it didn't
+    // match any trusted MTC CAs from the signerset.
+    return std::nullopt;
+  }
+
+  // If there were trusted MTC CAs that did not have trusted landmarks in the
+  // fastpush data (or there was no fastpush data), add those CA IDs to the
+  // result. This indicates we support these CAs for standalone MTC
+  // verification only.
+  base::Extend(mtc_landmark_and_standalone_trust_anchor_ids,
+               trusted_mtc_ca_ids);
+  return SSLConfigServiceMtcLandmarkInfo{
+      .max_usable_time = mtc_landmark_max_usable_time_,
+      .mtc_landmark_and_standalone_trust_anchor_ids =
+          mtc_landmark_and_standalone_trust_anchor_ids,
+  };
+}
+
+void PKIMetadataComponentInstallerService::UpdateTrustAnchorIDsImpl() {
   SystemNetworkContextManager* network_context_manager =
       SystemNetworkContextManager::GetInstance();
   CHECK(network_context_manager);
   network_context_manager->UpdateTrustAnchorIDs(
-      std::move(trust_anchor_ids), std::move(mtc_trust_anchor_ids),
-      mtc_metadata_update_time_seconds_);
+      crs_trust_anchor_ids_, base::ToVector(crs_trusted_mtc_ca_ids_),
+      CalculateTrustAnchorIdsWithLandmarks());
 }
 
-void PKIMetadataComponentInstallerService::UpdateCRSTrustAnchorIDs(
+bool PKIMetadataComponentInstallerService::UpdateSignerSetTrustAnchorIDs(
+    const mojo_base::ProtoWrapper& mtc_config) {
+  if (!base::FeatureList::IsEnabled(net::features::kVerifyMTCs)) {
+    return false;
+  }
+  auto message = mtc_config.As<chrome_root_store::MtcConfig>();
+  if (!message.has_value()) {
+    LOG(ERROR) << "error parsing proto for MtcConfig";
+    return false;
+  }
+  if (!message->has_signer_set() ||
+      message->signer_set().timestamp().seconds() <=
+          net::CompiledSignerSetTimestampSeconds()) {
+    DVLOG(1) << "ignored out of date SignerSet";
+    return false;
+  }
+  auto signer_set =
+      net::ChromeRootStoreSignerSet::CreateFromProto(message->signer_set());
+  if (!signer_set) {
+    LOG(ERROR) << "error parsing SignerSet";
+    return false;
+  }
+
+  absl::flat_hash_set<std::vector<uint8_t>> crs_trusted_mtc_ca_ids;
+  for (const auto& issuer : signer_set->trusted_issuers()) {
+    crs_trusted_mtc_ca_ids.insert(issuer.base_id);
+  }
+
+  crs_trusted_mtc_ca_ids_ = std::move(crs_trusted_mtc_ca_ids);
+
+  return true;
+}
+
+bool PKIMetadataComponentInstallerService::UpdateCRSTrustAnchorIDs(
     const mojo_base::ProtoWrapper& chrome_root_store) {
+  if (!base::FeatureList::IsEnabled(net::features::kNonMtcTrustAnchorIDs)) {
+    return false;
+  }
   auto message = chrome_root_store.As<chrome_root_store::RootStore>();
   if (!message.has_value()) {
     LOG(ERROR) << "error parsing proto for Chrome Root Store";
-    return;
+    return false;
   }
   if (message->version_major() <= net::CompiledChromeRootStoreVersion()) {
-    return;
+    return false;
   }
 
   // TODO(crbug.com/465497426): These methods should check the version
@@ -441,28 +495,10 @@ void PKIMetadataComponentInstallerService::UpdateCRSTrustAnchorIDs(
     }
   }
 
-  absl::flat_hash_set<std::vector<uint8_t>> crs_trusted_mtc_logids;
-  if (base::FeatureList::IsEnabled(net::features::kVerifyMTCs)) {
-    for (const auto& mtc_anchor : message->mtc_anchors()) {
-      if (mtc_anchor.tls_trust_anchor()) {
-        crs_trusted_mtc_logids.insert(
-            base::ToVector(base::as_byte_span(mtc_anchor.log_id())));
-        // TODO(crbug.com/452983502): once signatureful MTCs are supported, we
-        // should add the log ids for trusted signatureful `mtc_anchors()` to
-        // the Trust Anchor IDs that we send. This probably needs to be a
-        // different member than `crs_trust_anchor_ids` if we want to have them
-        // end up in the `mtc_trust_anchor_ids` config.
-        //
-        // (The trust anchor ids for signatureless MTCs are handled by
-        // UpdateMtcMetadataTrustAnchorIDs.)
-      }
-    }
-  }
 
   crs_trust_anchor_ids_ = std::move(crs_trust_anchor_ids);
-  crs_trusted_mtc_logids_ = std::move(crs_trusted_mtc_logids);
 
-  UpdateTrustAnchorIDsImpl();
+  return true;
 }
 
 bool PKIMetadataComponentInstallerService::UpdateMtcMetadataTrustAnchorIDs(
@@ -473,16 +509,11 @@ bool PKIMetadataComponentInstallerService::UpdateMtcMetadataTrustAnchorIDs(
     return false;
   }
 
-  // TODO(crbug.com/452986180): should the out-of-date check use the network
-  // time rather than system time?
+  // TODO(crbug.com/452986180): should the out-of-date checks use the network
+  // time rather than system time? (Both here and in ssl_config_service.)
   //
-  // TODO(crbug.com/452986180): This check prevents the component updater from
-  // loading out-of-date MTC metadata, but there is nothing to stop already
-  // loaded metadata from continuing to be used if it becomes out of date
-  // without a new component update being received. Should there be something
-  // to stop using existing data that becomes out of date if a new component
-  // update hasn't been received to replace it?  (Aside from restarting the
-  // browser.)
+  // TODO(crbug.com/452986180): We could still load old data and just ignore the
+  // trusted landmarks, since old revocation data might still be useful.
   //
   // Ignore out-of-data component data.
   // (MtcMetadata is not compiled into the binary, so there doesn't need to be
@@ -495,34 +526,45 @@ bool PKIMetadataComponentInstallerService::UpdateMtcMetadataTrustAnchorIDs(
     return false;
   }
 
-  std::vector<MtcLogIdAndLandmarkTrustAnchorId>
-      mtc_log_id_signatureless_trust_anchor_ids;
-
-  for (const auto& anchor_data : message->mtc_anchor_data()) {
-    if (!anchor_data.has_log_id() ||
-        !anchor_data.has_trusted_landmark_ids_range()) {
-      LOG(ERROR) << "ignored invalid MtcAnchorData";
-      continue;
-    }
-    const auto& tai_range = anchor_data.trusted_landmark_ids_range();
-    if (!tai_range.has_base_id() ||
-        !tai_range.has_min_active_landmark_inclusive() ||
-        !tai_range.has_last_landmark_inclusive()) {
-      LOG(ERROR) << "ignored invalid MtcAnchorData";
-      continue;
-    }
-    MtcLogIdAndLandmarkTrustAnchorId tai_entry;
-    tai_entry.anchor_log_id =
-        base::ToVector(base::as_byte_span(anchor_data.log_id()));
-    tai_entry.landmark_trust_anchor_id = net::x509_util::AppendOidComponent(
-        base::as_byte_span(tai_range.base_id()),
-        tai_range.last_landmark_inclusive());
-    mtc_log_id_signatureless_trust_anchor_ids.push_back(std::move(tai_entry));
+  // Use the ChromeRootStoreMtcMetadata class to parse the proto, which ensures
+  // that we do the same set of parsing checks as will be done when using the
+  // data in the cert verifier service.
+  // TODO(crbug.com/452986179): this does some unnecessary work in populating
+  // the revoked_serial flat_map, which isn't used here. Perhaps refactor to
+  // avoid that?
+  auto parsed =
+      net::ChromeRootStoreMtcMetadata::CreateFromMtcMetadataProto(*message);
+  if (!parsed) {
+    LOG(ERROR) << "error parsing proto for MtcMetadata";
+    return false;
   }
 
-  mtc_log_id_landmark_trust_anchor_ids_ =
-      std::move(mtc_log_id_signatureless_trust_anchor_ids);
-  mtc_metadata_update_time_seconds_ = message->update_time_seconds();
+  std::vector<MtcCaIdAndLandmarkTrustAnchorIds>
+      mtc_ca_id_landmark_trust_anchor_ids;
+  for (const auto& [ca_id, ca_data] : parsed->mtc_anchor_data()) {
+    MtcCaIdAndLandmarkTrustAnchorIds tai_entry;
+    tai_entry.ca_id = ca_id;
+    if (ca_data.trusted_landmark_ranges.empty()) {
+      // If a CA entry in the fastpush had no trusted landmark data, don't add
+      // an empty entry to the landmark trust anchor ids map.
+      // (This is not an error, it's valid to use MtcMetadata to push
+      // revocation information for a CA we don't have trusted subtrees for.)
+      continue;
+    }
+    for (const auto& landmark_range : ca_data.trusted_landmark_ranges) {
+      tai_entry.landmark_trust_anchor_ids.push_back(
+          net::x509_util::CreateMtcLandmarkGroupTrustAnchorID(
+              ca_id, landmark_range.log_number,
+              landmark_range.landmark_max_inclusive));
+    }
+    mtc_ca_id_landmark_trust_anchor_ids.push_back(std::move(tai_entry));
+  }
+
+  mtc_ca_id_landmark_trust_anchor_ids_ =
+      std::move(mtc_ca_id_landmark_trust_anchor_ids);
+  mtc_landmark_max_usable_time_ =
+      base::Time::UnixEpoch() + base::Seconds(message->update_time_seconds()) +
+      kMaxMtcMetadataAge;
 
   UpdateTrustAnchorIDsImpl();
   return true;
@@ -615,6 +657,12 @@ bool PKIMetadataComponentInstallerService::WriteCTDataForTesting(
   return base::WriteFile(path.Append(kCTConfigProtoFileName), contents);
 }
 
+void PKIMetadataComponentInstallerService::
+    AllowOldCTUpdateForTesting(  // IN_TEST
+        bool allowed) {
+  allow_old_ct_log_list_updates_for_testing_ = allowed;
+}
+
 void PKIMetadataComponentInstallerService::AddObserver(Observer* observer) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   observers_.AddObserver(observer);
@@ -673,8 +721,9 @@ void PKIMetadataComponentInstallerService::UpdateNetworkServiceCTListOnUI(
       base::Seconds(proto->log_list().timestamp().seconds()) +
       base::Nanoseconds(proto->log_list().timestamp().nanos());
   // Do not update the CT log list with the component data if it's older than
-  // the built in list.
-  if (proto_timestamp < certificate_transparency::GetLogListTimestamp()) {
+  // the built in list, unless it is allowed for testing.
+  if (proto_timestamp < certificate_transparency::GetLogListTimestamp() &&
+      !allow_old_ct_log_list_updates_for_testing_) {
     return;
   }
 

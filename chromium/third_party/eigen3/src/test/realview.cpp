@@ -46,6 +46,12 @@ void test_realview_readonly(const T&) {
 
   A.setRandom();
   VERIFY_IS_APPROX(A.matrix().cwiseAbs2().sum(), A.realView().matrix().cwiseAbs2().sum());
+  for (Index col = 0; col < cols; ++col) {
+    VERIFY_IS_APPROX(A.colwise().squaredNorm()(col), A.col(col).matrix().squaredNorm());
+  }
+  for (Index row = 0; row < rows; ++row) {
+    VERIFY_IS_APPROX(A.rowwise().squaredNorm()(row), A.row(row).matrix().squaredNorm());
+  }
 
   RealScalar alpha = internal::random(RealScalar(1), RealScalar(2));
 
@@ -196,6 +202,47 @@ void test_edge_cases(const ComplexScalar&) {
   test_edge_cases_impl<ComplexScalar>::run();
 }
 
+// The parts of non-adjacent complex coefficients have no uniform stride, so their RealView has no direct access.
+template <typename ComplexScalar>
+void test_strided_realview(const ComplexScalar&) {
+  using RealScalar = typename NumTraits<ComplexScalar>::Real;
+  using ComplexMatrix = Matrix<ComplexScalar, Dynamic, Dynamic>;
+  using RealRowVector = Matrix<RealScalar, 1, Dynamic>;
+  const ComplexMatrix a = ComplexMatrix::Random(6, 8);
+  VERIFY((int(internal::traits<std::decay_t<decltype(a.row(2).realView())>>::Flags) & DirectAccessBit) == 0);
+  VERIFY((int(internal::traits<std::decay_t<decltype(a.col(2).realView())>>::Flags) & DirectAccessBit) != 0);
+
+  RealRowVector expected(2 * a.cols());
+  for (Index j = 0; j < a.cols(); ++j) {
+    expected(2 * j) = numext::real(a(2, j));
+    expected(2 * j + 1) = numext::imag(a(2, j));
+  }
+  const Ref<const RealRowVector, 0, InnerStride<>> row = a.row(2).realView();
+  VERIFY_IS_CWISE_EQUAL(row, expected);
+
+  // A writable view keeps LvalueBit, so its coeff() and wrapping evaluators return references into the complex
+  // storage.
+  ComplexMatrix b = a;
+  auto bRow = b.row(2);
+  auto bView = bRow.realView();
+  const auto& constView = bView;
+  for (Index j = 0; j < constView.size(); ++j) VERIFY_IS_EQUAL(constView.coeff(j), expected(j));
+  VERIFY_IS_CWISE_EQUAL(RealRowVector(b.row(2).realView().array().matrix()), expected);
+  VERIFY_IS_EQUAL(b.row(2).realView().segment(1, 5).sum(), expected.segment(1, 5).sum());
+
+  // Products read a direct-access vector operand through data() and innerStride().
+  using RealMatrix = Matrix<RealScalar, Dynamic, Dynamic>;
+  const RealMatrix e = RealMatrix::Random(3, 2 * a.cols());
+  VERIFY_IS_APPROX(e * a.row(2).realView().transpose(), e * expected.transpose());
+
+  // data() keeps the constness of the viewed storage, including through an IndexedView of a const matrix.
+  const RealScalar* aCol1 = reinterpret_cast<const RealScalar*>(a.data() + a.rows());
+  VERIFY_IS_EQUAL(a(placeholders::all, seq(1, 7, 3)).realView().data(), aCol1);
+  auto aCols = a(placeholders::all, seq(1, 7, 3));
+  const auto aColsView = aCols.realView();
+  VERIFY_IS_EQUAL(aColsView.data(), aCol1);
+}
+
 template <typename Scalar, int Rows, int Cols, int MaxRows = Rows, int MaxCols = Cols>
 void test_realview_readonly() {
   // if Rows == 1, don't test ColMajor as it is not a valid array
@@ -230,9 +277,17 @@ void test_realview() {
   test_realview_readwrite<std::complex<float>, Rows, Cols, MaxRows, MaxCols>();
   test_realview_readwrite<double, Rows, Cols, MaxRows, MaxCols>();
   test_realview_readwrite<std::complex<double>, Rows, Cols, MaxRows, MaxCols>();
+  test_realview_readonly<TestComplex, Rows, Cols, MaxRows, MaxCols>();
+}
+
+// packet_traits<long double>::size is 1 on every supported target, so RealView's
+// vectorized paths are unreachable for it and repeating it over the shape matrix
+// only re-instantiates the same scalar fallback. Cover it on the fully dynamic
+// and fully fixed shapes, which are the two storage layouts it can distinguish.
+template <int Rows, int Cols, int MaxRows = Rows, int MaxCols = Cols>
+void test_realview_long_double() {
   test_realview_readwrite<long double, Rows, Cols, MaxRows, MaxCols>();
   test_realview_readwrite<std::complex<long double>, Rows, Cols, MaxRows, MaxCols>();
-  test_realview_readonly<TestComplex, Rows, Cols, MaxRows, MaxCols>();
 }
 
 EIGEN_DECLARE_TEST(realview) {
@@ -248,6 +303,10 @@ EIGEN_DECLARE_TEST(realview) {
     CALL_SUBTEST_9((test_realview<1, Dynamic>()));
     CALL_SUBTEST_10((test_realview<1, 1>()));
     CALL_SUBTEST_11(test_edge_cases(std::complex<float>()));
+    CALL_SUBTEST_11(test_strided_realview(std::complex<float>()));
     CALL_SUBTEST_12(test_edge_cases(std::complex<double>()));
+    CALL_SUBTEST_12(test_strided_realview(std::complex<double>()));
+    CALL_SUBTEST_13((test_realview_long_double<Dynamic, Dynamic, Dynamic, Dynamic>()));
+    CALL_SUBTEST_13((test_realview_long_double<17, 19, 17, 19>()));
   }
 }

@@ -14,6 +14,7 @@
 #include "base/debug/dump_without_crashing.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/strings/stringprintf.h"
 #include "base/time/time.h"
 #include "components/subresource_filter/content/browser/subresource_filter_observer_manager.h"
@@ -37,11 +38,11 @@ ChildFrameNavigationFilteringThrottle::ChildFrameNavigationFilteringThrottle(
     base::RepeatingCallback<std::string(const GURL& url)>
         disallow_message_callback)
     : content::NavigationThrottle(registry),
-      parent_frame_filter_(parent_frame_filter),
       alias_check_enabled_(alias_check_enabled),
       disallow_message_callback_(std::move(disallow_message_callback)) {
   CHECK(!IsInSubresourceFilterRoot(&registry.GetNavigationHandle()));
-  CHECK(parent_frame_filter_);
+  CHECK(parent_frame_filter);
+  parent_frame_filter_ = parent_frame_filter->GetWeakPtr();
 }
 
 ChildFrameNavigationFilteringThrottle::
@@ -60,6 +61,13 @@ ChildFrameNavigationFilteringThrottle::WillRedirectRequest() {
 content::NavigationThrottle::ThrottleCheckResult
 ChildFrameNavigationFilteringThrottle::WillProcessResponse() {
   CHECK_NE(load_policy_, LoadPolicy::DISALLOW);
+
+  if (!parent_frame_filter_) {
+    load_policy_ = LoadPolicy::EXPLICITLY_ALLOW;
+    matched_subdomain_disallow_rule_ = false;
+    NotifyLoadPolicy();
+    return PROCEED;
+  }
 
   if (alias_check_enabled_) {
     std::vector<GURL> alias_urls;
@@ -88,6 +96,11 @@ ChildFrameNavigationFilteringThrottle::WillProcessResponse() {
     }
   }
 
+  bool is_ad_tag_ready = pending_load_policy_calculations_ == 0;
+  base::UmaHistogramBoolean(
+      "Navigation.OriginAgentCluster.AdTagReadyAtProcessSelection",
+      is_ad_tag_ready);
+
   // Load policy notifications should go out by WillProcessResponse, unless
   // we received CNAME aliases in the response and alias checking is enabled.
   // Defer if we are still performing any ruleset checks. If we are here,
@@ -106,6 +119,10 @@ ChildFrameNavigationFilteringThrottle::WillProcessResponse() {
 }
 
 void ChildFrameNavigationFilteringThrottle::HandleDisallowedLoad() {
+  if (!parent_frame_filter_) {
+    return;
+  }
+
   if (parent_frame_filter_->activation_state().enable_logging) {
     std::string console_message =
         disallow_message_callback_.Run(navigation_handle()->GetURL());
@@ -127,10 +144,18 @@ void ChildFrameNavigationFilteringThrottle::HandleDisallowedLoad() {
 content::NavigationThrottle::ThrottleCheckResult
 ChildFrameNavigationFilteringThrottle::MaybeDeferToCalculateLoadPolicy() {
   CHECK_NE(load_policy_, LoadPolicy::DISALLOW);
-  if (load_policy_ == LoadPolicy::WOULD_DISALLOW) {
+
+  if (!parent_frame_filter_) {
+    load_policy_ = LoadPolicy::EXPLICITLY_ALLOW;
+    matched_subdomain_disallow_rule_ = false;
     return PROCEED;
   }
 
+  // Even if `load_policy_` is already WOULD_DISALLOW from an earlier redirect
+  // hop in dry-run mode, we still need to perform the filter list check for
+  // subsequent URLs in the redirect chain so that
+  // `matched_subdomain_disallow_rule_` is accurately updated for the current
+  // URL.
   pending_load_policy_calculations_ += 1;
   parent_frame_filter_->GetLoadPolicyForSubdocument(
       navigation_handle()->GetURL(),
@@ -149,11 +174,23 @@ ChildFrameNavigationFilteringThrottle::MaybeDeferToCalculateLoadPolicy() {
 
 void ChildFrameNavigationFilteringThrottle::OnCalculatedLoadPolicy(
     LoadPolicy policy) {
+  CHECK_GT(pending_load_policy_calculations_, 0);
+  pending_load_policy_calculations_ -= 1;
+
+  if (!parent_frame_filter_) {
+    load_policy_ = LoadPolicy::EXPLICITLY_ALLOW;
+    matched_subdomain_disallow_rule_ = false;
+    if (pending_load_policy_calculations_ == 0 &&
+        defer_stage_ != DeferStage::kNotDeferring) {
+      ResumeNavigation();
+    }
+    return;
+  }
+
   // TODO(https://crbug.com/40116607): Modify this call in cases where the new
   // |policy| matches an explicitly allowed rule, rather than using the most
   // restrictive policy for the redirect chain.
   load_policy_ = MoreRestrictiveLoadPolicy(policy, load_policy_);
-  pending_load_policy_calculations_ -= 1;
 
   if (pending_load_policy_calculations_ == 0) {
     OnCalculatedLoadPolicyFinished();
@@ -185,29 +222,37 @@ void ChildFrameNavigationFilteringThrottle::OnCalculatedLoadPolicy(
 }
 
 void ChildFrameNavigationFilteringThrottle::OnCalculatedLoadPolicyForUrl(
-    LoadPolicy policy) {
-  if (policy != load_policy_ &&
-      policy == MoreRestrictiveLoadPolicy(policy, load_policy_)) {
+    AsyncDocumentSubresourceFilter::LoadPolicyResult result) {
+  if (result.load_policy != load_policy_ &&
+      result.load_policy ==
+          MoreRestrictiveLoadPolicy(result.load_policy, load_policy_)) {
     // Child frame's hostname check determined the load policy.
     did_alias_check_determine_load_policy_ = false;
   }
-  OnCalculatedLoadPolicy(policy);
+  // Note: `matched_subdomain_disallow_rule_` is intentionally reset on redirect
+  // to prevent an attacker from bypassing origin isolation by redirecting an ad
+  // URL to a victim URL.
+  matched_subdomain_disallow_rule_ = result.matched_subdomain_disallow_rule;
+  OnCalculatedLoadPolicy(result.load_policy);
 }
 
 void ChildFrameNavigationFilteringThrottle::
-    OnCalculatedLoadPoliciesFromAliasUrls(std::vector<LoadPolicy> policies) {
+    OnCalculatedLoadPoliciesFromAliasUrls(
+        std::vector<AsyncDocumentSubresourceFilter::LoadPolicyResult> results) {
   // We deferred to check aliases in WillProcessResponse.
   CHECK(defer_stage_ == DeferStage::kWillProcessResponse);
   CHECK(alias_check_enabled_);
-  CHECK(!policies.empty());
+  CHECK(!results.empty());
 
   did_alias_check_ = true;
 
   LoadPolicy most_restrictive_alias_policy = LoadPolicy::EXPLICITLY_ALLOW;
 
-  for (LoadPolicy policy : policies) {
-    most_restrictive_alias_policy =
-        MoreRestrictiveLoadPolicy(most_restrictive_alias_policy, policy);
+  for (const auto& result : results) {
+    most_restrictive_alias_policy = MoreRestrictiveLoadPolicy(
+        most_restrictive_alias_policy, result.load_policy);
+    // Accumulate host ad filter match across all evaluated alias URLs.
+    matched_subdomain_disallow_rule_ |= result.matched_subdomain_disallow_rule;
   }
 
   if (most_restrictive_alias_policy != load_policy_ &&

@@ -4,14 +4,13 @@
 
 import {assert} from 'chai';
 
-import {deinitializeGlobalVars, initializeGlobalVars} from '../../../testing/EnvironmentHelpers.js';
 import {
   type ConsoleAPIExtensionTestData,
   makeCompleteEvent,
   makeTimingEventWithConsoleExtensionData,
   makeTimingEventWithPerformanceExtensionData,
   type PerformanceAPIExtensionTestData,
-} from '../../../testing/TraceHelpers.js';
+} from '../../../testing/TraceHelpersCore.js';
 import {TraceLoader} from '../../../testing/TraceLoader.js';
 import * as Trace from '../trace.js';
 
@@ -43,13 +42,6 @@ async function createUserTimingsDataFromEvents(events: readonly Trace.Types.Even
 }
 
 describe('UserTimingsHandler', function() {
-  before(async () => {
-    await initializeGlobalVars();
-  });
-
-  after(async () => {
-    await deinitializeGlobalVars();
-  });
   let timingsData: Trace.Handlers.ModelHandlers.UserTimings.UserTimingsData;
   describe('performance timings', function() {
     async function getTimingsDataFromEvents(events: readonly Trace.Types.Events.Event[]):
@@ -61,12 +53,9 @@ describe('UserTimingsHandler', function() {
       await Trace.Handlers.ModelHandlers.UserTimings.finalize();
       return Trace.Handlers.ModelHandlers.UserTimings.data();
     }
-    beforeEach(async function() {
+    before(async function() {
       const events = await TraceLoader.rawEvents(this, 'user-timings.json.gz');
       timingsData = await getTimingsDataFromEvents(events);
-    });
-    afterEach(function() {
-      Trace.Handlers.ModelHandlers.UserTimings.reset();
     });
     describe('performance.measure events parsing', function() {
       it('parses the start and end events and returns a list of blocks', async () => {
@@ -163,7 +152,7 @@ describe('UserTimingsHandler', function() {
   });
 
   describe('console timings', function() {
-    beforeEach(async function() {
+    before(async function() {
       const {data} = await TraceLoader.traceEngine(this, 'timings-track.json.gz');
       timingsData = data.UserTimings;
     });

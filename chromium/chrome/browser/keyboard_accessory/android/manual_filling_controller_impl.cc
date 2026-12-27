@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/containers/fixed_flat_set.h"
+#include "base/feature_list.h"
 #include "base/functional/callback.h"
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_macros.h"
@@ -27,12 +28,14 @@
 #include "chrome/browser/password_manager/chrome_password_manager_client.h"
 #include "components/autofill/content/browser/content_autofill_client.h"
 #include "components/autofill/content/browser/content_autofill_driver.h"
+#include "components/autofill/core/common/autofill_features.h"
 #include "content/public/browser/web_contents.h"
 
 using autofill::AccessoryAction;
 using autofill::AccessorySheetData;
 using autofill::AccessoryTabType;
 using autofill::AddressAccessoryController;
+using autofill::NavigationDirection;
 using autofill::PaymentMethodAccessoryController;
 using autofill::mojom::FocusedFieldType;
 
@@ -42,7 +45,7 @@ namespace {
 
 constexpr auto kAllowedFillingSources = base::MakeFixedFlatSet<FillingSource>(
     {FillingSource::PASSWORD_FALLBACKS, FillingSource::CREDIT_CARD_FALLBACKS,
-     FillingSource::ADDRESS_FALLBACKS});
+     FillingSource::ADDRESS_FALLBACKS, FillingSource::AT_MEMORY});
 
 constexpr char
     kUmaAccessoryActionSelectedForNonCredentialFieldWithoutSuggestions[] =
@@ -82,9 +85,9 @@ void ManualFillingControllerImpl::CreateForWebContentsForTesting(
     std::unique_ptr<ManualFillingViewInterface> view) {
   DCHECK(web_contents) << "Need valid WebContents to attach controller to!";
   DCHECK(!FromWebContents(web_contents)) << "Controller already attached!";
-  DCHECK(pwd_controller);
   DCHECK(address_controller);
   DCHECK(payment_method_controller);
+  DCHECK(at_memory_controller);
   DCHECK(view);
 
   web_contents->SetUserData(
@@ -147,6 +150,16 @@ void ManualFillingControllerImpl::ShowAccessorySheetTab(
         << tab_type;
   }
   view_->ShowAccessorySheetTab(tab_type);
+}
+
+void ManualFillingControllerImpl::SetSelectedSuggestion(
+    std::optional<int> suggestion_index) {
+  view_->SetSelectedSuggestion(suggestion_index);
+}
+
+bool ManualFillingControllerImpl::NavigateSuggestions(
+    NavigationDirection direction) {
+  return view_->NavigateSuggestions(direction);
 }
 
 void ManualFillingControllerImpl::UpdateSourceAvailability(
@@ -233,8 +246,11 @@ void ManualFillingControllerImpl::RequestAccessorySheet(
     autofill::AccessoryTabType tab_type,
     base::OnceCallback<void(autofill::AccessorySheetData)> callback) {
   // TODO(crbug.com/40165275): Consider to execute this async to reduce jank.
-  std::optional<AccessorySheetData> sheet =
-      GetControllerForTabType(tab_type)->GetSheetData();
+  AccessoryController* controller = GetControllerForTabType(tab_type);
+  if (!controller) {
+    return;  // Controller not available anymore.
+  }
+  std::optional<AccessorySheetData> sheet = controller->GetSheetData();
   // After they were loaded, all currently existing sheet types always return a
   // value and will always result in a called callback.
   // The only case where they are not available is before their first load (so
@@ -254,10 +270,6 @@ gfx::NativeView ManualFillingControllerImpl::container_view() const {
   return const_cast<content::WebContents&>(GetWebContents()).GetNativeView();
 }
 
-bool ManualFillingControllerImpl::IsLargeFormFactor() const {
-  return view_->IsLargeFormFactor();
-}
-
 // Returns a weak pointer for this object.
 base::WeakPtr<ManualFillingController>
 ManualFillingControllerImpl::AsWeakPtr() {
@@ -275,10 +287,12 @@ void ManualFillingControllerImpl::Initialize() {
 ManualFillingControllerImpl::ManualFillingControllerImpl(
     content::WebContents* web_contents)
     : content::WebContentsUserData<ManualFillingControllerImpl>(*web_contents) {
-  pwd_controller_ = ChromePasswordManagerClient::FromWebContents(web_contents)
-                        ->GetOrCreatePasswordAccessory()
-                        ->AsWeakPtr();
-  DCHECK(pwd_controller_);
+  if (ChromePasswordManagerClient* password_client =
+          ChromePasswordManagerClient::FromWebContents(web_contents)) {
+    pwd_controller_ =
+        password_client->GetOrCreatePasswordAccessory()->AsWeakPtr();
+    DCHECK(pwd_controller_);
+  }
 
   address_controller_ =
       AddressAccessoryController::GetOrCreate(web_contents)->AsWeakPtr();
@@ -319,9 +333,12 @@ bool ManualFillingControllerImpl::ShouldShowAccessoryForLastFocusedFieldType()
     case FocusedFieldType::kFillableNonSearchField:
       return !available_sources_.empty();
 
-    // Fallbacks aren't really useful on search fields but autocomplete entries
-    // justify showing the accessory.
     case FocusedFieldType::kFillableSearchField:
+      if (base::FeatureList::IsEnabled(
+              autofill::features::
+                  kAutofillEnableKeyboardAccessoryOnSearchFields)) {
+        return !available_sources_.empty();
+      }
       return available_sources_.contains(FillingSource::AUTOFILL);
 
     // Even if there are suggestions, don't show on textareas.
@@ -333,6 +350,16 @@ bool ManualFillingControllerImpl::ShouldShowAccessoryForLastFocusedFieldType()
     case FocusedFieldType::kUnfillableElement:
     case FocusedFieldType::kUnknown:
       return available_sources_.contains(FillingSource::AUTOFILL);
+
+    // AtMemory suggestions are supported for contenteditable fields on Android.
+    // Unlike database-backed fallback sheets (passwords, addresses, payments)
+    // which signal availability asynchronously via `available_sources_`,
+    // AtMemory availability on contenteditables is purely focus-driven and
+    // only requires that the `AtMemoryAccessoryController` is available.
+    // Note: `PasswordAutofillAgent` verifies the feature enablement.
+    case FocusedFieldType::kContenteditableField:
+      return at_memory_controller_ &&
+             at_memory_controller_->IsAtMemoryAvailable();
   }
 }
 
@@ -342,6 +369,12 @@ void ManualFillingControllerImpl::UpdateVisibility() {
     for (const FillingSource& source : available_sources_) {
       if (source == FillingSource::AUTOFILL) {
         continue;  // Autofill suggestions have no sheet.
+      }
+      // On contenteditable elements, only AtMemory is supported. Suppress
+      // pushing fallback sheet data (passwords, addresses, payments).
+      if (last_focused_field_type_ == FocusedFieldType::kContenteditableField &&
+          source != FillingSource::AT_MEMORY) {
+        continue;
       }
       AccessoryController* controller = GetControllerForFillingSource(source);
       if (!controller) {
@@ -357,12 +390,11 @@ void ManualFillingControllerImpl::UpdateVisibility() {
         ManualFillingViewInterface::WaitForKeyboard(
             last_focused_field_type_ != FocusedFieldType::kUnfillableElement &&
             last_focused_field_type_ != FocusedFieldType::kUnknown),
-        ManualFillingViewInterface::IsCredentialFieldOrHasAutofillSuggestions(
+        ManualFillingViewInterface::ShouldShowOnLargeFormFactor(
+            available_sources_.contains(FillingSource::AUTOFILL)),
+        ManualFillingViewInterface::IsContentEditable(
             last_focused_field_type_ ==
-                FocusedFieldType::kFillableUsernameField ||
-            last_focused_field_type_ ==
-                FocusedFieldType::kFillablePasswordField ||
-            available_sources_.contains(FillingSource::AUTOFILL)));
+                FocusedFieldType::kContenteditableField));
   } else {
     view_->Hide();
   }
@@ -392,7 +424,12 @@ void ManualFillingControllerImpl::OnSourceAvailabilityChanged(
   // TODO(crbug.com/40165275): Remove once all sheets pull this information
   // instead of waiting to get it pushed.
   if (sheet.has_value()) {
-    view_->OnItemsAvailable(std::move(sheet.value()));
+    // Suppress forwarding fallback sheet data for contenteditable elements
+    // so only the AtMemory sheet is made available to the view.
+    if (last_focused_field_type_ != FocusedFieldType::kContenteditableField ||
+        source == FillingSource::AT_MEMORY) {
+      view_->OnItemsAvailable(std::move(sheet.value()));
+    }
   }
   UpdateSourceAvailability(source, show_filling_source);
 }
@@ -451,6 +488,8 @@ AccessoryController* ManualFillingControllerImpl::GetControllerForFillingSource(
       return payment_method_controller_.get();
     case FillingSource::ADDRESS_FALLBACKS:
       return address_controller_.get();
+    case FillingSource::AT_MEMORY:
+      return at_memory_controller_.get();
     case FillingSource::AUTOFILL:
       NOTREACHED() << "Controller not defined for filling source: "
                    << static_cast<int>(filling_source);

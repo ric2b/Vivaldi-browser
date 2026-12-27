@@ -16,6 +16,7 @@ import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.TouchDelegate;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -26,10 +27,11 @@ import androidx.core.widget.ImageViewCompat;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.R;
-import org.chromium.chrome.browser.composeplate.ComposeplateUtils;
+import org.chromium.chrome.browser.ntp.NewTabPageUtils;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.omnibox.GlifStrokeDrawable;
 import org.chromium.components.browser_ui.widget.RoundedCornerOutlineProvider;
-import org.chromium.ui.widget.ButtonCompat;
+import org.chromium.components.browser_ui.widget.chips.ChipView;
 
 /** Provides the additional capabilities needed for the SearchBox container layout. */
 @NullMarked
@@ -40,8 +42,9 @@ public class SearchBoxContainerView extends LinearLayout {
     ImageView mVoiceSearchButton;
     ImageView mLensButton;
     ImageView mPlusButton;
-    ButtonCompat mAiChip;
+    ChipView mAiChip;
     GlifStrokeDrawable mGlifStrokeDrawable;
+    boolean mIsNtpAuroraEnabled;
 
     private @Nullable TouchDelegate mTouchDelegate;
     private @Nullable Rect mLastTouchDelegateRect;
@@ -62,14 +65,13 @@ public class SearchBoxContainerView extends LinearLayout {
         mLensButton = findViewById(R.id.lens_camera_button);
         mPlusButton = findViewById(R.id.search_box_plus_button);
         mAiChip = findViewById(R.id.search_box_ai_chip);
-        mPlusButton.addOnLayoutChangeListener(
-                (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                    updateTouchDelegate();
-                });
+        mPlusButton.addOnLayoutChangeListener((_, _, _, _, _, _, _, _, _) -> updateTouchDelegate());
+        mIsNtpAuroraEnabled = NewTabPageUtils.isNtpAuroraEnabled();
 
+        Resources res = getResources();
         Typeface typeface = Typeface.create("google-sans-medium", Typeface.NORMAL);
         mHintTextView.setTypeface(typeface);
-        Resources res = getResources();
+
         @Px int size = res.getDimensionPixelSize(R.dimen.omnibox_search_engine_logo_composed_size);
         @Px int radius = size / 2;
         mDseIconView.setOutlineProvider(new RoundedCornerOutlineProvider(radius));
@@ -81,12 +83,16 @@ public class SearchBoxContainerView extends LinearLayout {
         LayerDrawable foreground = (LayerDrawable) mAiChip.getForeground();
         foreground.setDrawableByLayerId(R.id.glif_border_layer, mGlifStrokeDrawable);
         mAiChip.setOnHoverListener(
-                (v, event) -> {
+                (_, event) -> {
                     if (event.getAction() == MotionEvent.ACTION_HOVER_ENTER) {
                         mGlifStrokeDrawable.start();
                     }
                     return false;
                 });
+
+        if (!mIsNtpAuroraEnabled) {
+            revertToLegacyLayoutConfiguration(res);
+        }
     }
 
     @Override
@@ -121,10 +127,14 @@ public class SearchBoxContainerView extends LinearLayout {
     /**
      * Applies or cleans up the white background for the search box.
      *
-     * @param apply Whether to apply a white background color to the fake search box.
+     * @param applyWhiteBackground Whether to apply a white background color to the fake search box.
      */
-    void applyWhiteBackground(boolean apply) {
-        ComposeplateUtils.applyWhiteBackground(getContext(), mSearchBoxView, apply);
+    void applyWhiteBackgroundAndShadow(boolean applyWhiteBackground) {
+        View searchBoxShadowContainerView = findViewById(R.id.search_box_shadow_container);
+        if (searchBoxShadowContainerView == null) return;
+
+        NtpCustomizationUtils.applyWhiteBackgroundAndShadow(
+                getContext(), this, searchBoxShadowContainerView, applyWhiteBackground);
     }
 
     /**
@@ -175,9 +185,44 @@ public class SearchBoxContainerView extends LinearLayout {
 
         if (bounds.equals(mLastTouchDelegateRect)) return;
         mLastTouchDelegateRect = bounds;
-
-        mLastTouchDelegateRect = bounds;
         mTouchDelegate = new TouchDelegate(bounds, mPlusButton);
         setTouchDelegate(mTouchDelegate);
+    }
+
+    private void revertToLegacyLayoutConfiguration(Resources res) {
+        int startPadding = res.getDimensionPixelSize(R.dimen.fake_search_box_start_padding_legacy);
+        int endPadding = res.getDimensionPixelSize(R.dimen.fake_search_box_end_padding_legacy);
+        mSearchBoxView.setPaddingRelative(
+                startPadding,
+                mSearchBoxView.getPaddingTop(),
+                endPadding,
+                mSearchBoxView.getPaddingBottom());
+
+        int iconSize = res.getDimensionPixelSize(R.dimen.omnibox_search_engine_logo_composed_size);
+        setViewSize(mDseIconView, iconSize, iconSize);
+        setViewSize(mPlusButton, iconSize, iconSize);
+
+        int legacyMarginEnd =
+                res.getDimensionPixelSize(R.dimen.fake_search_box_start_padding_legacy);
+        setViewMarginEnd(mDseIconView, legacyMarginEnd);
+        setViewMarginEnd(mPlusButton, legacyMarginEnd);
+    }
+
+    private void setViewSize(View view, int width, int height) {
+        ViewGroup.LayoutParams layoutParams = view.getLayoutParams();
+        if (layoutParams != null) {
+            layoutParams.width = width;
+            layoutParams.height = height;
+            view.setLayoutParams(layoutParams);
+        }
+    }
+
+    private void setViewMarginEnd(View view, int marginEnd) {
+        ViewGroup.MarginLayoutParams layoutParams =
+                (ViewGroup.MarginLayoutParams) view.getLayoutParams();
+        if (layoutParams != null) {
+            layoutParams.setMarginEnd(marginEnd);
+            view.setLayoutParams(layoutParams);
+        }
     }
 }

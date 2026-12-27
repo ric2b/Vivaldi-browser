@@ -7,6 +7,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,8 @@
 #include "json/value.h"
 #include "platform/base/ip_address.h"
 #include "util/json/json_serialization.h"
+#include "util/raw_ptr.h"
+#include "util/raw_ref.h"
 
 namespace openscreen::cast {
 
@@ -111,10 +114,10 @@ class SenderSession final {
 
     // The cast environment used to access operating system resources, such
     // as the UDP socket for RTP/RTCP messaging. Required.
-    Environment* environment;
+    raw_ptr<Environment> environment;
 
     // The message port used to send streaming control protocol messages.
-    MessagePort* message_port;
+    raw_ptr<MessagePort> message_port;
 
     // The message source identifier (e.g. this sender).
     std::string message_source_id;
@@ -132,6 +135,14 @@ class SenderSession final {
     // environments. This feature is off by default to allow embedders to opt
     // in and experiment as desired.
     bool enable_dscp = false;
+
+    // Optional override for the UDP socket receive buffer size.
+    // If set to > 0, sets SO_RCVBUF on the socket.
+    std::optional<size_t> udp_receive_buffer_size;
+
+    // Optional override for the UDP socket send buffer size.
+    // If set to > 0, sets SO_SNDBUF on the socket.
+    std::optional<size_t> udp_send_buffer_size;
   };
 
   // The SenderSession assumes that the passed in client, environment, and
@@ -306,7 +317,7 @@ class SenderSession final {
 
   // The statistics client for this session. Must be set in order for statistics
   // to be calculated.
-  SenderStatsClient* stats_client_ = nullptr;
+  raw_ptr<SenderStatsClient> stats_client_ = nullptr;
 };  // namespace cast
 
 }  // namespace openscreen::cast

@@ -50,6 +50,7 @@ avm-sys = { version = "0.1.0", path = "sys/avm-sys", features = [
 libjxl-sys = { version = "0.1.0", path = "sys/libjxl-sys", features = [
   "libjxl",
 ], optional = true }
+jxl = { version = "0.7", optional = true }
 libpng-sys = { version = "0.1.0", path = "sys/libpng-sys", features = [
   "png",
 ], optional = true }
@@ -89,7 +90,7 @@ png = ["dep:libpng-sys", "dep:md-5"]
 jpeg = ["dep:image", "dep:xml-rs", "dep:zune-jpeg"]
 gif = ["dep:gif", "dep:gif-dispose"]
 sharpyuv = ["dep:libsharpyuv-sys"]
-jpegxl = ["dep:libjxl-sys"]
+jpegxl = ["dep:libjxl-sys", "dep:jxl"]
 satofloat = []
 
 [package.metadata.capi.header]
@@ -101,6 +102,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(google3)',
   'cfg(android_soong)',
 ] }
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_macros = "deny"
 
 # As of Feb 2026, there is no way to enable dependencies only with cargo --bin
 # and with cargo run. To avoid the dependencies used only for the crabbyavif

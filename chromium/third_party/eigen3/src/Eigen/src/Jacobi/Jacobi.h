@@ -38,7 +38,7 @@ namespace Eigen {
 template <typename Scalar>
 class JacobiRotation {
  public:
-  typedef typename NumTraits<Scalar>::Real RealScalar;
+  using RealScalar = typename NumTraits<Scalar>::Real;
 
   /** Default constructor without any initialization. */
   EIGEN_DEVICE_FUNC JacobiRotation() {}
@@ -79,6 +79,7 @@ class JacobiRotation {
  protected:
   EIGEN_DEVICE_FUNC void makeGivens(const Scalar& p, const Scalar& q, Scalar* r, std::true_type);
   EIGEN_DEVICE_FUNC void makeGivens(const Scalar& p, const Scalar& q, Scalar* r, std::false_type);
+  EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void makeGivensScaled(const Scalar& p, const Scalar& q, Scalar* r);
 
   Scalar m_c, m_s;
 };
@@ -95,24 +96,41 @@ EIGEN_DEVICE_FUNC bool JacobiRotation<Scalar>::makeJacobi(const RealScalar& x, c
   using std::abs;
   using std::sqrt;
 
-  RealScalar deno = RealScalar(2) * abs(y);
+  const RealScalar abs_y = abs(y);
+  const RealScalar deno = RealScalar(2) * abs_y;
   if (deno < (std::numeric_limits<RealScalar>::min)()) {
     m_c = Scalar(1);
     m_s = Scalar(0);
     return false;
   } else {
-    RealScalar tau = (x - z) / deno;
-    RealScalar w = sqrt(numext::abs2(tau) + RealScalar(1));
-    RealScalar t;
-    if (tau > RealScalar(0)) {
-      t = RealScalar(1) / (tau + w);
+    const RealScalar delta = x - z;
+    const RealScalar abs_delta = abs(delta);
+    // |t| = 1 / (|tau| + sqrt(1 + tau^2)), where tau = (x - z) / (2 * |y|).
+    // Scale this numerator/denominator pair by min(1, 1/|tau|), taking scale = 1 at tau = 0.
+    // Then numerator <= 1 and denominator <= 1 + sqrt(2); only a ratio <= 1 is squared.
+    // Normalize the pair directly to save the division forming |t|.
+    RealScalar numerator;
+    RealScalar denominator;
+    if (abs_delta > deno) {
+      const RealScalar ratio = deno / abs_delta;
+      numerator = ratio;
+      denominator = sqrt(RealScalar(1) + numext::abs2(ratio)) + RealScalar(1);
     } else {
-      t = RealScalar(1) / (tau - w);
+      const RealScalar ratio = abs_delta / deno;
+      numerator = RealScalar(1);
+      denominator = sqrt(RealScalar(1) + numext::abs2(ratio)) + ratio;
     }
-    RealScalar sign_t = t > RealScalar(0) ? RealScalar(1) : RealScalar(-1);
-    RealScalar n = RealScalar(1) / sqrt(numext::abs2(t) + RealScalar(1));
-    m_s = -sign_t * (numext::conj(y) / abs(y)) * abs(t) * n;
-    m_c = n;
+    const RealScalar n = RealScalar(1) / sqrt(numext::abs2(numerator) + numext::abs2(denominator));
+    const RealScalar sine = numerator * n;
+    const RealScalar sign_t = delta > RealScalar(0) ? RealScalar(1) : RealScalar(-1);
+    EIGEN_IF_CONSTEXPR (NumTraits<Scalar>::IsComplex) {
+      m_s = -sign_t * (numext::conj(y) / abs_y) * sine;
+    } else {
+      // For real y, conj(y) / abs(y) is just its sign.
+      const RealScalar signed_sine = -sign_t * sine;
+      m_s = numext::real(y) < RealScalar(0) ? -signed_sine : signed_sine;
+    }
+    m_c = denominator * n;
     return true;
   }
 }
@@ -208,13 +226,23 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
                                                           std::false_type) {
   using std::abs;
   using std::sqrt;
-  if (numext::is_exactly_zero(q)) {
+  if (numext::is_exactly_zero_no_flush(q)) {
+    // DAZ can hide the sign; MSVC's non-intrinsic abs(float) can flush the
+    // result through a float->double->float conversion even with FTZ alone.
+    if (abs(p) < (std::numeric_limits<Scalar>::min)() && !numext::is_exactly_zero_no_flush(p)) {
+      makeGivensScaled(p, q, r);
+      return;
+    }
     m_c = p < Scalar(0) ? Scalar(-1) : Scalar(1);
     m_s = Scalar(0);
     if (r) *r = abs(p);
     return;
   }
-  if (numext::is_exactly_zero(p)) {
+  if (numext::is_exactly_zero_no_flush(p)) {
+    if (abs(q) < (std::numeric_limits<Scalar>::min)()) {
+      makeGivensScaled(p, q, r);
+      return;
+    }
     m_c = Scalar(0);
     m_s = q < Scalar(0) ? Scalar(1) : Scalar(-1);
     if (r) *r = abs(q);
@@ -225,8 +253,8 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
   // in the Level 1 BLAS", ACM TOMS 44(1), 2017.  When both |p| and |q| lie
   // in (rtmin, rtmax), the direct formula r = p * sqrt(1 + (q/p)^2) cannot
   // over- or underflow before the true result would.  Outside that range
-  // we prescale by max(|p|, |q|) (clamped into [safmin, safmax]) so that
-  // the squared sum stays in the representable range.  This preserves the
+  // we prescale with safe_scaling (normal powers of two for supported binary
+  // scalars), preserving significant float/double subnormal inputs under FTZ/DAZ. This preserves the
   // existing Eigen sign convention (r >= 0, sign carried in c).
   const Scalar safmin = (std::numeric_limits<Scalar>::min)();
   const Scalar safmax = Scalar(1) / safmin;
@@ -255,25 +283,41 @@ EIGEN_DEVICE_FUNC void JacobiRotation<Scalar>::makeGivens(const Scalar& p, const
       if (r) *r = q * u;
     }
   } else {
-    // Out of safe range: prescale by max(|p|, |q|) clamped into [safmin, safmax].
-    const Scalar scale = numext::mini(safmax, numext::maxi(safmin, numext::maxi(abs_p, abs_q)));
-    const Scalar ps = p / scale;
-    const Scalar qs = q / scale;
-    if (abs_p > abs_q) {
-      Scalar t = qs / ps;
-      Scalar u = sqrt(Scalar(1) + numext::abs2(t));
-      if (ps < Scalar(0)) u = -u;
-      m_c = Scalar(1) / u;
-      m_s = -t * m_c;
-      if (r) *r = (ps * u) * scale;
-    } else {
-      Scalar t = ps / qs;
-      Scalar u = sqrt(Scalar(1) + numext::abs2(t));
-      if (qs < Scalar(0)) u = -u;
-      m_s = -Scalar(1) / u;
-      m_c = -t * m_s;
-      if (r) *r = (qs * u) * scale;
-    }
+    makeGivensScaled(p, q, r);
+  }
+}
+
+template <typename Scalar>
+EIGEN_DEVICE_FUNC EIGEN_DONT_INLINE void JacobiRotation<Scalar>::makeGivensScaled(const Scalar& p, const Scalar& q,
+                                                                                  Scalar* r) {
+  using Scaling = internal::safe_scaling<Scalar>;
+  Matrix<Scalar, 2, 1> scaled;
+  scaled << p, q;
+  const Scalar maximum = Scaling::recover_flushed_max_coeff(scaled, scaled.cwiseAbs().maxCoeff());
+  const auto factors = Scaling::scale_to(scaled, scaled, maximum);
+  const Scalar ps = scaled.x(), qs = scaled.y();
+  Scalar norm;
+  if (numext::abs(ps) > numext::abs(qs)) {
+    const Scalar t = qs / ps;
+    Scalar u = numext::sqrt<Scalar>(Scalar(1) + numext::abs2(t));
+    if (ps < Scalar(0)) u = -u;
+    m_c = Scalar(1) / u;
+    m_s = -t * m_c;
+    if (r) norm = ps * u;
+  } else {
+    const Scalar t = ps / qs;
+    Scalar u = numext::sqrt<Scalar>(Scalar(1) + numext::abs2(t));
+    if (qs < Scalar(0)) u = -u;
+    m_s = -Scalar(1) / u;
+    m_c = -t * m_s;
+    if (r) norm = qs * u;
+  }
+  if (r) {
+    // Restore subnormal r through the same FTZ/DAZ-safe path as the inputs.
+    Matrix<Scalar, 1, 1> result;
+    result[0] = norm;
+    Scaling::unscale_in_place(result, maximum, factors);
+    *r = result[0];
   }
 }
 
@@ -344,9 +388,10 @@ struct apply_rotation_in_the_plane_selector {
 template <typename Scalar, typename OtherScalar, int SizeAtCompileTime, int MinAlignment>
 struct apply_rotation_in_the_plane_selector<Scalar, OtherScalar, SizeAtCompileTime, MinAlignment,
                                             true /* vectorizable */> {
-  static inline void run(Scalar* x, Index incrx, Scalar* y, Index incry, Index size, OtherScalar c, OtherScalar s) {
-    typedef typename packet_traits<Scalar>::type Packet;
-    typedef typename packet_traits<OtherScalar>::type OtherPacket;
+  EIGEN_DEVICE_FUNC static void run(Scalar* x, Index incrx, Scalar* y, Index incry, Index size, OtherScalar c,
+                                    OtherScalar s) {
+    using Packet = typename packet_traits<Scalar>::type;
+    using OtherPacket = typename packet_traits<OtherScalar>::type;
 
     constexpr int RequiredAlignment =
         (std::max<int>)(unpacket_traits<Packet>::alignment, unpacket_traits<OtherPacket>::alignment);
@@ -445,7 +490,7 @@ struct apply_rotation_in_the_plane_selector<Scalar, OtherScalar, SizeAtCompileTi
 template <typename VectorX, typename VectorY, typename OtherScalar>
 EIGEN_DEVICE_FUNC void inline apply_rotation_in_the_plane(DenseBase<VectorX>& xpr_x, DenseBase<VectorY>& xpr_y,
                                                           const JacobiRotation<OtherScalar>& j) {
-  typedef typename VectorX::Scalar Scalar;
+  using Scalar = typename VectorX::Scalar;
   constexpr bool Vectorizable = (int(evaluator<VectorX>::Flags) & int(evaluator<VectorY>::Flags) & PacketAccessBit) &&
                                 (int(packet_traits<Scalar>::size) == int(packet_traits<OtherScalar>::size));
 

@@ -6,7 +6,6 @@
 #include <memory>
 
 #include "base/values.h"
-#include "components/ad_blocker/core/adblock_resources.h"
 #include "components/ad_blocker/public/core/adblock_types.h"
 
 namespace web {
@@ -14,6 +13,8 @@ class BrowserState;
 }
 
 namespace adblock_filter {
+class Resources;
+class RuleService;
 
 // A provider class that handles compiling and configuring Content Blocker
 // rules.
@@ -21,12 +22,14 @@ class ContentInjectionHandler {
  public:
   static std::unique_ptr<ContentInjectionHandler> Create(
       web::BrowserState* browser_state,
+      RuleService* rule_service,
       Resources* resources);
   virtual ~ContentInjectionHandler();
 
   virtual void SetIncognitoBrowserState(web::BrowserState* browser_state) = 0;
-  virtual void SetScriptletInjectionRules(RuleGroup group,
-                                          base::DictValue injection_rules) = 0;
+  virtual void SetScriptletInjectionRules(
+      BlockingCategory category,
+      std::optional<base::DictValue> injection_rules) = 0;
 };
 
 }  // namespace adblock_filter

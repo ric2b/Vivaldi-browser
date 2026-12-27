@@ -16,7 +16,6 @@
 #include "base/metrics/histogram_functions.h"
 #include "content/browser/fenced_frame/fenced_frame_reporter.h"
 #include "net/base/schemeful_site.h"
-#include "services/network/public/cpp/permissions_policy/fenced_frame_permissions_policies.h"
 #include "third_party/blink/public/common/features.h"
 #include "third_party/blink/public/common/fenced_frame/fenced_frame_utils.h"
 #include "url/gurl.h"
@@ -70,7 +69,7 @@ void FencedFrameURLMapping::ImportPendingAdComponents(
 std::optional<GURL> FencedFrameURLMapping::AddFencedFrameURLForTesting(
     const GURL& url,
     scoped_refptr<FencedFrameReporter> fenced_frame_reporter) {
-  DCHECK(url.is_valid());
+  CHECK(url.is_valid(), base::NotFatalUntil::M160);
   CHECK(blink::IsValidFencedFrameURL(url));
 
   auto it = AddMappingForUrl(url);
@@ -88,10 +87,6 @@ std::optional<GURL> FencedFrameURLMapping::AddFencedFrameURLForTesting(
   config.allows_information_inflow_ = false;
   config.deprecated_should_freeze_initial_size_.emplace(
       true, VisibilityToEmbedder::kTransparent, VisibilityToContent::kOpaque);
-  config.effective_enabled_permissions_.insert(
-      config.effective_enabled_permissions_.end(),
-      std::begin(network::kFencedFrameSharedStorageDefaultRequiredFeatures),
-      std::end(network::kFencedFrameSharedStorageDefaultRequiredFeatures));
   return urn;
 }
 
@@ -109,7 +104,7 @@ FencedFrameURLMapping::AddMappingForUrl(const GURL& url) {
 
   // Create a urn::uuid.
   GURL urn_uuid = GenerateUrnUuid();
-  DCHECK(!IsMapped(urn_uuid));
+  CHECK(!IsMapped(urn_uuid), base::NotFatalUntil::M160);
 
   return urn_uuid_to_url_map_
       .emplace(urn_uuid, FencedFrameConfig(urn_uuid, url))
@@ -133,10 +128,11 @@ std::optional<GURL> FencedFrameURLMapping::GeneratePendingMappedURN() {
 void FencedFrameURLMapping::ConvertFencedFrameURNToURL(
     const GURL& urn_uuid,
     MappingResultObserver* observer) {
-  DCHECK(blink::IsValidUrnUuidURL(urn_uuid));
+  CHECK(blink::IsValidUrnUuidURL(urn_uuid), base::NotFatalUntil::M160);
 
   if (IsPendingMapped(urn_uuid)) {
-    DCHECK(!pending_urn_uuid_to_url_map_.at(urn_uuid).count(observer));
+    CHECK(!pending_urn_uuid_to_url_map_.at(urn_uuid).count(observer),
+          base::NotFatalUntil::M160);
     pending_urn_uuid_to_url_map_.at(urn_uuid).emplace(observer);
     return;
   }
@@ -183,7 +179,7 @@ FencedFrameURLMapping::OnSharedStorageURNMappingResultDetermined(
   auto pending_it = pending_urn_uuid_to_url_map_.find(urn_uuid);
   CHECK(pending_it != pending_urn_uuid_to_url_map_.end());
 
-  DCHECK(!IsMapped(urn_uuid));
+  CHECK(!IsMapped(urn_uuid), base::NotFatalUntil::M160);
 
   std::optional<FencedFrameConfig> config = std::nullopt;
 
@@ -197,9 +193,6 @@ FencedFrameURLMapping::OnSharedStorageURNMappingResultDetermined(
                                mapping_result.budget_metadata,
                                std::move(mapping_result.fenced_frame_reporter));
     config->mode_ = blink::FencedFrame::DeprecatedFencedFrameMode::kOpaqueAds;
-    config->effective_enabled_permissions_ = {
-        std::begin(network::kFencedFrameSharedStorageDefaultRequiredFeatures),
-        std::end(network::kFencedFrameSharedStorageDefaultRequiredFeatures)};
     config->allows_information_inflow_ = true;
 
     urn_uuid_to_url_map_.emplace(urn_uuid, *config);

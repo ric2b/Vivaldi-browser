@@ -14,15 +14,23 @@
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/thread_annotations.h"
-#include "components/origin_gating/core/actor_container_config_slot.h"
 #include "components/origin_gating/core/origin_gating_cache.h"
 #include "components/origin_gating/core/origin_gating_configuration.h"
+#include "components/origin_gating/core/task_policy_config_slot.h"
 #include "components/origin_gating/core/types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
 namespace origin_gating {
 
+// Evaluates origin gating decisions for navigations and page actions against a
+// configured pipeline of predicates and embedder delegate callbacks.
+//
+// NOTE: When configured with cache predicates (`kCacheWithUserConfirmation` or
+// `kCacheWithoutUserConfirmation`), this is a stateful object that caches
+// approved origins across evaluations. Its registration should therefore be
+// scoped to a single logical "task" rather than shared globally across
+// unrelated tasks.
 class OriginGatingChecker {
  public:
   // Pure virtual interface for embedder-specific checks.
@@ -42,14 +50,11 @@ class OriginGatingChecker {
 
     using DoesOriginRequireUserConfirmationCallback =
         base::OnceCallback<void(bool)>;
-    // Evaluates whether the given destination URL requires confirmation from
-    // the user when navigating from the source URL. Invokes the callback with
-    // the result.
+    // Evaluates whether the given event requires confirmation from the user.
+    // Invokes the callback with the result.
     virtual void DoesOriginRequireUserConfirmation(
         GatingDecisionContext* context,
-        GateableEvent event,
-        const GURL& source,
-        const GURL& destination,
+        const GateableEvent& event,
         DoesOriginRequireUserConfirmationCallback callback) const = 0;
 
     struct DecisionWithMetadata {
@@ -71,15 +76,16 @@ class OriginGatingChecker {
     // Defers the final decision from the OriginGatingChecker to the delegate.
     virtual void OnNoVerdict(
         GatingDecisionContext* context,
-        GateableEvent event,
-        const GURL& source,
-        const GURL& destination,
+        const GateableEvent& event,
         bool requires_user_confirmation,
         base::OnceCallback<void(NoVerdictResult)> callback) = 0;
   };
 
-  // The delegate must outlive this OriginGatingChecker instance.
-  OriginGatingChecker(Delegate& delegate, OriginGatingConfiguration config);
+  // TODO(http://b/545563794): Make this constructor take a
+  // `base::PassKey<OriginGatingService>` once
+  // DevToolsNavigationGatingRuleManager is migrated to a KeyedService.
+  OriginGatingChecker(base::WeakPtr<Delegate> delegate,
+                      OriginGatingConfiguration config);
   ~OriginGatingChecker();
 
   OriginGatingChecker(const OriginGatingChecker&) = delete;
@@ -90,30 +96,35 @@ class OriginGatingChecker {
   // sequence.
   void ComputeGatingDecision(std::unique_ptr<GatingDecisionContext> context,
                              GateableEvent event,
-                             const GURL& source,
-                             const GURL& destination,
                              GatingDecisionCallback callback);
 
-  // Exposes mutation methods to manage allowed origins in the cache.
+  // Exposes mutation methods to manage allowed origins in the cache. No-op if
+  // `config_` does not include any predicates that consult the cache.
   void AllowNavigationTo(url::Origin origin, bool is_user_confirmed) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (!config_.uses_cache()) {
+      return;
+    }
     cache_.AllowNavigationTo(std::move(origin), is_user_confirmed);
   }
   void AllowNavigationTo(const absl::flat_hash_set<url::Origin>& origins) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (!config_.uses_cache()) {
+      return;
+    }
     cache_.AllowNavigationTo(origins);
   }
 
   const OriginGatingCache& cache() const { return cache_; }
 
-  // Returns references to the container config slot.
-  const ActorContainerConfigSlot& actor_container_config_slot() const {
+  // Returns references to the task policy config slot.
+  const TaskPolicyConfigSlot& task_policy_config_slot() const {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    return actor_container_config_slot_;
+    return task_policy_config_slot_;
   }
-  ActorContainerConfigSlot& actor_container_config_slot() {
+  TaskPolicyConfigSlot& task_policy_config_slot() {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-    return actor_container_config_slot_;
+    return task_policy_config_slot_;
   }
 
  private:
@@ -121,11 +132,13 @@ class OriginGatingChecker {
   // to avoid needless recomputations.
   struct DelegateInputs {
     GateableEvent event;
-    GURL source;
-    url::Origin source_origin;
-    GURL destination;
+    std::optional<url::Origin> source_origin;
     url::Origin destination_origin;
     std::optional<bool> requires_user_confirmation;
+    // The decision from the ActorContainerConfig, or `kNoDecision` if there is
+    // no config. This is `std::nullopt` until a predicate that involves the
+    // ActorContainerConfig is consulted.
+    std::optional<Decision> actor_container_decision;
   };
 
   void EvaluatePredicates(
@@ -133,6 +146,27 @@ class OriginGatingChecker {
       base::span<const PredicateConfiguration> pending_predicates,
       DelegateInputs input,
       GatingDecisionCallback callback);
+
+  // Evaluates a single DecisionSource predicate, if possible. Returns
+  // std::nullopt if the predicate requires async work and control flow will
+  // resume later. Otherwise, returns the outcome of the predicate.
+  std::optional<Decision> EvaluateSinglePredicate(
+      std::unique_ptr<GatingDecisionContext>& context,
+      base::span<const PredicateConfiguration> current_and_rest,
+      DecisionSource decision_source,
+      DelegateInputs& input,
+      GatingDecisionCallback& callback)
+      VALID_CONTEXT_REQUIRED(sequence_checker_);
+
+  // Evaluates a single CustomPredicate, if possible. Returns std::nullopt if
+  // the predicate requires async work and control flow will resume later.
+  // Otherwise, returns the outcome of the predicate.
+  std::optional<Decision> EvaluateSinglePredicate(
+      std::unique_ptr<GatingDecisionContext>& context,
+      base::span<const PredicateConfiguration> current_and_rest,
+      const CustomPredicate& custom_predicate,
+      DelegateInputs& input,
+      GatingDecisionCallback& callback);
 
   void OnEvaluatedAsyncPredicate(
       std::unique_ptr<GatingDecisionContext> context,
@@ -165,32 +199,26 @@ class OriginGatingChecker {
   // Runs the given FunctionRef if the `input.requires_user_confirmation` field
   // is non-nullopt; otherwise queries the delegate and resumes via
   // `EvaluatePredicates`.
-  // `action` must return true if it moves-from `context`, `input`, and
-  // `callback`; false otherwise.
-  bool RunActionOrGetUserConfirmationInfo(
+  void RunActionOrGetUserConfirmationInfo(
       std::unique_ptr<GatingDecisionContext>& context,
       base::span<const PredicateConfiguration> pending_predicates,
       DelegateInputs& input,
       GatingDecisionCallback& callback,
-      base::FunctionRef<bool(std::unique_ptr<GatingDecisionContext>& context,
-                             DelegateInputs& input,
-                             GatingDecisionCallback& callback)> action);
+      base::FunctionRef<void()> action);
 
   // Predicate that returns `kAllowed` if `destination` is in the cache with
   // user confirmation; `kNoDecision` otherwise.
   Decision IsCachedWithUserConfirmation(const url::Origin& origin) const
       VALID_CONTEXT_REQUIRED(sequence_checker_);
 
-  Decision EvaluateActorContainerConfig(GateableEvent event,
-                                        const url::Origin& source,
-                                        const url::Origin& destination) const
+  Decision EvaluateTaskPolicyConfigWithCache(DelegateInputs& input) const
       VALID_CONTEXT_REQUIRED(sequence_checker_);
 
   SEQUENCE_CHECKER(sequence_checker_);
-  const raw_ref<Delegate> delegate_ GUARDED_BY_CONTEXT(sequence_checker_);
+  const base::WeakPtr<Delegate> delegate_ GUARDED_BY_CONTEXT(sequence_checker_);
   OriginGatingConfiguration config_ GUARDED_BY_CONTEXT(sequence_checker_);
   OriginGatingCache cache_ GUARDED_BY_CONTEXT(sequence_checker_);
-  ActorContainerConfigSlot actor_container_config_slot_
+  TaskPolicyConfigSlot task_policy_config_slot_
       GUARDED_BY_CONTEXT(sequence_checker_);
   base::WeakPtrFactory<OriginGatingChecker> weak_ptr_factory_
       GUARDED_BY_CONTEXT(sequence_checker_){this};

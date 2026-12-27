@@ -3,7 +3,6 @@
 #include "extensions/vivaldi_extensions_init.h"
 
 #include "base/lazy_instance.h"
-#include "chrome/browser/extensions/api/extension_action/extension_action_api.h"
 #include "extensions/api/generated_api_registration.h"
 #include "extensions/browser/extension_function_registry.h"
 

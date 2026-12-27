@@ -5,6 +5,7 @@
 package org.chromium.chrome.browser.notifications.tips;
 
 import android.app.Activity;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
@@ -282,7 +283,8 @@ public class TipsUtils {
                     Profile profile = provider.getOriginalProfile();
                     if (profile.shutdownStarted()) return;
 
-                    if (ChromeFeatureList.sAndroidTipsNotifications.isEnabled()) {
+                    if (ChromeFeatureList.sAndroidTipsNotifications.isEnabled()
+                            && TipsUtils.isSupportedDeviceType()) {
                         if (ChromeFeatureList.sAndroidTipsNotificationsResetFeatureTipShown
                                 .getValue()) {
                             clearFeatureTipShownPrefs(profile);
@@ -374,9 +376,7 @@ public class TipsUtils {
         BaseNotificationManagerProxyFactory.create()
                 .getNotificationChannel(
                         ChromeChannelDefinitions.ChannelId.TIPS_V2,
-                        (channel) -> {
-                            callback.onResult(channel != null);
-                        });
+                        (NotificationChannel channel) -> callback.onResult(channel != null));
     }
 
     /**
@@ -499,27 +499,27 @@ public class TipsUtils {
                 new AccountPickerBottomSheetStrings.Builder(title)
                         .setSubtitleString(subtitle)
                         .build();
-        BottomSheetSigninAndHistorySyncConfig config =
-                new BottomSheetSigninAndHistorySyncConfig.Builder(
-                                accountPickerBottomSheetStrings,
-                                BottomSheetSigninAndHistorySyncConfig.NoAccountSigninMode
-                                        .BOTTOM_SHEET,
-                                BottomSheetSigninAndHistorySyncConfig.WithAccountSigninMode
-                                        .DEFAULT_ACCOUNT_BOTTOM_SHEET,
-                                HistorySyncConfig.OptInMode.OPTIONAL,
-                                context.getString(R.string.history_sync_title),
-                                context.getString(R.string.history_sync_subtitle))
-                        .build();
-        return config;
+        return new BottomSheetSigninAndHistorySyncConfig.Builder(
+                        accountPickerBottomSheetStrings,
+                        BottomSheetSigninAndHistorySyncConfig.NoAccountSigninMode.BOTTOM_SHEET,
+                        BottomSheetSigninAndHistorySyncConfig.WithAccountSigninMode
+                                .DEFAULT_ACCOUNT_BOTTOM_SHEET,
+                        HistorySyncConfig.OptInMode.OPTIONAL,
+                        context.getString(R.string.history_sync_title),
+                        context.getString(R.string.history_sync_subtitle))
+                .build();
     }
 
     /**
      * Checks if the current device type is supported. Tips notifications are not designed for
-     * Automotive, TV and XR form factors, but more specifically the activity used to handle
-     * notification settings is not supported so the opt in should not be triggered.
+     * Automotive, TV, XR, and Desktop form factors, but more specifically the activity used to
+     * handle notification settings is not supported so the opt in should not be triggered.
      */
     public static boolean isSupportedDeviceType() {
-        return !DeviceInfo.isAutomotive() && !DeviceInfo.isXr() && !DeviceInfo.isTV();
+        return !DeviceInfo.isAutomotive()
+                && !DeviceInfo.isXr()
+                && !DeviceInfo.isTV()
+                && !DeviceInfo.isDesktop();
     }
 
     /**

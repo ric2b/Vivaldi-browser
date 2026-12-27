@@ -18,11 +18,11 @@
 #include "base/files/file_path.h"
 #include "base/win/scoped_gdi_object.h"
 #include "chrome/installer/util/l10n_string_util.h"
-#include "chrome/installer/util/util_constants.h"
 
 #include "base/win/atl.h"
 
 #include "installer/util/vivaldi_install_util.h"
+#include "installer/mini_installer/util/util_constants.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace installer {

@@ -5,6 +5,7 @@
 #include "gpu/command_buffer/service/webgpu_decoder_impl.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -202,18 +203,12 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   bool HasMoreIdleWork() const override { return false; }
   void PerformIdleWork() override {}
 
-  bool HasPollingWork() const override {
-    return has_polling_work_ ||
-           (!use_spontaneous_wire_server_ && wire_serializer_->NeedsFlush());
-  }
+  bool HasPollingWork() const override { return has_polling_work_; }
 
   void PerformPollingWork() override {
     TRACE_EVENT0(TRACE_DISABLED_BY_DEFAULT("gpu.dawn"),
                  "WebGPUDecoderImpl::PerformPollingWork");
     if (known_device_metadata_.empty()) {
-      if (!use_spontaneous_wire_server_) {
-        wire_serializer_->Flush();
-      }
       return;
     }
 
@@ -232,9 +227,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
       } else {
         ++it;
       }
-    }
-    if (!use_spontaneous_wire_server_) {
-      wire_serializer_->Flush();
     }
   }
 
@@ -333,7 +325,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   };
 
   // A table of CommandInfo for all the commands.
-  static const CommandInfo command_info[kNumCommands - kFirstWebGPUCommand];
+  static const std::array<CommandInfo, kNumCommands - kFirstWebGPUCommand>
+      command_info;
 
 // Generate a member function prototype for each command in an automated and
 // typesafe way.
@@ -431,7 +424,6 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   std::vector<std::string> require_disabled_toggles_;
   base::flat_set<std::string> runtime_unsafe_features_;
   bool tiered_adapter_limits_;
-  bool use_spontaneous_wire_server_;
 
   // Isolation key that is necessary for device requests. Optional to
   // differentiate between an empty isolation key, and an unset one.
@@ -855,7 +847,7 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
       // will populate it with semaphores and call GrDirectContext::flush.
       success = true;
       if (shared_context_state_->gr_context()) {
-        skgpu::ganesh::Flush(surface);
+        success = skgpu::ganesh::Flush(surface).fSuccess;
       } else {
         DCHECK(shared_context_state_->graphite_shared_context());
         DCHECK(shared_context_state_->gpu_main_graphite_recorder());
@@ -1034,7 +1026,9 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
   base::WeakPtrFactory<WebGPUDecoderImpl> weak_ptr_factory_{this};
 };
 
-constexpr WebGPUDecoderImpl::CommandInfo WebGPUDecoderImpl::command_info[] = {
+constexpr std::array<WebGPUDecoderImpl::CommandInfo,
+                     kNumCommands - kFirstWebGPUCommand>
+    WebGPUDecoderImpl::command_info = {{
 #define WEBGPU_CMD_OP(name)                                \
   {                                                        \
       &WebGPUDecoderImpl::Handle##name,                    \
@@ -1042,9 +1036,9 @@ constexpr WebGPUDecoderImpl::CommandInfo WebGPUDecoderImpl::command_info[] = {
       cmds::name::cmd_flags,                               \
       sizeof(cmds::name) / sizeof(CommandBufferEntry) - 1, \
   }, /* NOLINT */
-    WEBGPU_COMMAND_LIST(WEBGPU_CMD_OP)
+        WEBGPU_COMMAND_LIST(WEBGPU_CMD_OP)
 #undef WEBGPU_CMD_OP
-};
+    }};
 
 }  // namespace
 
@@ -1122,7 +1116,11 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
 
   use_webgpu_adapter_ = gpu_preferences.use_webgpu_adapter;
   use_webgpu_power_preference_ = gpu_preferences.use_webgpu_power_preference;
-  webgpu_on_vk_gl_interop_ = gpu_preferences.enable_webgpu_on_vk_via_gl_interop;
+  // TODO(crbug.com/500918256): Move VulkanContextProvider creation earlier
+  // so `enable_webgpu_on_vk_via_gl_interop` is only true if it exists.
+  webgpu_on_vk_gl_interop_ =
+      gpu_preferences.enable_webgpu_on_vk_via_gl_interop &&
+      shared_context_state_->vk_context_provider();
   force_webgpu_compat_ = gpu_preferences.force_webgpu_compat;
   require_enabled_toggles_ = gpu_preferences.enabled_dawn_features_list;
   require_disabled_toggles_ = gpu_preferences.disabled_dawn_features_list;
@@ -1177,7 +1175,6 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
         std::forward<decltype(args)>(args)...);
   };
 
-  use_spontaneous_wire_server_ = features::kWebGPUSpontaneousWireServer.Get();
   wire_server_ = DawnWireServer::Create(
       wire_serializer_.get(), memory_transfer_service_.get(), wire_procs);
 
@@ -1268,12 +1265,12 @@ bool WebGPUDecoderImpl::IsFeatureExposed(wgpu::FeatureName feature) const {
     case wgpu::FeatureName::MultiDrawIndirect:
     case wgpu::FeatureName::SharedBufferMemoryD3D12Resource:
     case wgpu::FeatureName::ChromiumExperimentalSubgroupMatrix:
-    case wgpu::FeatureName::TextureCompressionUnaligned:
       return safety_level_ == webgpu::SafetyLevel::kUnsafe;
     case wgpu::FeatureName::AdapterPropertiesD3D:
     case wgpu::FeatureName::AdapterPropertiesVk:
     case wgpu::FeatureName::AdapterPropertiesMemoryHeaps:
     case wgpu::FeatureName::ShaderModuleCompilationOptions:
+    case wgpu::FeatureName::AtomicVec2uMinMax:
       return safety_level_ == webgpu::SafetyLevel::kUnsafe ||
              safety_level_ == webgpu::SafetyLevel::kSafeExperimental;
     case wgpu::FeatureName::CoreFeaturesAndLimits:
@@ -1299,7 +1296,8 @@ bool WebGPUDecoderImpl::IsFeatureExposed(wgpu::FeatureName feature) const {
     case wgpu::FeatureName::TextureFormatsTier2:
     case wgpu::FeatureName::PrimitiveIndex:
     case wgpu::FeatureName::TextureComponentSwizzle:
-    case wgpu::FeatureName::SubgroupSizeControl: {
+    case wgpu::FeatureName::SubgroupSizeControl:
+    case wgpu::FeatureName::TextureCompressionUnaligned: {
       // Likely case when no features are blocked.
       if (runtime_unsafe_features_.empty() ||
           safety_level_ == webgpu::SafetyLevel::kUnsafe) {
@@ -1629,6 +1627,14 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
     bool force_fallback,
     wgpu::FeatureLevel feature_level,
     bool webgpu_on_vk_gl_interop) const {
+  // The fallback adapter is SwiftShader, which is only allowed with
+  // --enable-unsafe-webgpu. Don't make Dawn load it otherwise.
+  const bool allow_fallback_adapter =
+      safety_level_ == webgpu::SafetyLevel::kUnsafe;
+  if (force_fallback && !allow_fallback_adapter) {
+    return nullptr;
+  }
+
   // Update power_preference based on command-line flag
   // use_webgpu_power_preference_.
   switch (use_webgpu_power_preference_) {
@@ -1848,6 +1854,10 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
     }
   }
 
+  if (!allow_fallback_adapter) {
+    return nullptr;
+  }
+
   // If we still don't have an adapter, now try to find the fallback adapter.
   adapter_options.forceFallbackAdapter = true;
   adapter_options.backendType = wgpu::BackendType::Vulkan;
@@ -1902,14 +1912,14 @@ error::Error WebGPUDecoderImpl::DoCommands(unsigned int num_commands,
 
     const unsigned int arg_count = size - 1;
     unsigned int command_index = command - kFirstWebGPUCommand;
-    if (command_index < std::size(command_info)) {
+    if (command_index < command_info.size()) {
       // Prevent all further WebGPU commands from being processed if the server
       // is destroyed.
       if (destroyed_) {
         result = error::kLostContext;
         break;
       }
-      const CommandInfo& info = UNSAFE_TODO(command_info[command_index]);
+      const CommandInfo& info = command_info[command_index];
       unsigned int info_arg_count = static_cast<unsigned int>(info.arg_count);
       if ((info.arg_flags == cmd::kFixed && arg_count == info_arg_count) ||
           (info.arg_flags == cmd::kAtLeastN && arg_count >= info_arg_count)) {
@@ -2373,7 +2383,7 @@ error::Error WebGPUDecoderImpl::HandleAssociateMailboxForBufferImmediate(
   std::unique_ptr<SharedBufferRepresentationAndAccess>
       representation_and_access;
   auto it = known_device_metadata_.find(device);
-  DCHECK(it != known_device_metadata_.end());
+  CHECK(it != known_device_metadata_.end());
   representation_and_access = AssociateMailboxDawnBuffer(
       mailbox, device, it->second.backendType, usage);
 
@@ -2469,7 +2479,10 @@ bool WebGPUDecoderImpl::ClearSharedImageWithSkia(const Mailbox& mailbox) {
   // It's ok to pass in empty GrFlushInfo here since SignalSemaphores()
   // will populate it with semaphores and call GrDirectContext::flush.
   if (shared_context_state_->gr_context()) {
-    skgpu::ganesh::Flush(surface);
+    if (!skgpu::ganesh::Flush(surface).fSuccess) {
+      DLOG(ERROR) << "ClearSharedImage: skgpu::ganesh::Flush failed";
+      return false;
+    }
   } else {
     DCHECK(shared_context_state_->graphite_shared_context());
     DCHECK(shared_context_state_->gpu_main_graphite_recorder());

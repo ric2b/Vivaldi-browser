@@ -757,9 +757,9 @@ bool AreIssuesEqual(const std::vector<password_manager::AffiliatedGroup>& lhs,
       [[TableViewLinkHeaderFooterItem alloc] initWithType:ItemTypeLinkHeader];
 
   if (IsVivaldiRunning()) {
-//    header.text = [self hasPasswords] ? @"" :
-//        l10n_util::GetNSString(IDS_VIVALDI_SAVE_PASSWORDS_HEADER_MESSAGE);
-//    header.urls = @[];
+   _manageAccountLinkItem.text = [self hasPasswords] ? @"" :
+       l10n_util::GetNSString(IDS_VIVALDI_SAVE_PASSWORDS_HEADER_MESSAGE);
+   _manageAccountLinkItem.urls = @[];
   } else {
   [self populateManageAccountLinkItemContent];
   } // End Vivaldi
@@ -1319,9 +1319,10 @@ bool AreIssuesEqual(const std::vector<password_manager::AffiliatedGroup>& lhs,
         initWithGURL:
             google_util::AppendGoogleLocaleParam(
                 GURL(password_manager::kPasswordManagerHelpCenteriOSURL),
-                GetApplicationContext()
-                    ->GetApplicationLocaleStorage()
-                    ->Get())] ];
+                std::string(GetApplicationContext()
+                                ->GetApplicationLocaleStorage()
+                                ->GetTag()
+                                .tag_string()))] ];
   } else {
     _manageAccountLinkItem.text =
         l10n_util::GetNSString(IDS_IOS_PASSWORD_MANAGER_HEADER_NOT_SYNCING);
@@ -2022,7 +2023,10 @@ bool AreIssuesEqual(const std::vector<password_manager::AffiliatedGroup>& lhs,
           [TableViewIllustratedEmptyView defaultTextAttributesForSubtitle];
       NSURL* linkURL = net::NSURLWithGURL(google_util::AppendGoogleLocaleParam(
           GURL(password_manager::kPasswordManagerHelpCenteriOSURL),
-          GetApplicationContext()->GetApplicationLocaleStorage()->Get()));
+          std::string(GetApplicationContext()
+                          ->GetApplicationLocaleStorage()
+                          ->GetTag()
+                          .tag_string())));
       NSDictionary* linkAttributes = @{
         NSForegroundColorAttributeName : [UIColor colorNamed:kBlueColor],
         NSLinkAttributeName : linkURL,

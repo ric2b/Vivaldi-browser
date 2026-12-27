@@ -10,18 +10,28 @@
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
+#include "base/files/file_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notimplemented.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
 #include "base/trace_event/trace_event.h"
 #include "base/types/pass_key.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
+#include "chrome/browser/actor/actor_critical_action_logger.h"
 #include "chrome/browser/actor/actor_keyed_service_factory.h"
 #include "chrome/browser/actor/actor_metrics.h"
 #include "chrome/browser/actor/actor_proto_conversion.h"
 #include "chrome/browser/actor/actor_tab_data.h"
 #include "chrome/browser/actor/actor_task.h"
+#include "components/sessions/core/session_id.h"
+#include "ui/base/page_transition_types.h"
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/application_status_listener.h"
+#include "chrome/browser/actor/android/actor_keyed_service_android.h"
+#endif
 #include "chrome/browser/actor/actor_task_metadata.h"
 #include "chrome/browser/actor/actor_util.h"
 #include "chrome/browser/actor/enterprise_policy_checker.h"
@@ -43,18 +53,22 @@
 #include "chrome/common/actor/action_result.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/actor/core/actor_features.h"
+#include "components/actor/core/actor_switches.h"
 #include "components/actor/core/aggregated_journal.h"
+#include "components/actor/core/aggregated_journal_file_serializer.h"
 #include "components/actor/core/journal_details_builder.h"
 #include "components/actor/core/task_id.h"
 #include "components/actor/public/mojom/actor_types.mojom.h"
 #include "components/optimization_guide/proto/features/common_quality_data.pb.h"
-#include "components/origin_gating/core/actor_container_config_slot.h"
+#include "components/origin_gating/core/task_policy_config_slot.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/download_item_utils.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_switches.h"
+#include "services/metrics/public/cpp/ukm_source_id.h"
 #include "third_party/abseil-cpp/absl/strings/str_format.h"
 #include "ui/base/window_open_disposition.h"
 
@@ -99,6 +113,21 @@ void OnCreateActorTabComplete(
   }
 }
 
+base::FilePath ResolveActorTraceFilePath(const base::FilePath& path) {
+  if (base::DirectoryExists(path) || path.EndsWithSeparator()) {
+    if (!base::CreateDirectory(path)) {
+      return base::FilePath();
+    }
+    base::FilePath file_path = path.AppendASCII("actor_trace.pb");
+    return base::GetUniquePathWithSuffixFormat(file_path,
+                                               base::cstring_view("_%d"));
+  }
+  if (!base::CreateDirectory(path.DirName())) {
+    return base::FilePath();
+  }
+  return base::GetUniquePathWithSuffixFormat(path, base::cstring_view("_%d"));
+}
+
 }  // namespace
 
 namespace actor {
@@ -127,6 +156,43 @@ ActorKeyedService::ActorKeyedService(Profile* profile) : profile_(profile) {
   actor_ui_state_manager_ = std::make_unique<ui::ActorUiStateManager>(*this);
   profile_observation_.Observe(profile_);
   actor::InitActionBlocklist(profile_);
+
+  base::FilePath trace_path =
+      base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(
+          switches::kActorTracePath);
+  if (!trace_path.empty()) {
+    InitializeTraceRecording(trace_path);
+  }
+}
+
+void ActorKeyedService::InitializeTraceRecording(
+    const base::FilePath& trace_path) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ResolveActorTraceFilePath, trace_path),
+      base::BindOnce(&ActorKeyedService::OnTraceFilePathResolved,
+                     weak_ptr_factory_.GetWeakPtr()));
+}
+
+void ActorKeyedService::OnTraceFilePathResolved(
+    const base::FilePath& resolved_path) {
+  if (resolved_path.empty()) {
+    LOG(ERROR) << "Failed to resolve a path for actor trace recording.";
+    return;
+  }
+  VLOG(1) << "Actor trace recording to: " << resolved_path;
+  trace_file_serializer_ =
+      std::make_unique<AggregatedJournalFileSerializer>(journal_);
+  trace_file_serializer_->Init(
+      resolved_path, base::BindOnce(&ActorKeyedService::OnTraceFileInitDone,
+                                    weak_ptr_factory_.GetWeakPtr()));
+}
+
+void ActorKeyedService::OnTraceFileInitDone(bool success) {
+  if (!success) {
+    LOG(ERROR) << "Failed to initialize actor trace file recording.";
+    trace_file_serializer_.reset();
+  }
 }
 
 void ActorKeyedService::OnProfileInitializationComplete(Profile* profile) {
@@ -147,9 +213,15 @@ void ActorKeyedService::Shutdown() {
     StopTask(task_id, ActorTask::StoppedReason::kShutdown);
   }
 
+  if (!pending_tasks_.empty()) {
+    pending_tasks_.clear();
+    NotifyPendingTaskCountChanged();
+  }
+
   // Ensure tasks get deleted synchronously to avoid dangling refs.
   CHECK(active_tasks_.empty());
   pending_delete_tasks_.clear();
+  trace_file_serializer_.reset();
 }
 
 // static
@@ -158,12 +230,6 @@ ActorKeyedService* ActorKeyedService::Get(content::BrowserContext* context) {
     return nullptr;
   }
   return ActorKeyedServiceFactory::GetActorKeyedService(context);
-}
-
-void ActorKeyedService::SetActorUiStateManagerForTesting(
-    std::unique_ptr<ui::ActorUiStateManagerInterface> ausm) {
-  CHECK(ausm);
-  actor_ui_state_manager_ = std::move(ausm);
 }
 
 const ActorTask* ActorKeyedService::GetActingActorTaskForWebContents(
@@ -204,9 +270,20 @@ void ActorKeyedService::CreateActorTab(TaskId task_id,
 
   BrowserWindowInterface* window_for_new_tab = nullptr;
   tabs::TabInterface* initiator_tab = initiator_tab_handle.Get();
+  if (initiator_tab && initiator_tab->GetProfile() != profile_.get()) {
+    GetJournal().Log(
+        GURL(), task_id, "CreateActorTab",
+        JournalDetailsBuilder()
+            .AddError("Initiator tab belongs to a different profile")
+            .Build());
+    std::move(callback).Run(nullptr);
+    return;
+  }
 
   // Special case: if the initiator tab is the NTP, no need to create a new
   // tab, reuse it.
+  // TODO(crbug.com/537432406): Check for about:blank URL in addition to NTP to
+  // reuse empty tabs.
   if (initiator_tab && search::IsNTPURL(initiator_tab->GetContents()
                                             ->GetPrimaryMainFrame()
                                             ->GetLastCommittedURL())) {
@@ -233,19 +310,59 @@ void ActorKeyedService::CreateActorTab(TaskId task_id,
     return;
   }
 
+#if BUILDFLAG(IS_ANDROID)
+  if (!base::android::ApplicationStatusListener::HasVisibleActivities()) {
+    CreateBackgroundTabForTask(
+        profile_, task_id,
+        base::BindOnce(
+            [](base::WeakPtr<ActorKeyedService> service, TaskId task_id,
+               CreateActorTabCallback callback, tabs::TabInterface* tab) {
+              if (!service) {
+                if (tab) {
+                  tab->Close();
+                }
+                std::move(callback).Run(nullptr);
+                return;
+              }
+              if (!tab) {
+                service->GetJournal().Log(
+                    GURL(), task_id, "CreateBackgroundTabForTask",
+                    JournalDetailsBuilder()
+                        .AddError("Background tab creation failed")
+                        .Build());
+              } else {
+                service->GetJournal().Log(
+                    GURL(), task_id, "CreateBackgroundTabForTask",
+                    JournalDetailsBuilder().Add("Success", true).Build());
+              }
+              ActorTask* task = service->GetTask(task_id);
+              if (!task) {
+                if (tab) {
+                  tab->Close();
+                }
+                std::move(callback).Run(nullptr);
+                return;
+              }
+              OnCreateActorTabComplete(*task, std::move(callback),
+                                       service->GetJournal(), tab);
+            },
+            weak_ptr_factory_.GetWeakPtr(), task_id, std::move(callback)));
+    return;
+  }
+#endif
+
   // If the initiating tab is still live, create the new tab in the same window.
-  if (initiator_tab) {
-    if (initiator_tab->IsInNormalWindow()) {
-      window_for_new_tab = initiator_tab->GetBrowserWindowInterface();
-      if (window_for_new_tab) {
-        GetJournal().Log(GURL(), task_id, "CreateActorTab",
-                         JournalDetailsBuilder()
-                             .Add("Using initiator_tab's window",
-                                  window_for_new_tab->GetSessionID().id())
-                             .Build());
-      }
+  // (Cross-profile initiator tabs were already rejected above.)
+  if (initiator_tab && initiator_tab->IsInNormalWindow()) {
+    window_for_new_tab = initiator_tab->GetBrowserWindowInterface();
+    if (window_for_new_tab) {
+      GetJournal().Log(GURL(), task_id, "CreateActorTab",
+                       JournalDetailsBuilder()
+                           .Add("Using initiator_tab's window",
+                                window_for_new_tab->GetSessionID().id())
+                           .Build());
     }
-  } else {
+  } else if (!initiator_tab) {
     // TODO(b/482430429): Figure out how to proceed from just a window ID on
     // Android.
 #if !BUILDFLAG(IS_ANDROID)
@@ -253,11 +370,17 @@ void ActorKeyedService::CreateActorTab(TaskId task_id,
     // task initiation).
     window_for_new_tab =
         BrowserWindowInterface::FromSessionID(initiator_window_id);
-    GetJournal().Log(
-        GURL(), task_id, "CreateActorTab",
-        JournalDetailsBuilder()
-            .Add("Using initiator_window", initiator_window_id.id())
-            .Build());
+    if (window_for_new_tab &&
+        window_for_new_tab->GetProfile() != profile_.get()) {
+      window_for_new_tab = nullptr;
+    }
+    if (window_for_new_tab) {
+      GetJournal().Log(
+          GURL(), task_id, "CreateActorTab",
+          JournalDetailsBuilder()
+              .Add("Using initiator_window", initiator_window_id.id())
+              .Build());
+    }
 #endif
   }
 
@@ -360,21 +483,25 @@ void ActorKeyedService::ResetForTesting() {
 TaskId ActorKeyedService::CreateTask(
     const TaskSourceInfo& source_info,
     const EnterprisePolicyChecker* policy_checker) {
-  return CreateTaskWithOptions(source_info, policy_checker, nullptr, nullptr);
+  return CreateTaskWithOptions(source_info, policy_checker, /*options=*/nullptr,
+                               /*delegate=*/nullptr,
+                               actor_ui_state_manager_.get());
 }
 
 TaskId ActorKeyedService::CreateTaskWithOptions(
     const TaskSourceInfo& source_info,
     const EnterprisePolicyChecker* policy_checker,
     webui::mojom::TaskOptionsPtr options,
-    base::WeakPtr<ActorTaskDelegate> delegate//,
+    base::WeakPtr<ActorTaskDelegate> delegate,
+    actor::ui::ActorUiStateManagerInterface* ui_state_manager//,
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)          // Vivaldi keep disabled
     std::optional<glic::mojom::InvocationSource> initial_invocation_source
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-) {
-  return CreateTaskImpl(ui::NewUiEventDispatcher(GetActorUiStateManager()),
-                        source_info, policy_checker, std::move(options),
-                        std::move(delegate) /*, initial_invocation_source */);
+    ) {
+  CHECK(ui_state_manager);
+  return CreateTaskImpl(ui::NewUiEventDispatcher(ui_state_manager), source_info,
+                        policy_checker, std::move(options), std::move(delegate),
+                        ui_state_manager /*, initial_invocation_source */);
 }
 
 TaskId ActorKeyedService::CreateTaskForTesting(
@@ -388,7 +515,8 @@ TaskId ActorKeyedService::CreateTaskForTesting(
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
 ) {
   return CreateTaskImpl(std::move(ui_event_dispatcher), source_info,
-                        policy_checker, std::move(options), std::move(delegate) /*,
+                        policy_checker, std::move(options), std::move(delegate),
+                        actor_ui_state_manager_.get() /*,
                         initial_invocation_source */);
 }
 
@@ -397,7 +525,8 @@ TaskId ActorKeyedService::CreateTaskImpl(
     const TaskSourceInfo& source_info,
     const EnterprisePolicyChecker* policy_checker,
     webui::mojom::TaskOptionsPtr options,
-    base::WeakPtr<ActorTaskDelegate> delegate //,
+    base::WeakPtr<ActorTaskDelegate> delegate,
+    actor::ui::ActorUiStateManagerInterface* ui_state_manager //,
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
     std::optional<glic::mojom::InvocationSource> initial_invocation_source
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
@@ -406,18 +535,35 @@ TaskId ActorKeyedService::CreateTaskImpl(
   GetJournal().Log(GURL(), TaskId(), "ActorKeyedService::CreateTask", {});
 
   const TaskId task_id = next_task_id_.GenerateNextId();
+  tabs::TabHandle initial_tab_handle = tabs::TabHandle::Null();
+  if (options && options->actuation_tab_id.has_value()) {
+    initial_tab_handle = tabs::TabHandle(options->actuation_tab_id.value());
+  }
+
+  CHECK(ui_state_manager);
   auto actor_task = std::make_unique<ActorTask>(
       base::PassKey<ActorKeyedService>(), *this, task_id,
       std::move(ui_event_dispatcher), std::move(options), source_info,
       policy_checker, std::move(delegate) /*, initial_invocation_source */);
 
+  if (initial_tab_handle != tabs::TabHandle::Null()) {
+    actor_task->AddTab(initial_tab_handle, /*stop_task_on_detach=*/true,
+                       base::DoNothing());
+  }
+
   active_tasks_[task_id] = std::move(actor_task);
 
 #if !BUILDFLAG(IS_ANDROID)
-  actor_ui_state_manager_->LazyInitTabTracker();
+  ui_state_manager->LazyInitTabTracker();
 #endif
 
   NotifyTaskStateChanged(*active_tasks_[task_id]);
+
+  if (source_info.type == TaskSourceInfo::Client::kExperimentalActor &&
+      source_info.id.has_value()) {
+    RemovePendingTask(*source_info.id);
+  }
+
   return task_id;
 }
 
@@ -449,6 +595,32 @@ void ActorKeyedService::NotifyTaskStateChanged(ActorTask& task) {
   task_state_change_callback_list_.Notify(task);
 }
 
+base::CallbackListSubscription
+ActorKeyedService::AddTaskVisibilityChangedCallback(
+    TaskVisibilityChangedCallback callback) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return task_visibility_change_callback_list_.Add(std::move(callback));
+}
+
+void ActorKeyedService::NotifyTaskVisibilityChanged(ActorTask& task) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  task_visibility_change_callback_list_.Notify(task);
+}
+
+base::CallbackListSubscription
+ActorKeyedService::AddTaskStepProgressChangedCallback(
+    TaskStepProgressChangedCallback callback) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return task_step_progress_change_callback_list_.Add(std::move(callback));
+}
+
+void ActorKeyedService::NotifyTaskStepProgressChanged(
+    ActorTask& task,
+    const std::string& step_progress) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  task_step_progress_change_callback_list_.Notify(task, step_progress);
+}
+
 void ActorKeyedService::RequestTabObservation(
     tabs::TabInterface& tab,
     TaskId task_id,
@@ -457,6 +629,18 @@ void ActorKeyedService::RequestTabObservation(
         screenshot_collection_options,
     base::OnceCallback<void(TabObservationResult)> callback) {
   TRACE_EVENT0("actor", "ActorKeyedService::RequestTabObservation");
+  if (tab.GetProfile() != profile_.get()) {
+    journal_.Log(GURL(), task_id, "RequestTabObservation",
+                 JournalDetailsBuilder()
+                     .AddError("Cross-profile tab observation denied")
+                     .Build());
+    std::move(callback).Run(
+        base::unexpected(page_content_annotations::FetchPageContextErrorDetails{
+            .error_code = page_content_annotations::FetchPageContextError::
+                kPageContextNotEligible,
+            .message = "Cross-profile tab observation denied"}));
+    return;
+  }
   const GURL& last_committed_url = tab.GetContents()->GetLastCommittedURL();
   auto journal_entry = journal_.CreatePendingAsyncEntry(
       last_committed_url, task_id, MakeBrowserTrackUUID(task_id),
@@ -615,21 +799,21 @@ void ActorKeyedService::PerformActions(
   if (task_metadata.agent_container_config().has_value()) {
     JournalDetailsBuilder builder;
     if (!task->GetExecutionEngine()
-             .origin_gating_checker()
-             .actor_container_config_slot()
+             .GetOriginGatingChecker()
+             .task_policy_config_slot()
              .has_value()) {
-      origin_gating::ActorContainerConfig config = ConvertAgentContainerConfig(
+      origin_gating::TaskPolicyConfig config = ConvertAgentContainerConfig(
           task_metadata.agent_container_config().value());
       builder.Add("status", "assigned")
           .Add("active config", config.ToDebugValue());
       task->GetExecutionEngine()
-          .origin_gating_checker()
-          .actor_container_config_slot()
+          .GetOriginGatingChecker()
+          .task_policy_config_slot()
           .Assign(std::move(config));
     } else {
       builder.Add("status", "ignored config");
     }
-    GetJournal().Log(GURL(), task_id, "ActorContainerConfigSlot::Assign",
+    GetJournal().Log(GURL(), task_id, "TaskPolicyConfigSlot::Assign",
                      std::move(builder).Build());
   }
 
@@ -682,7 +866,8 @@ ActorTask* ActorKeyedService::GetTask(TaskId task_id) {
   return nullptr;
 }
 
-ActorUiStateManagerInterface* ActorKeyedService::GetActorUiStateManager() {
+ui::ActorUiStateManager* ActorKeyedService::GetActorUiStateManager(
+    base::PassKey<ui::ActorUiStateManager>) {
   return actor_ui_state_manager_.get();
 }
 
@@ -728,13 +913,20 @@ void ActorKeyedService::OnDownloadCreated(content::DownloadManager* manager,
                                           download::DownloadItem* item) {
   if (content::WebContents* web_contents =
           content::DownloadItemUtils::GetWebContents(item)) {
-    if (GetActingActorTaskForWebContents(web_contents)) {
+    if (const ActorTask* task =
+            GetActingActorTaskForWebContents(web_contents)) {
       RecordDirectDownloadTriggered(true);
+      int64_t navigation_id =
+          web_contents->GetPrimaryMainFrame()
+              ? web_contents->GetPrimaryMainFrame()->GetNavigationId()
+              : 0;
+      ActorCriticalActionLogger::LogAgentSelfReportedAction(
+          profile_, task->source_info().id.value_or(""),
+          critical_actions::ActionType::kDownload, navigation_id, task->id());
     }
   }
 }
 
-#if BUILDFLAG(IS_ANDROID)
 void ActorKeyedService::AddObserver(BackgroundActuationObserver* observer) {
   observers_.AddObserver(observer);
 }
@@ -753,11 +945,61 @@ void ActorKeyedService::NotifyBackgroundTabReady(
 
 void ActorKeyedService::NotifyBackgroundSetupFailed(
     const std::string& glic_trigger_message_id) {
+  RemovePendingTask(glic_trigger_message_id);
   for (auto& observer : observers_) {
     observer.OnBackgroundSetupFailed(glic_trigger_message_id);
   }
 }
 
+base::CallbackListSubscription
+ActorKeyedService::AddMessageTriggerTaskStoppedCallback(
+    MessageTriggerTaskStoppedCallback callback) {
+  return message_trigger_task_stopped_callbacks_.Add(std::move(callback));
+}
+
+void ActorKeyedService::OnMessageTriggerTaskStopped(
+    const std::string& message_id) {
+  RemovePendingTask(message_id);
+  message_trigger_task_stopped_callbacks_.Notify(message_id);
+}
+
+void ActorKeyedService::AddPendingTask(
+    const std::string& triggering_context_id) {
+  CHECK(!triggering_context_id.empty());
+  auto [it, inserted] = pending_tasks_.try_emplace(
+      triggering_context_id, PendingTask{triggering_context_id});
+  if (inserted) {
+    NotifyPendingTaskCountChanged();
+  }
+}
+
+void ActorKeyedService::RemovePendingTask(
+    const std::string& triggering_context_id) {
+  if (pending_tasks_.erase(triggering_context_id) > 0) {
+    NotifyPendingTaskCountChanged();
+  }
+}
+
+size_t ActorKeyedService::GetPendingTasksCount() const {
+  return pending_tasks_.size();
+}
+
+bool ActorKeyedService::HasPendingTask(
+    const std::string& triggering_context_id) const {
+  return pending_tasks_.contains(triggering_context_id);
+}
+
+base::CallbackListSubscription
+ActorKeyedService::AddPendingTaskCountChangedCallback(
+    PendingTaskCountChangedCallback callback) {
+  return pending_task_count_change_callback_list_.Add(std::move(callback));
+}
+
+void ActorKeyedService::NotifyPendingTaskCountChanged() {
+  pending_task_count_change_callback_list_.Notify(pending_tasks_.size());
+}
+
+#if BUILDFLAG(IS_ANDROID)
 base::CallbackListSubscription
 ActorKeyedService::AddForegroundServiceStartedCallback(
     EnsureForegroundServiceStartedCallback callback) {

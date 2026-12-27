@@ -7,6 +7,7 @@ package org.chromium.chrome.browser.tab_bottom_sheet;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentCaptor.captor;
 import static org.mockito.ArgumentMatchers.any;
@@ -50,16 +51,16 @@ import org.junit.runner.RunWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
+import org.mockito.invocation.InvocationOnMock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowLooper;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.CallbackUtils;
 import org.chromium.base.supplier.NullableObservableSupplier;
+import org.chromium.base.supplier.SupplierUtils;
 import org.chromium.base.test.BaseRobolectricTestRunner;
-import org.chromium.base.test.util.DisabledTest;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.base.test.util.UserActionTester;
@@ -86,8 +87,6 @@ import org.chromium.ui.modelutil.PropertyModel;
 
 /** Unit tests for {@link TabBottomSheetCoordinator}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
-@DisabledTest(message = "crbug.com/525121206")
 public class TabBottomSheetCoordinatorUnitTest {
     private static final float FULL_HEIGHT_RATIO = 0.7f;
     private static final float SMALL_SCREEN_HEIGHT_RATIO = 0.9f;
@@ -99,9 +98,6 @@ public class TabBottomSheetCoordinatorUnitTest {
     private static final int LARGE_FLING_DP = 60;
     private static final int SMALL_SCROLL_DP = 40;
     private static final int SMALL_FLING_DP = 5;
-    private static final float HALF_HEIGHT_FRACTION = 0.5f;
-    private static final float HALF_OFFSET_HEIGHT = 500f;
-    private static final float FULL_HEIGHT_FRACTION = 1.0f;
     private static final float EPSILON = 0.001f;
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
@@ -160,7 +156,13 @@ public class TabBottomSheetCoordinatorUnitTest {
                 .when(containerViewSpy)
                 .post(any(Runnable.class));
         mWebViewResizingHelper =
-                new WebViewResizingHelper(containerViewSpy, mWindowAndroid, Color.WHITE);
+                new WebViewResizingHelper(
+                        containerViewSpy,
+                        mWindowAndroid,
+                        Color.WHITE,
+                        Color.LTGRAY,
+                        false,
+                        new TestCoBrowseComponentProvider());
         when(mMockWebUi.getWebViewResizingHelper()).thenReturn(mWebViewResizingHelper);
         View webUiView = new View(mContext);
         when(mMockWebUi.getWebUiView()).thenReturn(webUiView);
@@ -172,10 +174,9 @@ public class TabBottomSheetCoordinatorUnitTest {
                                 TabBottomSheetClientType.UNKNOWN,
                                 CoBrowseContainerType.BOTTOM_SHEET,
                                 mMockWebUi,
-                                null,
                                 0,
                                 mMockContentProvider,
-                                () -> null));
+                                SupplierUtils.ofNull()));
         mView = containerViewSpy;
         assertNotNull(
                 "peek_view_container should be found in CoBrowseViews",
@@ -198,6 +199,10 @@ public class TabBottomSheetCoordinatorUnitTest {
 
         setupMockContentProvider();
 
+        createCoordinator();
+    }
+
+    private void createCoordinator() {
         mCoordinator =
                 new TabBottomSheetCoordinator(
                         mContext,
@@ -207,7 +212,6 @@ public class TabBottomSheetCoordinatorUnitTest {
                         mCoBrowseViews,
                         mMockSheetEventsCallback,
                         CallbackUtils.emptyRunnable());
-
         mCoordinatorModel = mCoordinator.getModelForTesting();
     }
 
@@ -295,6 +299,38 @@ public class TabBottomSheetCoordinatorUnitTest {
     }
 
     @Test
+    public void testDestroy_TearsDownPeekViewManagerThroughCoBrowseViews() {
+        PeekViewManager peekViewManager = mock(PeekViewManager.class);
+        when(peekViewManager.getModel())
+                .thenReturn(
+                        new PropertyModel.Builder(TabBottomSheetPeekProperties.ALL_KEYS).build());
+        doReturn(peekViewManager).when(mCoBrowseViews).getOrCreatePeekViewManager();
+        simulateShowSuccessAndGetObserver();
+
+        mCoordinator.destroy();
+
+        // The manager must be torn down through CoBrowseViews so that its cached reference is
+        // cleared as well; otherwise the next show would reuse a destroyed manager that no longer
+        // observes state changes. See b/559305257.
+        verify(mCoBrowseViews).destroyPeekViewManager();
+    }
+
+    @Test
+    public void testShowFailure_CleansUpPeekViewManagerThroughCoBrowseViews() {
+        PeekViewManager peekViewManager = mock(PeekViewManager.class);
+        when(peekViewManager.getModel())
+                .thenReturn(
+                        new PropertyModel.Builder(TabBottomSheetPeekProperties.ALL_KEYS).build());
+        doReturn(peekViewManager).when(mCoBrowseViews).getOrCreatePeekViewManager();
+        when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
+                .thenReturn(false);
+
+        mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
+
+        verify(mCoBrowseViews).destroyPeekViewManager();
+    }
+
+    @Test
     public void testDestroy_WhenNotShown_CleansUp() {
         when(mMockBottomSheetController.requestShowContent(any(BottomSheetContent.class), eq(true)))
                 .thenReturn(false);
@@ -324,6 +360,30 @@ public class TabBottomSheetCoordinatorUnitTest {
         TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
         assertNotNull(content);
         assertEquals(HeightMode.WRAP_CONTENT, content.getFullHeightRatio(), EPSILON);
+    }
+
+    @Test
+    public void testMaxResizeContentHeightRatio_Default() {
+        simulateShowSuccessAndGetObserver();
+        verify(mMockBottomSheetController)
+                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+        TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
+        assertNotNull(content);
+        assertEquals(
+                BottomSheetContent.MAX_HEIGHT_RATIO,
+                content.getMaxResizeContentHeightRatio(),
+                EPSILON);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_BOTTOM_SHEET_FULL_HEIGHT + ":full_height_ratio/0.85")
+    public void testMaxResizeContentHeightRatio_WithCustomFinchParam() {
+        simulateShowSuccessAndGetObserver();
+        verify(mMockBottomSheetController)
+                .requestShowContent(mBottomSheetContentArgumentCaptor.capture(), eq(true));
+        TabBottomSheetContent content = mBottomSheetContentArgumentCaptor.getValue();
+        assertNotNull(content);
+        assertEquals(0.85f, content.getMaxResizeContentHeightRatio(), EPSILON);
     }
 
     @Test
@@ -706,6 +766,127 @@ public class TabBottomSheetCoordinatorUnitTest {
         View expandedContent = mView.findViewById(R.id.expanded_content_group);
 
         assertEquals(expectedLandscapeHeight, expandedContent.getLayoutParams().height);
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.TAB_BOTTOM_SHEET,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW
+    })
+    public void testOnSheetStateChanged_Scrolling_NotSmallScreen_ResizingStatusTrue() {
+        ResizingStrategy mockStrategy = mock(ResizingStrategy.class);
+        ResizingStrategyFactory.setForTesting(mockStrategy);
+        createCoordinator();
+        BottomSheetObserver observer = simulateShowSuccessAndGetObserver();
+
+        when(mMockBottomSheetController.isSmallScreen()).thenReturn(false);
+
+        observer.onSheetStateChanged(SheetState.SCROLLING, StateChangeReason.NONE);
+
+        verify(mockStrategy).onSheetResizingStatusChanged(true);
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.TAB_BOTTOM_SHEET,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW
+    })
+    public void testOnSheetStateChanged_Scrolling_SmallScreen_ResizingStatusFalse() {
+        ResizingStrategy mockStrategy = mock(ResizingStrategy.class);
+        ResizingStrategyFactory.setForTesting(mockStrategy);
+        createCoordinator();
+        BottomSheetObserver observer = simulateShowSuccessAndGetObserver();
+
+        when(mMockBottomSheetController.isSmallScreen()).thenReturn(true);
+
+        observer.onSheetStateChanged(SheetState.SCROLLING, StateChangeReason.NONE);
+
+        verify(mockStrategy).onSheetResizingStatusChanged(false);
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.TAB_BOTTOM_SHEET,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW
+    })
+    public void testOnSheetStateChanged_NotScrolling_ResizingStatusFalse() {
+        ResizingStrategy mockStrategy = mock(ResizingStrategy.class);
+        ResizingStrategyFactory.setForTesting(mockStrategy);
+        createCoordinator();
+        BottomSheetObserver observer = simulateShowSuccessAndGetObserver();
+
+        when(mMockBottomSheetController.isSmallScreen()).thenReturn(false);
+
+        // HALF state: not scrolling -> onSheetResizingStatusChanged(false)
+        observer.onSheetStateChanged(SheetState.HALF, StateChangeReason.NONE);
+        verify(mockStrategy).onSheetResizingStatusChanged(false);
+
+        clearInvocations(mockStrategy);
+
+        // FULL state: not scrolling -> onSheetResizingStatusChanged(false)
+        observer.onSheetStateChanged(SheetState.FULL, StateChangeReason.NONE);
+        verify(mockStrategy).onSheetResizingStatusChanged(false);
+
+        clearInvocations(mockStrategy);
+
+        // PEEK state: not scrolling -> onSheetResizingStatusChanged(false)
+        observer.onSheetStateChanged(SheetState.PEEK, StateChangeReason.NONE);
+        verify(mockStrategy).onSheetResizingStatusChanged(false);
+
+        clearInvocations(mockStrategy);
+
+        // Small screen and not scrolling -> onSheetResizingStatusChanged(false)
+        when(mMockBottomSheetController.isSmallScreen()).thenReturn(true);
+        observer.onSheetStateChanged(SheetState.FULL, StateChangeReason.NONE);
+        verify(mockStrategy).onSheetResizingStatusChanged(false);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_BOTTOM_SHEET)
+    public void testOnSheetStateChanged_ResizingDisabled_ResizingStrategyNotCalled() {
+        ResizingStrategy mockStrategy = mock(ResizingStrategy.class);
+        ResizingStrategyFactory.setForTesting(mockStrategy);
+        createCoordinator();
+        BottomSheetObserver observer = simulateShowSuccessAndGetObserver();
+
+        when(mMockBottomSheetController.isSmallScreen()).thenReturn(false);
+
+        observer.onSheetStateChanged(SheetState.SCROLLING, StateChangeReason.NONE);
+
+        verify(mockStrategy, never()).onSheetResizingStatusChanged(anyBoolean());
+    }
+
+    @Test
+    @EnableFeatures({
+        ChromeFeatureList.TAB_BOTTOM_SHEET,
+        ChromeFeatureList.TAB_BOTTOM_SHEET_RESIZE_WEBVIEW
+    })
+    public void testResizingStrategy_Lifecycle() {
+        assertNull(mCoordinator.getResizingStrategyForTesting());
+        simulateShowSuccessAndGetObserver();
+        assertNotNull(mCoordinator.getResizingStrategyForTesting());
+        mCoordinator.destroy();
+        assertNull(mCoordinator.getResizingStrategyForTesting());
+
+        clearInvocations(mMockBottomSheetController);
+        ResizingStrategy mockStrategy = mock(ResizingStrategy.class);
+        ResizingStrategyFactory.setForTesting(mockStrategy);
+        createCoordinator();
+        assertNull(mCoordinator.getResizingStrategyForTesting());
+        simulateShowSuccessAndGetObserver();
+        assertEquals(mockStrategy, mCoordinator.getResizingStrategyForTesting());
+
+        mCoordinator.destroy();
+
+        verify(mockStrategy).destroy();
+        assertNull(mCoordinator.getResizingStrategyForTesting());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TAB_BOTTOM_SHEET)
+    public void testResizingStrategy_NullWhenFeatureDisabled() {
+        simulateShowSuccessAndGetObserver();
+        assertNull(mCoordinator.getResizingStrategyForTesting());
     }
 
     @Test
@@ -1124,18 +1305,19 @@ public class TabBottomSheetCoordinatorUnitTest {
 
     private void setupMockContentProvider() {
         doAnswer(
-                        invocation -> {
-                            return new TestTabBottomSheetContent(
-                                    invocation.getArgument(0),
-                                    invocation.getArgument(1),
-                                    invocation.getArgument(2),
-                                    invocation.getArgument(3),
-                                    invocation.getArgument(4),
-                                    invocation.getArgument(5));
-                        })
+                        (InvocationOnMock invocation) ->
+                                new TestTabBottomSheetContent(
+                                        invocation.getArgument(0),
+                                        invocation.getArgument(1),
+                                        invocation.getArgument(2),
+                                        invocation.getArgument(3),
+                                        invocation.getArgument(4),
+                                        invocation.getArgument(5),
+                                        invocation.getArgument(6)))
                 .when(mMockContentProvider)
                 .createContent(
                         any(View.class),
+                        anyFloat(),
                         anyFloat(),
                         anyInt(),
                         anyInt(),
@@ -1150,10 +1332,9 @@ public class TabBottomSheetCoordinatorUnitTest {
                         clientType,
                         CoBrowseContainerType.BOTTOM_SHEET,
                         mMockWebUi,
-                        null,
                         0,
                         mMockContentProvider,
-                        () -> null);
+                        SupplierUtils.ofNull());
         mCoordinator =
                 new TabBottomSheetCoordinator(
                         mContext,
@@ -1163,5 +1344,66 @@ public class TabBottomSheetCoordinatorUnitTest {
                         mCoBrowseViews,
                         mMockSheetEventsCallback,
                         CallbackUtils.emptyRunnable());
+    }
+
+    @Test
+    public void testTryToShowBottomSheet_startsExpanded_ignoresTransientPeek() {
+        ArgumentCaptor<BottomSheetObserver> observerCaptor =
+                ArgumentCaptor.forClass(BottomSheetObserver.class);
+
+        when(mMockBottomSheetController.requestShowContent(
+                        any(BottomSheetContent.class), anyBoolean()))
+                .thenReturn(true);
+
+        mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
+
+        verify(mMockBottomSheetController).addObserver(observerCaptor.capture());
+        BottomSheetObserver observer = observerCaptor.getValue();
+        assertNotNull(observer);
+
+        verify(mMockSheetEventsCallback, times(1)).onBottomSheetOpened(true);
+
+        // Simulate SheetState.PEEK callback (ignored during pending).
+        observer.onSheetStateChanged(SheetState.PEEK, StateChangeReason.NONE);
+        verify(mMockSheetEventsCallback, never()).onBottomSheetOpened(false);
+
+        // Run the posted layout task.
+        ShadowLooper.idleMainLooper();
+        verify(mMockBottomSheetController).expandSheet(anyBoolean());
+
+        // Simulate transition to SheetState.FULL.
+        observer.onSheetStateChanged(SheetState.FULL, StateChangeReason.NONE);
+
+        verify(mMockSheetEventsCallback, times(2)).onBottomSheetOpened(true);
+        verify(mMockSheetEventsCallback, never()).onBottomSheetOpened(false);
+    }
+
+    @Test
+    public void testTryToShowBottomSheet_startsExpanded_heightInsufficient_fallsBackToPeek() {
+        ArgumentCaptor<BottomSheetObserver> observerCaptor =
+                ArgumentCaptor.forClass(BottomSheetObserver.class);
+
+        when(mMockBottomSheetController.requestShowContent(
+                        any(BottomSheetContent.class), anyBoolean()))
+                .thenReturn(true);
+        when(mMockDecorView.getHeight()).thenReturn(0);
+
+        mCoordinator.tryToShowBottomSheet(/* animate= */ true, /* startsExpanded= */ true);
+
+        verify(mMockBottomSheetController).addObserver(observerCaptor.capture());
+        BottomSheetObserver observer = observerCaptor.getValue();
+
+        verify(mMockSheetEventsCallback, times(1)).onBottomSheetOpened(true);
+
+        // Simulate SheetState.PEEK callback (ignored during pending).
+        observer.onSheetStateChanged(SheetState.PEEK, StateChangeReason.NONE);
+        verify(mMockSheetEventsCallback, never()).onBottomSheetOpened(false);
+
+        // Run the posted layout task.
+        ShadowLooper.idleMainLooper();
+        verify(mMockBottomSheetController, never()).expandSheet(anyBoolean());
+
+        // Verify onBottomSheetOpened(false) was called because height was insufficient.
+        verify(mMockSheetEventsCallback).onBottomSheetOpened(false);
     }
 }

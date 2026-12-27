@@ -73,7 +73,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.AdaptiveToolbarButton.ChosenRanking" units="rank"
-    expires_after="2026-09-20">
+    expires_after="2027-01-24">
   <owner>jinsukkiim@google.com</owner>
   <owner>clank-app-team@google.com</owner>
   <summary>
@@ -106,7 +106,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.AdaptiveToolbarButton.HiddenReason"
-    enum="CustomTabsMtbHiddenReason" expires_after="2026-11-22">
+    enum="CustomTabsMtbHiddenReason" expires_after="2027-01-24">
   <owner>jinsukkiim@google.com</owner>
   <owner>clank-app-team@google.com</owner>
   <summary>
@@ -117,7 +117,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.AdaptiveToolbarButton.Shown"
-    enum="AdaptiveToolbarButtonVariant" expires_after="2026-12-06">
+    enum="AdaptiveToolbarButtonVariant" expires_after="2027-02-07">
   <owner>jinsukkiim@google.com</owner>
   <owner>clank-app-team@google.com</owner>
   <summary>
@@ -127,7 +127,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.AndroidBrowserHelper.Version" units="versioncode"
-    expires_after="2026-09-30">
+    expires_after="2027-09-30">
   <owner>hattorij@google.com</owner>
   <owner>ishitatsuyuki@google.com</owner>
   <owner>lt-performance@google.com</owner>
@@ -160,7 +160,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.AuthView.UrlParams" units="bit field"
-    expires_after="2026-11-22">
+    expires_after="2027-01-24">
   <owner>sinansahin@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -172,23 +172,6 @@ chromium-metrics-reviews@google.com.
 
     0b00001: client_id, 0b00010: redirect_uri, 0b00100: response_type, 0b01000:
     scope, 0b10000: state
-  </summary>
-</histogram>
-
-<histogram name="CustomTabs.AutoclosedSessionDuration" units="ms"
-    expires_after="2023-08-20">
-  <owner>jinsukkim@chromium.org</owner>
-  <owner>twellington@chromium.org</owner>
-  <owner>cct-team@google.com</owner>
-  <summary>
-    Android: Duration in milliseconds of a custom tab session (between onResume
-    and onPause). This is logged for the sessions closed automatically without
-    user intervention. Sessions closed by user input (back press/close button)
-    will not be logged.
-
-    Note that there can be user inputs that go undetected by the logic. So the
-    histogram can contain false positives i.e. session closed by user but
-    regarded as auto-closed.
   </summary>
 </histogram>
 
@@ -210,7 +193,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.ClientAppId" enum="ClientAppId"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>yusufo@chromium.org</owner>
   <summary>
     Android: AppId declared by the launching application in EXTRA_APPLICATION_ID
@@ -319,7 +302,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.DetachedResourceRequest.FinalStatus"
-    enum="NetErrorCodes" expires_after="2026-12-20">
+    enum="NetErrorCodes" expires_after="2027-02-21">
   <owner>lizeb@chromium.org</owner>
   <owner>cct-team@google.com</owner>
   <summary>
@@ -343,22 +326,8 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="CustomTabs.DeviceSpec" enum="PcctDeviceSpec"
-    expires_after="2025-01-12">
-  <owner>jinsukkim@chromium.org</owner>
-  <owner>chrome-connective-tissue@google.com</owner>
-  <summary>
-    Reports some chosen specs of the device on which PCCT runs. We are
-    interested in understanding how many devices running PCCT will be able to
-    migrate to Activity Embedding later, which requires that the device not be a
-    low-end one and support picture-in-picture feature. Low-endness is defined
-    as the return value of API ActivityManager#isLowRamDevice. This is recorded
-    only once per Chrome session, when PCCT is launched.
-  </summary>
-</histogram>
-
 <histogram name="CustomTabs.FeatureUsage" enum="CustomTabsFeatureUsed"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>donnd@chromium.org</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -502,7 +471,7 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
-<histogram name="CustomTabs.IncognitoCCTCallerId" enum="IncognitoCCTCallerId"
+<histogram name="CustomTabs.IncognitoCctCallerId" enum="IncognitoCCTCallerId"
     expires_after="2026-12-05">
   <owner>yawfrempong@google.com</owner>
   <owner>chrome-incognito@google.com</owner>
@@ -546,7 +515,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Minimized.MinimizeSuccess" enum="Boolean"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>sinansahin@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -568,7 +537,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Navigation.FinishReason" enum="FinishReason"
-    expires_after="2026-09-06">
+    expires_after="2027-09-06">
   <owner>adelm@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -634,7 +603,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.PageContent.Eligibility"
-    enum="CustomTabsPageContentEligibility" expires_after="2026-12-15">
+    enum="CustomTabsPageContentEligibility" expires_after="2027-02-14">
   <owner>jinsukkim@google.com</owner>
   <owner>tivi@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
@@ -646,7 +615,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.PageContent.Outcome"
-    enum="CustomTabsPageContentExtractionResult" expires_after="2026-12-15">
+    enum="CustomTabsPageContentExtractionResult" expires_after="2027-02-14">
   <owner>jinsukkim@google.com</owner>
   <owner>tivi@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
@@ -658,7 +627,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.PageContent.RequestedTypes"
-    enum="CustomTabsPageContentRequestedType" expires_after="2026-12-15">
+    enum="CustomTabsPageContentRequestedType" expires_after="2027-02-14">
   <owner>jinsukkim@google.com</owner>
   <owner>tivi@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
@@ -742,7 +711,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.ResetTimeout.ElapsedTimeInMinutesOnReturn"
-    units="minutes" expires_after="2026-12-20">
+    units="minutes" expires_after="2027-02-28">
   <owner>tivi@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -769,7 +738,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.ResetTimeout.Outcome"
-    enum="CustomTabsResetTimeoutOutcome" expires_after="2026-12-20">
+    enum="CustomTabsResetTimeoutOutcome" expires_after="2027-02-28">
   <owner>tivi@google.com</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -881,7 +850,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Startup.StartedNavigationEarly" enum="Boolean"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>mthiesse@chromium.org</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -912,7 +881,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Startup.TimeToFirstContentfulPaint.{suffix}"
-    units="ms" expires_after="2027-01-03">
+    units="ms" expires_after="2027-03-07">
   <owner>mthiesse@chromium.org</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -933,7 +902,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.Startup.TimeToLargestContentfulPaint2.{suffix}"
-    units="ms" expires_after="2026-10-25">
+    units="ms" expires_after="2027-02-07">
   <owner>mthiesse@chromium.org</owner>
   <owner>chrome-connective-tissue@google.com</owner>
   <summary>
@@ -954,7 +923,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.TimeSpentInEngagementEventIpc" units="ms"
-    expires_after="2027-01-03">
+    expires_after="2027-03-07">
   <owner>nafisabedin@google.com</owner>
   <summary>
     The time spent in milliseconds processing IPCs on the UI thread related to
@@ -984,7 +953,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="CustomTabs.WarmupStateOnLaunch" enum="WarmupStateOnLaunch"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>lizeb@chromium.org</owner>
   <summary>
     Recorded only on Android. Reports whether warmup() has been called when a
@@ -1045,18 +1014,6 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records the usage of reload button when running a web app. This is recorded
     only for minimal ui display mode in Trusted Web Activities and WebAPKs.
-  </summary>
-</histogram>
-
-<histogram name="CustomTabs.WebContentsStateOnLaunch" enum="WebContentsState"
-    expires_after="2026-08-23">
-  <owner>lizeb@chromium.org</owner>
-  <owner>mthiesse@chromium.org</owner>
-  <summary>
-    Android: When a CustomTabActivity creates its Tab, whether we use a
-    prerendered WebContents, a spare renderer or create a new WebContents.
-
-    Note: Expired from April 13-25, 2025.
   </summary>
 </histogram>
 
@@ -1139,9 +1096,26 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="TrustedWebActivity.QueryFirstTwaPackageTime" units="ms"
+    expires_after="2027-06-13">
+  <owner>dibyapal@chromium.org</owner>
+  <owner>peconn@chromium.org</owner>
+  <owner>
+    src/chrome/android/java/src/org/chromium/chrome/browser/browserservices/OWNERS
+  </owner>
+  <summary>
+    Records the time taken to query the PackageManager for the first installed
+    TWA package that can handle a given URL.
+
+    Recorded on page navigations when checking if an installed web app exists
+    for the current URL to display the 'Open in app' button in the toolbar /
+    omnibar, as well as when determining app installation state in the app menu.
+  </summary>
+</histogram>
+
 <histogram
     name="TrustedWebActivity.Startup.TimeToFirstCommitNavigation2.{suffix}"
-    units="ms" expires_after="2026-09-30">
+    units="ms" expires_after="2027-09-30">
   <owner>hattorij@google.com</owner>
   <owner>ishitatsuyuki@google.com</owner>
   <owner>lt-performance@google.com</owner>
@@ -1157,7 +1131,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="TrustedWebActivity.Startup.TimeToFirstContentfulPaint.{suffix}"
-    units="ms" expires_after="2026-09-30">
+    units="ms" expires_after="2027-09-30">
   <owner>hattorij@google.com</owner>
   <owner>ishitatsuyuki@google.com</owner>
   <owner>lt-performance@google.com</owner>
@@ -1173,7 +1147,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="TrustedWebActivity.Startup.TimeToLargestContentfulPaint2.{suffix}"
-    units="ms" expires_after="2026-09-30">
+    units="ms" expires_after="2027-09-30">
   <owner>hattorij@google.com</owner>
   <owner>ishitatsuyuki@google.com</owner>
   <owner>lt-performance@google.com</owner>

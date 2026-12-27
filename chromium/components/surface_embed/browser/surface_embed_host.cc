@@ -5,18 +5,22 @@
 #include "components/surface_embed/browser/surface_embed_host.h"
 
 #include <algorithm>
+#include <optional>
 
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
-#include "components/guest_contents/browser/guest_contents_handle.h"
+#include "components/surface_embed/browser/surface_embed_handle.h"
 #include "components/viz/common/surfaces/frame_sink_id.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/surface_embed_connector.h"
 #include "content/public/browser/web_contents.h"
+#include "mojo/public/cpp/bindings/message.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_set.h"
 #include "third_party/blink/public/common/frame/frame_visual_properties.h"
+#include "ui/accessibility/ax_node_id_forward.h"
+#include "ui/accessibility/ax_tree_id.h"
 
 namespace surface_embed {
 
@@ -107,18 +111,23 @@ void SurfaceEmbedHost::SetSurfaceEmbed(
       &SurfaceEmbedHost::OnMojoDisconnect, base::Unretained(this)));
 }
 
-void SurfaceEmbedHost::AttachConnector(
-    const base::UnguessableToken& content_id) {
+void SurfaceEmbedHost::AttachConnector(const base::UnguessableToken& content_id,
+                                       bool is_embed_element_focused) {
+  has_received_attach_connector_for_testing_ = true;
+
   // Should never call attach without having a valid SurfaceEmbed remote already
   // bound.
   CHECK(surface_embed_);
 
   CHECK(!content_id.is_empty());
-  guest_contents::GuestContentsHandle* guest_handle =
-      guest_contents::GuestContentsHandle::FromID(content_id);
-  CHECK(guest_handle);
+  SurfaceEmbedHandle* handle = SurfaceEmbedHandle::FromID(content_id);
+  if (!handle) {
+    // The child may have been destroyed while the renderer was asynchronously
+    // creating the embed element.
+    return;
+  }
 
-  content::WebContents* web_contents_to_attach = guest_handle->web_contents();
+  content::WebContents* web_contents_to_attach = handle->web_contents();
   CHECK(web_contents_to_attach);
 
   // If the child WebContents is already attached to a SurfaceEmbedConnector, we
@@ -147,8 +156,21 @@ void SurfaceEmbedHost::AttachConnector(
   content::SurfaceEmbedConnector::Attach(
       web_contents_to_attach, &collection_->render_frame_host(), this);
 
-  // TODO(surface-embed): If accessibility info was received before the
-  // connector was attached, pass it to the connector now.
+  // If accessibility info was received before the connector was attached,
+  // pass it to the connector now.
+  if (container_accessibility_node_id_ != ui::kInvalidAXNodeID) {
+    ForwardParentAccessibilityInfo();
+  }
+
+  if (is_embed_element_focused) {
+    FocusChildWebContents();
+  }
+}
+
+void SurfaceEmbedHost::FocusChildWebContents() {
+  if (child_contents_ && !child_contents_->ContainsOrIsFocusedWebContents()) {
+    child_contents_->Focus();
+  }
 }
 
 void SurfaceEmbedHost::DetachConnector() {
@@ -195,13 +217,53 @@ void SurfaceEmbedHost::OnEmbedElementFocused(
     return;
   }
 
+  // A page-focus event is fired for the active element when the window receives
+  // OS focus and the page becomes focused. It does not indicate that the
+  // focused element changed.
+  if (focus_type == blink::mojom::FocusType::kPage) {
+    return;
+  }
+
   if (focus_type == blink::mojom::FocusType::kForward) {
     child_contents_->FocusThroughTabTraversal(/*reverse=*/false);
   } else if (focus_type == blink::mojom::FocusType::kBackward) {
     child_contents_->FocusThroughTabTraversal(/*reverse=*/true);
-  } else {
-    child_contents_->Focus();
   }
+
+  FocusChildWebContents();
+}
+
+void SurfaceEmbedHost::OnEmbedElementThrottlingStatusChanged(
+    mojom::RenderThrottlingStatusPtr status) {
+  if (content::SurfaceEmbedConnector* connector = GetConnector()) {
+    connector->UpdateRenderThrottlingStatus(status->is_throttled,
+                                            status->subtree_throttled,
+                                            status->display_locked);
+  }
+}
+
+void SurfaceEmbedHost::SetParentAccessibilityInfo(ui::AXNodeID ax_node_id) {
+  if (!ui::IsValidAXNodeIDFromRenderer(ax_node_id)) {
+    mojo::ReportBadMessage("Invalid AXNodeID in SetParentAccessibilityInfo.");
+    return;
+  }
+
+  container_accessibility_node_id_ = ax_node_id;
+
+  ForwardParentAccessibilityInfo();
+}
+
+void SurfaceEmbedHost::ForwardParentAccessibilityInfo() {
+  content::SurfaceEmbedConnector* connector = GetConnector();
+  if (!connector) {
+    return;
+  }
+  ui::AXTreeID ax_tree_id = collection_->render_frame_host().GetAXTreeID();
+  if (ax_tree_id == ui::AXTreeIDUnknown()) {
+    return;
+  }
+  connector->SetParentAccessibilityInfo(container_accessibility_node_id_,
+                                        ax_tree_id);
 }
 
 void SurfaceEmbedHost::SetFrameSinkId(const viz::FrameSinkId& frame_sink_id,
@@ -234,7 +296,7 @@ void SurfaceEmbedHost::DetachedByHost() {
   DetachConnector();
 }
 
-void SurfaceEmbedHost::RequestFocus() {
+void SurfaceEmbedHost::RequestFocusOnEmbedElement() {
   if (pending_request_focus_on_embed_element_) {
     return;
   }
@@ -250,6 +312,12 @@ void SurfaceEmbedHost::RequestFocus() {
 void SurfaceEmbedHost::OnRequestFocusOnEmbedElementCompleted() {
   CHECK(pending_request_focus_on_embed_element_);
   pending_request_focus_on_embed_element_ = false;
+}
+
+void SurfaceEmbedHost::AdvanceFocusFromEmbedElement(bool reverse) {
+  if (surface_embed_) {
+    surface_embed_->AdvanceFocusFromEmbedElement(reverse);
+  }
 }
 
 bool SurfaceEmbedHost::IsAttachedForTesting() const {

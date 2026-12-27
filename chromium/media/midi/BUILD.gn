@@ -2,7 +2,6 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import("//build/config/android/config.gni")
 import("//build/config/features.gni")
 import("//build/config/ui.gni")
 import("//media/media_options.gni")
@@ -175,6 +174,7 @@ component("midi") {
 }
 
 mojom("mojo") {
+  generate_blink = true
   sources = [ "midi_service.mojom" ]
 
   deps = [ "//mojo/public/mojom/base" ]

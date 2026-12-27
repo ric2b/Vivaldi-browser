@@ -57,6 +57,7 @@
 #include "third_party/blink/renderer/core/css/css_math_function_value.h"
 #include "third_party/blink/renderer/core/css/css_numeric_literal_value.h"
 #include "third_party/blink/renderer/core/css/css_palette_mix_value.h"
+#include "third_party/blink/renderer/core/css/css_param_value_pair.h"
 #include "third_party/blink/renderer/core/css/css_path_value.h"
 #include "third_party/blink/renderer/core/css/css_pending_system_font_value.h"
 #include "third_party/blink/renderer/core/css/css_primitive_value.h"
@@ -68,6 +69,7 @@
 #include "third_party/blink/renderer/core/css/css_scoped_keyword_value.h"
 #include "third_party/blink/renderer/core/css/css_shadow_value.h"
 #include "third_party/blink/renderer/core/css/css_superellipse_value.h"
+#include "third_party/blink/renderer/core/css/css_unparsed_declaration_value.h"
 #include "third_party/blink/renderer/core/css/css_unresolved_color_value.h"
 #include "third_party/blink/renderer/core/css/css_uri_value.h"
 #include "third_party/blink/renderer/core/css/css_value_list.h"
@@ -88,6 +90,7 @@
 #include "third_party/blink/renderer/core/style/computed_style_constants.h"
 #include "third_party/blink/renderer/core/style/coord_box_offset_path_operation.h"
 #include "third_party/blink/renderer/core/style/geometry_box_clip_path_operation.h"
+#include "third_party/blink/renderer/core/style/link_parameter_list.h"
 #include "third_party/blink/renderer/core/style/offset_path_operation.h"
 #include "third_party/blink/renderer/core/style/reference_clip_path_operation.h"
 #include "third_party/blink/renderer/core/style/reference_offset_path_operation.h"
@@ -101,6 +104,7 @@
 #include "third_party/blink/renderer/core/style/style_timeline_scope.h"
 #include "third_party/blink/renderer/core/style/style_view_transition_group.h"
 #include "third_party/blink/renderer/core/style/superellipse.h"
+#include "third_party/blink/renderer/core/style/text_decoration_inset.h"
 #include "third_party/blink/renderer/core/style/text_overflow_data.h"
 #include "third_party/blink/renderer/platform/fonts/font_palette.h"
 #include "third_party/blink/renderer/platform/fonts/opentype/open_type_math_support.h"
@@ -194,6 +198,22 @@ Vector<AtomicString> ConvertNoneOrCustomIdentListUnscoped(
         StyleBuilderConverter::ConvertNoneOrCustomIdentUnscoped(state, *item));
   }
   return names;
+}
+
+ScopedCSSNameList* ConvertNoneOrCustomIdentList(StyleResolverState& state,
+                                                const CSSValue& value) {
+  DCHECK(value.IsScopedValue());
+  if (const auto* identifier_value = DynamicTo<CSSIdentifierValue>(value)) {
+    DCHECK_EQ(identifier_value->GetValueID(), CSSValueID::kNone);
+    return nullptr;
+  }
+  DCHECK(value.IsBaseValueList());
+  HeapVector<Member<const ScopedCSSName>> names;
+  for (const Member<const CSSValue>& item : To<CSSValueList>(value)) {
+    names.push_back(
+        StyleBuilderConverter::ConvertNoneOrCustomIdent(state, *item));
+  }
+  return MakeGarbageCollected<ScopedCSSNameList>(std::move(names));
 }
 
 }  // namespace
@@ -675,14 +695,15 @@ scoped_refptr<FontFeatureSettings>
 StyleBuilderConverterBase::ConvertFontFeatureSettings(
     const CSSLengthResolver& length_resolver,
     const CSSValue& value) {
+  // 'normal' is the initial value, which FontBuilder represents as nullptr.
   auto* identifier_value = DynamicTo<CSSIdentifierValue>(value);
   if (identifier_value &&
       identifier_value->GetValueID() == CSSValueID::kNormal) {
-    return FontFeatureSettings::Create();
+    return nullptr;
   }
 
   if (value.IsPendingSystemFontValue()) {
-    return FontFeatureSettings::Create();
+    return nullptr;
   }
 
   const auto& list = To<CSSValueList>(value);
@@ -786,30 +807,28 @@ scoped_refptr<FontPalette> StyleBuilderConverterBase::ConvertPaletteMix(
 
     double alpha_multiplier;
     double normalized_percentage;
-    if (cssvalue::CSSColorMixValue::NormalizePercentages(
-            palette_mix_value->Percentage1(), palette_mix_value->Percentage2(),
-            normalized_percentage, alpha_multiplier, length_resolver)) {
-      double percentage1 = kMiddleStatePercentage;
-      double percentage2 = kMiddleStatePercentage;
-      if (palette_mix_value->Percentage1() &&
-          palette_mix_value->Percentage2()) {
-        percentage1 = palette_mix_value->Percentage1()->ComputePercentage(
-            length_resolver);
-        percentage2 = palette_mix_value->Percentage2()->ComputePercentage(
-            length_resolver);
-      } else if (palette_mix_value->Percentage1()) {
-        percentage1 = palette_mix_value->Percentage1()->ComputePercentage(
-            length_resolver);
-        percentage2 = kFinalStatePercentage - percentage1;
-      } else if (palette_mix_value->Percentage2()) {
-        percentage2 = palette_mix_value->Percentage2()->ComputePercentage(
-            length_resolver);
-        percentage1 = kFinalStatePercentage - percentage2;
-      }
-      return FontPalette::Mix(palette1, palette2, percentage1, percentage2,
-                              normalized_percentage, alpha_multiplier,
-                              color_space, hue_interpolation_method);
+    cssvalue::CSSColorMixValue::NormalizePercentages(
+        palette_mix_value->Percentage1(), palette_mix_value->Percentage2(),
+        normalized_percentage, alpha_multiplier, length_resolver);
+    double percentage1 = kMiddleStatePercentage;
+    double percentage2 = kMiddleStatePercentage;
+    if (palette_mix_value->Percentage1() && palette_mix_value->Percentage2()) {
+      percentage1 =
+          palette_mix_value->Percentage1()->ComputePercentage(length_resolver);
+      percentage2 =
+          palette_mix_value->Percentage2()->ComputePercentage(length_resolver);
+    } else if (palette_mix_value->Percentage1()) {
+      percentage1 =
+          palette_mix_value->Percentage1()->ComputePercentage(length_resolver);
+      percentage2 = kFinalStatePercentage - percentage1;
+    } else if (palette_mix_value->Percentage2()) {
+      percentage2 =
+          palette_mix_value->Percentage2()->ComputePercentage(length_resolver);
+      percentage1 = kFinalStatePercentage - percentage2;
     }
+    return FontPalette::Mix(palette1, palette2, percentage1, percentage2,
+                            normalized_percentage, alpha_multiplier,
+                            color_space, hue_interpolation_method);
   }
   return nullptr;
 }
@@ -1002,7 +1021,6 @@ FontSizeAdjust StyleBuilderConverterBase::ConvertFontSizeAdjust(
         primitive_value.ComputeNumber(state.CssToLengthConversionData()));
   }
 
-  DCHECK(value.IsValuePair());
   const auto& pair = To<CSSValuePair>(value);
   auto metric =
       To<CSSIdentifierValue>(pair.First()).ConvertTo<FontSizeAdjust::Metric>();
@@ -2289,7 +2307,7 @@ ScopedCSSName* StyleBuilderConverter::ConvertCustomIdent(
   state.SetHasTreeScopedReference();
   return MakeGarbageCollected<ScopedCSSName>(
       ConvertCustomIdentUnscoped(state, value),
-      To<CSSCustomIdentValue>(value).GetTreeScope());
+      To<CSSCustomIdentValue>(value).GetPopulatedTreeScope());
 }
 
 AtomicString StyleBuilderConverter::ConvertNoneOrCustomIdentUnscoped(
@@ -2371,7 +2389,7 @@ StyleNameScope StyleBuilderConverter::ConvertNameScope(
     CHECK_EQ(scoped_keyword_value->GetValueID(), CSSValueID::kAll);
     state.SetHasTreeScopedReference();
     return StyleNameScope(StyleNameScope::Type::kAll,
-                          scoped_keyword_value->GetTreeScope(),
+                          scoped_keyword_value->GetPopulatedTreeScope(),
                           /* names */ nullptr);
   }
   if (const auto* identifier_value = DynamicTo<CSSIdentifierValue>(value)) {
@@ -2483,7 +2501,7 @@ LengthPoint StyleBuilderConverter::ConvertPosition(
 LengthPoint StyleBuilderConverter::ConvertPositionOrAuto(
     StyleResolverState& state,
     const CSSValue& value) {
-  if (value.IsValuePair()) {
+  if (value.IsBaseValuePair()) {
     return ConvertPosition(state, value);
   }
   DCHECK(To<CSSIdentifierValue>(value).GetValueID() == CSSValueID::kAuto);
@@ -2493,7 +2511,7 @@ LengthPoint StyleBuilderConverter::ConvertPositionOrAuto(
 LengthPoint StyleBuilderConverter::ConvertOffsetPosition(
     StyleResolverState& state,
     const CSSValue& value) {
-  if (value.IsValuePair()) {
+  if (value.IsBaseValuePair()) {
     return ConvertPosition(state, value);
   }
   if (To<CSSIdentifierValue>(value).GetValueID() == CSSValueID::kAuto) {
@@ -2569,6 +2587,26 @@ scoped_refptr<QuotesData> StyleBuilderConverter::ConvertQuotes(
   return nullptr;
 }
 
+LinkParameterList* StyleBuilderConverter::ConvertLinkParameters(
+    StyleResolverState& state,
+    const CSSValue& value) {
+  if (auto* ident = DynamicTo<CSSIdentifierValue>(value)) {
+    CHECK_EQ(ident->GetValueID(), CSSValueID::kNone);
+    return nullptr;
+  }
+  const auto& list = To<CSSValueList>(value);
+  LinkParameterList::ParameterVector params;
+  params.ReserveInitialCapacity(list.length());
+  for (const Member<const CSSValue>& item : list) {
+    const auto& pair = To<CSSParamValuePair>(*item);
+    // Link parameter names are global in the linked resource, so the embedding
+    // document's tree scope does not apply.
+    params.emplace_back(ConvertCustomIdentUnscoped(state, pair.Name()),
+                        pair.Value().VariableDataValue());
+  }
+  return MakeGarbageCollected<LinkParameterList>(std::move(params));
+}
+
 LengthSize StyleBuilderConverter::ConvertRadius(const StyleResolverState& state,
                                                 const CSSValue& value) {
   const auto& pair = To<CSSValuePair>(value);
@@ -2614,17 +2652,13 @@ template <typename T>
 GapDataList<T> ConvertGapDecorationDataList(const StyleResolverState& state,
                                             const CSSValue& value,
                                             bool for_visited_link = false) {
-  // The `value` will not be a list in two scenarios:
-  // 1. When using the legacy 'column-rule-*' properties.
-  // 2. When the fast parse path is taken (see
-  // CSSParserFastPaths::MaybeParseValue). In these cases, construct a
-  // GapDataList with a single Value.
+  // Single CSSValue inputs remain possible for compatibility and when the fast
+  // parse path is taken (see CSSParserFastPaths::MaybeParseValue). In these
+  // cases, construct a GapDataList with a single value.
   if (!IsA<CSSValueList>(value)) {
     return GapDataList<T>(
         ConvertGapDecorationPropertyValue<T>(state, value, for_visited_link));
   }
-  CHECK(RuntimeEnabledFeatures::CSSGapDecorationEnabled());
-
   // The CSS Gap Decorations API accepts a space separated list of values.
   // These values can be an auto repeater, an integer repeater, or a single
   // value.
@@ -2853,17 +2887,7 @@ StyleViewTransitionName* StyleBuilderConverter::ConvertViewTransitionName(
 ScopedCSSNameList* StyleBuilderConverter::ConvertViewTransitionClass(
     StyleResolverState& state,
     const CSSValue& value) {
-  DCHECK(value.IsScopedValue());
-  if (IsA<CSSIdentifierValue>(value)) {
-    DCHECK_EQ(To<CSSIdentifierValue>(value).GetValueID(), CSSValueID::kNone);
-    return nullptr;
-  }
-  DCHECK(value.IsBaseValueList());
-  HeapVector<Member<const ScopedCSSName>> names;
-  for (const Member<const CSSValue>& item : To<CSSValueList>(value)) {
-    names.push_back(ConvertNoneOrCustomIdent(state, *item));
-  }
-  return MakeGarbageCollected<ScopedCSSNameList>(std::move(names));
+  return ConvertNoneOrCustomIdentList(state, value);
 }
 
 ScopedCSSNameList* StyleBuilderConverter::ConvertOverscrollArea(
@@ -2932,10 +2956,8 @@ StyleColor ResolveColorValueImpl(const CSSValue& value,
         ResolveColorValueImpl(color_mix_value->Color1(), context);
     const StyleColor style_color2 =
         ResolveColorValueImpl(color_mix_value->Color2(), context);
-    double alpha_multiplier = 0.0;
-    double mix_amount = 0.0;
-    // TODO(crbug.com/40238188): Not sure what is appropriate to return when
-    // both mix amounts are zero.
+    double alpha_multiplier;
+    double mix_amount;
     color_mix_value->NormalizePercentages(mix_amount, alpha_multiplier,
                                           context.length_resolver);
     const StyleColor::UnresolvedColorMix* unresolved_color_mix =
@@ -3175,6 +3197,19 @@ TextDecorationThickness StyleBuilderConverter::ConvertTextDecorationThickness(
   }
 
   return TextDecorationThickness(ConvertLengthOrAuto(state, value));
+}
+
+TextDecorationInset StyleBuilderConverter::ConvertTextDecorationInset(
+    StyleResolverState& state,
+    const CSSValue& value) {
+  if (const auto* identifier_value = DynamicTo<CSSIdentifierValue>(value)) {
+    DCHECK_EQ(identifier_value->GetValueID(), CSSValueID::kAuto);
+    return TextDecorationInset(Length::Auto(), Length::Auto());
+  }
+
+  const auto& pair = To<CSSValuePair>(value);
+  return TextDecorationInset(ConvertLength(state, pair.First()),
+                             ConvertLength(state, pair.Second()));
 }
 
 TextEmphasisPosition StyleBuilderConverter::ConvertTextTextEmphasisPosition(
@@ -3810,20 +3845,14 @@ ScrollbarGutter StyleBuilderConverter::ConvertScrollbarGutter(
   return flags;
 }
 
-ScopedCSSNameList* StyleBuilderConverter::ConvertContainerName(
+Vector<AtomicString> StyleBuilderConverter::ConvertContainerName(
     StyleResolverState& state,
     const CSSValue& value) {
-  DCHECK(value.IsScopedValue());
-  if (IsA<CSSIdentifierValue>(value)) {
-    DCHECK_EQ(To<CSSIdentifierValue>(value).GetValueID(), CSSValueID::kNone);
-    return nullptr;
+  if (const auto* identifier_value = DynamicTo<CSSIdentifierValue>(value)) {
+    DCHECK_EQ(identifier_value->GetValueID(), CSSValueID::kNone);
+    return Vector<AtomicString>();
   }
-  DCHECK(value.IsBaseValueList());
-  HeapVector<Member<const ScopedCSSName>> names;
-  for (const Member<const CSSValue>& item : To<CSSValueList>(value)) {
-    names.push_back(ConvertNoneOrCustomIdent(state, *item));
-  }
-  return MakeGarbageCollected<ScopedCSSNameList>(std::move(names));
+  return ConvertNoneOrCustomIdentListUnscoped(state, value);
 }
 
 StyleIntrinsicLength StyleBuilderConverter::ConvertIntrinsicDimension(
@@ -3961,10 +3990,16 @@ Vector<TimelineInset> StyleBuilderConverter::ConvertViewTimelineInset(
   return insets;
 }
 
-Vector<AtomicString> StyleBuilderConverter::ConvertViewTimelineName(
+ScopedCSSNameList* StyleBuilderConverter::ConvertScrollTimelineName(
     StyleResolverState& state,
     const CSSValue& value) {
-  return ConvertNoneOrCustomIdentListUnscoped(state, value);
+  return ConvertNoneOrCustomIdentList(state, value);
+}
+
+ScopedCSSNameList* StyleBuilderConverter::ConvertViewTimelineName(
+    StyleResolverState& state,
+    const CSSValue& value) {
+  return ConvertNoneOrCustomIdentList(state, value);
 }
 
 StyleTimelineScope StyleBuilderConverter::ConvertTimelineScope(

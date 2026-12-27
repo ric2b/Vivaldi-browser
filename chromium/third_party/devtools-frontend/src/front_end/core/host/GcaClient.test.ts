@@ -9,7 +9,10 @@ import {setupLocaleHooks} from '../../testing/LocaleHelpers.js';
 import {setupRuntimeHooks} from '../../testing/RuntimeHelpers.js';
 
 import * as Host from './host.js';
-import type {DispatchHttpRequestRequest, DispatchHttpRequestResult} from './InspectorFrontendHostAPI.js';
+
+type DispatchHttpRequestRequest = Host.InspectorFrontendHostAPI.DispatchHttpRequestRequest;
+
+type DispatchHttpRequestResult = Host.InspectorFrontendHostAPI.DispatchHttpRequestResult;
 
 describe('GcaClient', () => {
   setupLocaleHooks();
@@ -76,8 +79,8 @@ describe('GcaClient', () => {
         {client: 'test', prefix: 'test', metadata: {disable_user_content_logging: true, client_version: '1.2.3'}});
 
     assert.isNotNull(result);
-    assert.strictEqual(result?.generatedSamples[0].generationString, 'result');
-    assert.strictEqual(result?.metadata.rpcGlobalId, '123');
+    assert.strictEqual(result.generatedSamples[0].generationString, 'result');
+    assert.strictEqual(result.metadata.rpcGlobalId, '123');
   });
 
   it('handles successful generateCode', async () => {
@@ -102,8 +105,8 @@ describe('GcaClient', () => {
     });
 
     assert.isNotNull(result);
-    assert.strictEqual(result?.samples[0].generationString, 'generated code');
-    assert.strictEqual(result?.metadata.rpcGlobalId, '456');
+    assert.strictEqual(result.samples[0].generationString, 'generated code');
+    assert.strictEqual(result.metadata.rpcGlobalId, '456');
   });
 
   it('handles successful conversationRequest', async () => {

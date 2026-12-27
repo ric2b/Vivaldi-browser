@@ -47,9 +47,9 @@
 #include "chrome/browser/ui/ash/new_window/chrome_new_window_client.h"
 #include "chrome/browser/ui/ash/session/session_controller_client_impl.h"
 #include "chrome/browser/ui/ash/session/session_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/test/base/chrome_ash_test_base.h"
 #include "chrome/test/base/test_browser_window_aura.h"
@@ -125,15 +125,16 @@ class TestShellDelegateChromeOS : public ash::TestShellDelegate {
   }
 };
 
-std::unique_ptr<Browser> CreateTestBrowser(aura::Window* window,
-                                           const gfx::Rect& bounds,
-                                           Browser::CreateParams* params) {
+std::unique_ptr<BrowserWindowInterface> CreateTestBrowser(
+    aura::Window* window,
+    const gfx::Rect& bounds,
+    BrowserWindowCreateParams params) {
   if (!bounds.IsEmpty()) {
     window->SetBounds(bounds);
   }
-  std::unique_ptr<Browser> browser =
+  std::unique_ptr<BrowserWindowInterface> browser =
       chrome::CreateBrowserWithAuraTestWindowForParams(base::WrapUnique(window),
-                                                       params);
+                                                       std::move(params));
   return browser;
 }
 
@@ -155,7 +156,7 @@ class MultiUserWindowManagerBrowserAdaptorTest : public ChromeAshTestBase {
   // ChromeAshTestBase:
   void SetUp() override;
   void TearDown() override;
-  void OnHelperWillBeDestroyed() override;
+  void OnSubsystemsTornDown() override;
 
  protected:
   void SwitchActiveUser(const AccountId& account_id) {
@@ -223,6 +224,7 @@ class MultiUserWindowManagerBrowserAdaptorTest : public ChromeAshTestBase {
           user->GetAccountId().GetUserEmail());
     }
 
+    // TODO(crbug.com/40225390): Use ProfileUserManagerController.
     user_manager_->OnUserProfileCreated(user->GetAccountId(),
                                         profile->GetPrefs());
     GetSessionControllerClient()->SetUnownedUserPrefService(
@@ -289,6 +291,12 @@ class MultiUserWindowManagerBrowserAdaptorTest : public ChromeAshTestBase {
 
   // Make a window system modal.
   void MakeWindowSystemModal(aura::Window* window) {
+    AddWindowToSystemModalContainer(window);
+    window->SetProperty(aura::client::kModalKey, ui::mojom::ModalType::kSystem);
+  }
+
+  // Add a window to SystemModalContainer without setting system modal property.
+  void AddWindowToSystemModalContainer(aura::Window* window) {
     aura::Window* system_modal_container =
         window->GetRootWindow()->GetChildById(
             kShellWindowId_SystemModalContainer);
@@ -451,7 +459,7 @@ void MultiUserWindowManagerBrowserAdaptorTest::TearDown() {
   browser_controller_.reset();
 
   ChromeAshTestBase::TearDown();
-  // ProfileManager instance is destroyed in OnHelperWillBeDestroyed()
+  // ProfileManager instance is destroyed in OnSubsystemsTornDown()
   // invoked inside ChromeAshTestBase::TearDown().
   EXPECT_FALSE(profile_manager_.get());
   user_manager_.Reset();
@@ -460,8 +468,8 @@ void MultiUserWindowManagerBrowserAdaptorTest::TearDown() {
   ash::DeviceSettingsService::Shutdown();
 }
 
-void MultiUserWindowManagerBrowserAdaptorTest::OnHelperWillBeDestroyed() {
-  ChromeAshTestBase::OnHelperWillBeDestroyed();
+void MultiUserWindowManagerBrowserAdaptorTest::OnSubsystemsTornDown() {
+  ChromeAshTestBase::OnSubsystemsTornDown();
   profile_manager_.reset();
 }
 
@@ -1137,6 +1145,225 @@ TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
   EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
 }
 
+// Test that a background non-modal window created in the system modal container
+// for an inactive user does not spontaneously trigger a user switch.
+TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
+       DontSwitchUsersUponBackgroundNonModalSystemContainerWindowCreation) {
+  AddLoggedInUsers({kAccountIdA, kAccountIdB});
+
+  // Switch to User A first, then to User B to ensure User B is the active user.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+
+  SwitchActiveUser(kAccountIdB);
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+
+  // Inactive User A creates a non-modal window in the system modal container in
+  // the background (e.g. wl_shell inactive transient surface).
+  SetUpForThisManyWindows(1);
+  AddWindowToSystemModalContainer(window(0));
+  multi_user_window_manager()->SetWindowOwner(window(0), kAccountIdA);
+
+  // The active user must remain User B; it should not switch to User A.
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+}
+
+// Test that user switching transitions correctly when a non-modal window
+// belonging to the previous user is in the system modal container.
+TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
+       NonModalSystemContainerWindowDuringUserSwitch) {
+  AddLoggedInUsers({kAccountIdA, kAccountIdB});
+
+  // Start on user A's desktop.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Create a window owned by user A and parented to the SystemModalContainer
+  // without system modality.
+  SetUpForThisManyWindows(1);
+  multi_user_window_manager()->SetWindowOwner(window(0), kAccountIdA);
+  AddWindowToSystemModalContainer(window(0));
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Switch to user B with animation disabled.
+  multi_user_window_manager()->SetAnimationSpeedForTest(
+      ash::MultiUserWindowManager::ANIMATION_SPEED_DISABLED);
+  SwitchActiveUser(kAccountIdB);
+
+  // The active user should properly change to user B, and window(0) should be
+  // hidden on user B's desktop.
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+
+  // Switch back to user A and verify window(0) becomes visible again.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+
+  // Test switch to user B with fast animation enabled.
+  multi_user_window_manager()->SetAnimationSpeedForTest(
+      ash::MultiUserWindowManager::ANIMATION_SPEED_FAST);
+  SwitchUserAndWaitForAnimation(kAccountIdB);
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+
+  // Switch back to user A with fast animation enabled.
+  SwitchUserAndWaitForAnimation(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+}
+
+// Test that user switching transitions correctly when a window belonging to the
+// previous user has a non-modal transient child in the system modal container.
+TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
+       TransientChildInSystemContainerDuringUserSwitch) {
+  AddLoggedInUsers({kAccountIdA, kAccountIdB});
+
+  // Start on user A's desktop.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Create a normal window and attach a non-modal transient child window in
+  // the system modal container.
+  SetUpForThisManyWindows(2);
+  multi_user_window_manager()->SetWindowOwner(window(0), kAccountIdA);
+  ::wm::AddTransientChild(window(0), window(1));
+  AddWindowToSystemModalContainer(window(1));
+  EXPECT_TRUE(window(0)->IsVisible());
+  EXPECT_TRUE(window(1)->IsVisible());
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Switch to user B.
+  SwitchActiveUser(kAccountIdB);
+
+  // The active user should properly change to user B, and both windows should
+  // be hidden on user B's desktop.
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+  EXPECT_FALSE(window(1)->IsVisible());
+
+  // Switch back to user A and verify both windows become visible again.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+  EXPECT_TRUE(window(1)->IsVisible());
+
+  ::wm::RemoveTransientChild(window(0), window(1));
+}
+
+// Test that user switching transitions correctly when a window belonging to the
+// previous user is a system modal dialog.
+TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
+       SystemModalWindowDuringUserSwitch) {
+  AddLoggedInUsers({kAccountIdA, kAccountIdB});
+
+  // Start on User 1's desktop.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Create a window owned by User 1 and make it system modal dialog.
+  SetUpForThisManyWindows(1);
+  multi_user_window_manager()->SetWindowOwner(window(0), kAccountIdA);
+  MakeWindowSystemModal(window(0));
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Switch to User 2 with animation disabled.
+  multi_user_window_manager()->SetAnimationSpeedForTest(
+      ash::MultiUserWindowManager::ANIMATION_SPEED_DISABLED);
+  SwitchActiveUser(kAccountIdB);
+
+  // The active user should properly change to User 2, and window(0) should be
+  // hidden on User 2's desktop.
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+
+  // Switch back to User 1 and verify window(0) becomes visible again.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+
+  // Test switch to User 2 with fast animation enabled.
+  multi_user_window_manager()->SetAnimationSpeedForTest(
+      ash::MultiUserWindowManager::ANIMATION_SPEED_FAST);
+  SwitchUserAndWaitForAnimation(kAccountIdB);
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+
+  // Switch back to User 1 with fast animation enabled.
+  SwitchUserAndWaitForAnimation(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+}
+
+// Test that user switching transitions correctly when a window belonging to the
+// previous user has a transient child as a system modal dialog.
+TEST_F(MultiUserWindowManagerBrowserAdaptorTest,
+       TransientModalChildDuringUserSwitch) {
+  AddLoggedInUsers({kAccountIdA, kAccountIdB});
+
+  // Start on User 1's desktop.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Create a normal window and attach a system modal dialog.
+  SetUpForThisManyWindows(2);
+  multi_user_window_manager()->SetWindowOwner(window(0), kAccountIdA);
+  ::wm::AddTransientChild(window(0), window(1));
+  MakeWindowSystemModal(window(1));
+  EXPECT_TRUE(window(0)->IsVisible());
+  EXPECT_TRUE(window(1)->IsVisible());
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+
+  // Switch to User 2.
+  SwitchActiveUser(kAccountIdB);
+
+  // The active user should properly change to User 2, and both windows should
+  // be hidden on User 2's desktop.
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+  EXPECT_FALSE(window(1)->IsVisible());
+
+  // Switch back to User 1 and verify both windows become visible again.
+  SwitchActiveUser(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+  EXPECT_TRUE(window(1)->IsVisible());
+
+  // Test switch to User 2 with fast animation enabled.
+  multi_user_window_manager()->SetAnimationSpeedForTest(
+      ash::MultiUserWindowManager::ANIMATION_SPEED_FAST);
+  SwitchUserAndWaitForAnimation(kAccountIdB);
+  EXPECT_EQ(kAccountIdB, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdB, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_FALSE(window(0)->IsVisible());
+  EXPECT_FALSE(window(1)->IsVisible());
+
+  // Switch back to User 1 with fast animation enabled.
+  SwitchUserAndWaitForAnimation(kAccountIdA);
+  EXPECT_EQ(kAccountIdA, GetAndValidateCurrentUserFromSessionStateObserver());
+  EXPECT_EQ(kAccountIdA, multi_user_window_manager()->CurrentAccountId());
+  EXPECT_TRUE(window(0)->IsVisible());
+  EXPECT_TRUE(window(1)->IsVisible());
+
+  ::wm::RemoveTransientChild(window(0), window(1));
+}
+
 // Test that using the full user switch animations are working as expected.
 TEST_F(MultiUserWindowManagerBrowserAdaptorTest, FullUserSwitchAnimationTests) {
   AddLoggedInUsers({kAccountIdC, kAccountIdB, kAccountIdA});
@@ -1666,10 +1893,10 @@ TEST_F(MultiUserWindowManagerBrowserAdaptorTest, GetActiveBrowser) {
   Profile* profile = Profile::FromBrowserContext(
       ash::BrowserContextHelper::Get()->GetBrowserContextByAccountId(
           kAccountIdA));
-  Browser::CreateParams params(profile, true);
-  std::unique_ptr<Browser> browser(
+  BrowserWindowCreateParams params(profile, true);
+  std::unique_ptr<BrowserWindowInterface> browser(
       CreateTestBrowser(CreateTestWindowInShell({.window_id = 0}).release(),
-                        {16, 32, 640, 320}, &params));
+                        {16, 32, 640, 320}, std::move(params)));
   browser->GetWindow()->Activate();
   // Manually set last active browser in BrowserList for testing.
   ui_test_utils::DeprecatedFakeActivateBrowser(browser.get());

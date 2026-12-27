@@ -22,7 +22,6 @@ if (is_android) {
       "$google_play_services_package:google_play_services_identity_credentials_java",
       "$google_play_services_package:google_play_services_tasks_java",
       "//base:base_java",
-      "//base:service_loader_java",
       "//chrome/browser/android/browserservices/verification:java",
       "//components/content_relationship_verification/android:java",
       "//components/embedder_support/android:util_java",
@@ -99,6 +98,7 @@ source_set("webid") {
   ]
   if (is_android) {
     sources += [
+      "android_native_idp_fetcher.h",
       "identity_provider_service.h",
       "verified_origin_resolver.h",
     ]
@@ -135,6 +135,7 @@ source_set("impl") {
   ]
   if (is_android) {
     sources += [
+      "android_native_idp_fetcher.cc",
       "identity_provider_service.cc",
       "verified_origin_resolver.cc",
     ]
@@ -181,12 +182,12 @@ source_set("unit_tests") {
     ":webid",
     "//base",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/sync",
     "//chrome/browser/sync:factories",
     "//chrome/browser/trusted_vault",
     "//chrome/test:test_support",
+    "//chrome/test/base:chrome_render_view_host_test_harness",
     "//components/content_settings/core/browser",
     "//components/content_settings/core/browser:cookie_settings",
     "//components/content_settings/core/common",
@@ -232,7 +233,10 @@ if (is_android) {
   source_set("android_browsertests") {
     testonly = true
     defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
-    sources = [ "identity_provider_service_browsertest.cc" ]
+    sources = [
+      "android_native_idp_fetcher_browsertest.cc",
+      "identity_provider_service_browsertest.cc",
+    ]
     deps = [
       ":webid",
       "//base",

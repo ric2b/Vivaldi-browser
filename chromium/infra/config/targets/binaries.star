@@ -1494,6 +1494,14 @@ targets.binaries.generated_script(
 )
 
 targets.binaries.generated_script(
+    name = "ios_web_content_unittests",
+    label = "//ios/web/content:ios_web_content_unittests",
+    # All references have been moved to starlark
+    skip_usage_check = True,
+    module_scheme = "gtest",
+)
+
+targets.binaries.generated_script(
     name = "ios_web_inttests",
     label = "//ios/web:ios_web_inttests",
     # All references have been moved to starlark
@@ -1694,6 +1702,18 @@ targets.binaries.generated_script(
     module_scheme = "junit",
 )
 
+targets.binaries.console_test_launcher(
+    name = "mojo_legacy_unittests",
+    label = "//chromeos/ash/components/mojo_proxy/mojo_core:mojo_legacy_unittests",
+    module_scheme = "gtest",
+)
+
+targets.binaries.console_test_launcher(
+    name = "mojo_proxy_unittests",
+    label = "//chromeos/ash/components/mojo_proxy/service:mojo_proxy_unittests",
+    module_scheme = "gtest",
+)
+
 targets.binaries.script(
     name = "mojo_python_unittests",
     label = "//mojo/public/tools:mojo_python_unittests",
@@ -1793,7 +1813,6 @@ targets.binaries.generated_script(
 targets.binaries.generated_script(
     name = "ondevice_api_scrape_tests",
     label = "//components/optimization_guide/internal/testing:ondevice_api_scrape_tests",
-    skip_usage_check = True,
     module_scheme = "flat",
 )
 
@@ -1806,12 +1825,6 @@ targets.binaries.generated_script(
 targets.binaries.generated_script(
     name = "litert_lm_advanced_main_legacy_tests",
     label = "//components/optimization_guide/internal/testing:litert_lm_advanced_main_legacy_tests",
-    module_scheme = "flat",
-)
-
-targets.binaries.generated_script(
-    name = "opt_target_coverage_test",
-    label = "//components/optimization_guide/internal/testing:opt_target_coverage_test",
     module_scheme = "flat",
 )
 
@@ -1894,6 +1907,20 @@ targets.binaries.generated_script(
     module_scheme = "junit",
 )
 
+targets.binaries.script(
+    name = "partition_alloc_perftests",
+    label = "//base/allocator/partition_allocator/src/partition_alloc:partition_alloc_perftests",
+    script = "//testing/scripts/run_performance_tests.py",
+    skip_usage_check = True,
+    args = [
+        "partition_alloc_perftests",
+        "--non-telemetry=true",
+        "--test-launcher-print-test-stdio=always",
+        "--test-launcher-jobs=1",
+        "--test-launcher-retry-limit=0",
+    ],
+)
+
 targets.binaries.console_test_launcher(
     name = "pdf_unittests",
     label = "//pdf:pdf_unittests",
@@ -1904,6 +1931,7 @@ targets.binaries.generated_script(
     name = "perfetto_diff_tests",
     label = "//base/tracing:perfetto_diff_tests",
     skip_usage_check = True,
+    module_scheme = "single",
 )
 
 targets.binaries.console_test_launcher(
@@ -1946,14 +1974,8 @@ targets.binaries.generated_script(
 )
 
 targets.binaries.generated_script(
-    name = "performance_test_suite_android_trichrome_chrome_google_64_32_bundle",
-    label = "//chrome/test:performance_test_suite_android_trichrome_chrome_google_64_32_bundle",
-    module_scheme = "flat",
-)
-
-targets.binaries.generated_script(
-    name = "performance_test_suite_android_trichrome_chrome_google_bundle",
-    label = "//chrome/test:performance_test_suite_android_trichrome_chrome_google_bundle",
+    name = "performance_test_suite_android_chrome_google_bundle",
+    label = "//chrome/test:performance_test_suite_android_chrome_google_bundle",
     module_scheme = "flat",
 )
 
@@ -2071,12 +2093,6 @@ targets.binaries.console_test_launcher(
     label = "//rlz:rlz_unittests",
     module_scheme = "gtest",
     skip_usage_check = True,
-)
-
-targets.binaries.console_test_launcher(
-    name = "rust_gtest_interop_unittests",
-    label = "//testing/rust_gtest_interop:rust_gtest_interop_unittests",
-    module_scheme = "gtest",
 )
 
 targets.binaries.console_test_launcher(
@@ -2324,14 +2340,6 @@ targets.binaries.generated_script(
     module_scheme = "pyunit",
 )
 
-targets.binaries.console_test_launcher(
-    name = "test_cpp_including_rust_unittests",
-    label = "//build/rust/tests/test_cpp_including_rust:test_cpp_including_rust_unittests",
-    # All references have been moved to starlark
-    skip_usage_check = True,
-    module_scheme = "gtest",
-)
-
 targets.binaries.generated_script(
     name = "test_env_py_unittests",
     label = "//testing:test_env_py_unittests",
@@ -2549,6 +2557,29 @@ targets.binaries.script(
     module_scheme = "single",
 )
 
+targets.binaries.script(
+    name = "views_perftests_fuchsia",
+    label = "//ui/views:views_perftests_fuchsia",
+    script = "//build/fuchsia/test/run_test.py",
+    # All references have been moved to starlark
+    skip_usage_check = True,
+    args = [
+        "perf_gtest",
+        "bin/run_views_perftests_fuchsia",
+        "--out-dir",
+        ".",
+        "--non-telemetry=true",
+        "--gtest-benchmark-name=views_perftests",
+    ],
+    merge = targets.merge(
+        script = "//tools/perf/process_perf_results.py",
+        args = [
+            "--smoke-test-mode",
+        ],
+    ),
+    module_scheme = "gtest",
+)
+
 targets.binaries.windowed_test_launcher(
     name = "views_unittests",
     label = "//ui/views:views_unittests",
@@ -2696,6 +2727,12 @@ targets.binaries.generated_script(
     label = "//third_party/chromium-bidi:webdriver_bidi_unittests",
     skip_usage_check = True,
     module_scheme = "mocha",
+)
+
+targets.binaries.generated_script(
+    name = "webdriver_bidi_e2e_tests",
+    label = "//third_party/chromium-bidi:webdriver_bidi_e2e_tests",
+    skip_usage_check = True,
 )
 
 targets.binaries.generated_script(

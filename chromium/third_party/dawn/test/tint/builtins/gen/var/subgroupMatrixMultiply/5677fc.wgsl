@@ -1,4 +1,4 @@
-// Copyright 2025 The Dawn & Tint Authors
+// Copyright 2026 The Dawn & Tint Authors
 //
 // Redistribution and use in source and binary forms, with or without
 // modification, are permitted provided that the following conditions are met:
@@ -53,5 +53,5 @@ fn subgroupMatrixMultiply_5677fc() -> subgroup_matrix_result<f32, 8, 8>{
 }
 @compute @workgroup_size(1)
 fn compute_main() {
-  subgroupMatrixStore(&prevent_dce, 0, subgroupMatrixMultiply_5677fc(), false, 8);
+  subgroupMatrixStore<row_major>(&prevent_dce, 0, subgroupMatrixMultiply_5677fc(), 16);
 }

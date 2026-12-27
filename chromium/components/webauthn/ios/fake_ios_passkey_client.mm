@@ -76,12 +76,28 @@ void FakeIOSPasskeyClient::SetGpmPasskeySavingEnabled(bool enabled) {
   gpm_passkey_saving_enabled_ = enabled;
 }
 
+bool FakeIOSPasskeyClient::IsAutomaticPasskeyUpgradeEnabled() const {
+  return automatic_passkey_upgrade_enabled_;
+}
+
+void FakeIOSPasskeyClient::SetAutomaticPasskeyUpgradeEnabled(bool enabled) {
+  automatic_passkey_upgrade_enabled_ = enabled;
+}
+
 bool FakeIOSPasskeyClient::IsBiometricsEnabled() const {
   return biometrics_enabled_;
 }
 
 void FakeIOSPasskeyClient::SetBiometricsEnabled(bool enabled) {
   biometrics_enabled_ = enabled;
+}
+
+void FakeIOSPasskeyClient::OnPasskeyCreated() {
+  on_passkey_created_called_ = true;
+}
+
+bool FakeIOSPasskeyClient::DidOnPasskeyCreated() const {
+  return on_passkey_created_called_;
 }
 
 PasskeyUserVerificationStatus

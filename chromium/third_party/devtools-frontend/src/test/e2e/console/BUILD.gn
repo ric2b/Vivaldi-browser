@@ -38,7 +38,7 @@ ts_e2e_library("console") {
     "search.test.ts",
   ]
 
-  deps = [
+  ts_deps = [
     "../../../front_end/panels/console:bundle",
     "../helpers",
     "../shared",

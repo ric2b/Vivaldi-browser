@@ -3,47 +3,35 @@
 #include "extensions/api/web_view_private/web_view_private_api.h"
 
 #include <algorithm>
-#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "base/base64.h"
-#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/profiles/profile.h"
-#include "components/sessions/content/session_tab_helper.h"
+#include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_match_classification.h"
+#include "components/omnibox/vivaldi_omnibox_navigation_observer.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
-#include "content/browser/browser_plugin/browser_plugin_guest.h"  // nogncheck
 #include "content/browser/renderer_host/dip_util.h"               // nogncheck
 #include "content/browser/web_contents/web_contents_impl.h"       // nogncheck
-#include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
-#include "mojo/public/cpp/bindings/callback_helpers.h"
+
 #include "skia/ext/image_operations.h"
-#include "skia/ext/platform_canvas.h"
-#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "ui/gfx/codec/jpeg_codec.h"
 #include "ui/gfx/codec/png_codec.h"
-#include "ui/gfx/geometry/size_conversions.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/scrollbar_size.h"
 #include "ui/gfx/skbitmap_operations.h"
 
 #include "extensions/api/history_private/history_private_api.h"
-#include "extensions/api/tabs_private/tabs_private_api.h"
-#include "extensions/helper/vivaldi_frame_observer.h"
+#include "extensions/schema/omnibox_private.h"
 #include "extensions/schema/web_view_private.h"
-#include "renderer/mojo/vivaldi_frame_service.mojom.h"
 
-using content::BrowserPluginGuest;
-using content::RenderViewHost;
-using content::RenderViewHostImpl;
 using content::WebContents;
-using content::WebContentsImpl;
 
 namespace extensions {
 namespace vivaldi {
@@ -244,6 +232,40 @@ WebViewPrivateAllowBlockedInsecureContentFunction::Run() {
   return RespondNow(NoArguments());
 }
 
+AutocompleteMatch CreateAutocompleteMatchForShortcutsBackend(
+    std::u16string text,
+    omnibox_private::OmniboxItem& item) {
+  AutocompleteMatch match;
+  match.contents = base::UTF8ToUTF16(item.contents);
+  match.description = base::UTF8ToUTF16(item.description);
+  match.destination_url = GURL(item.destination_url);
+  match.fill_into_edit = base::UTF8ToUTF16(item.fill_into_edit);
+  match.transition = HistoryPrivateAPI::PrivateHistoryTransitionToUiTransition(
+      item.transition);
+  auto contents_terms = FindTermMatches(text, match.contents);
+  match.contents_class = ClassifyTermMatches(
+      contents_terms, match.contents.length(),
+      ACMatchClassification::MATCH | ACMatchClassification::URL,
+      ACMatchClassification::URL);
+  if (!match.description.empty()) {
+    match.description_class = {{0, ACMatchClassification::NONE}};
+  }
+  AutocompleteMatchTypeFromInteger(item.type, &match.type);
+  return match;
+}
+
+static void OnGuestNavigationStartedWithShortcut(
+    Profile* profile,
+    base::WeakPtr<content::WebContents> web_contents,
+    std::u16string text,
+    AutocompleteMatch match,
+    content::NavigationHandle& handle) {
+  if (web_contents) {
+    VivaldiOmniboxNavigationObserver::Create(handle.GetNavigationId(), profile,
+                                             web_contents.get(), text, match);
+  }
+}
+
 ExtensionFunction::ResponseAction WebViewPrivateSendRequestFunction::Run() {
   using vivaldi::web_view_private::SendRequest::Params;
 
@@ -262,15 +284,31 @@ ExtensionFunction::ResponseAction WebViewPrivateSendRequestFunction::Run() {
   content::OpenURLParams url_params(GURL(params->url), content::Referrer(),
                                     WindowOpenDisposition::UNKNOWN, transition,
                                     false);
-
   if (params->use_post) {
     url_params.post_data = network::ResourceRequestBody::CreateFromCopyOfBytes(
         base::as_byte_span(params->post_data));
   }
   url_params.extra_headers = params->extra_headers;
+  base::OnceCallback<void(content::NavigationHandle&)> nav_callback;
 
-  guest_->NavigateGuest(params->url, /* navigation_handle = */ {}, true,
-                        transition, url_params);
+  if (params->item.has_value()) {
+    std::u16string text = base::UTF8ToUTF16(params->item->shortcut);
+    AutocompleteMatch match =
+        CreateAutocompleteMatchForShortcutsBackend(text, *params->item);
+
+    WebContents* web_contents = guest_->web_contents();
+
+    Profile* profile =
+        Profile::FromBrowserContext(web_contents->GetBrowserContext());
+
+    nav_callback = base::BindOnce(&OnGuestNavigationStartedWithShortcut,
+                                  profile, guest_->web_contents()->GetWeakPtr(),
+                                  std::move(text), std::move(match));
+  }
+
+  guest_->NavigateGuest(params->url, std::move(nav_callback), true, transition,
+                        url_params);
+
   return RespondNow(NoArguments());
 }
 
@@ -280,6 +318,12 @@ WebViewPrivateGetPageSelectionFunction::Run() {
       guest_->web_contents()->GetRenderWidgetHostView();
   std::u16string text(*rwhv->GetVisibleSelectedText());
   return RespondNow(WithArguments(std::move(text)));
+}
+
+ExtensionFunction::ResponseAction
+WebViewPrivateResetPageScaleFunction::Run() {
+  guest_->web_contents()->SetPageScale(1.f);
+  return RespondNow(NoArguments());
 }
 
 }  // namespace vivaldi

@@ -16,7 +16,9 @@ enum class RequestType;
 struct PermissionPromptDecision;
 }  // namespace permissions
 
-class GURL;
+namespace url {
+class Origin;
+}  // namespace url
 
 // Vivaldi: VB-114658 FWD for getting data from the protocol handler.
 namespace vivaldi {
@@ -36,7 +38,7 @@ class RegisterProtocolHandlerPermissionRequest
   RegisterProtocolHandlerPermissionRequest(
       custom_handlers::ProtocolHandlerRegistry* registry,
       const ProtocolHandler& handler,
-      GURL url,
+      const url::Origin& requesting_origin,
       base::ScopedClosureRunner fullscreen_block);
 
   RegisterProtocolHandlerPermissionRequest(

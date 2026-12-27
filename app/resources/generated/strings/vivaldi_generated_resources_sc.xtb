@@ -13,8 +13,8 @@
 <translation id="15662109988763471">Cust'imprentadora no s'agatat o no est bistada assetada bene. Cuntrolla s'imprentadora tua o seberande un'àtera.</translation>
 <translation id="1588438908519853928">Normale</translation>
 <translation id="1601560923496285236">Aplica</translation>
-<translation id="1603914832182249871">(Anonimu)</translation>
 <translation id="1708338024780164500">(Inativu)</translation>
+<translation id="1723824996674794290">Fentana noa</translation>
 <translation id="174123615272205933">Personalitzadu</translation>
 <translation id="1744108098763830590">pàgina de lugania</translation>
 <translation id="1779468444204342338">Su minimu</translation>
@@ -30,7 +30,6 @@
 <translation id="2301382460326681002">Su tretu de sa cartella de estratzione no balet.</translation>
 <translation id="2318143611928805047">Mànnaria de su paperi</translation>
 <translation id="2322193970951063277">Intestatzione e pes de sa pàgina</translation>
-<translation id="2327492829706409234">Ativa s'aplicu</translation>
 <translation id="2348176352564285430">Aplicu: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Sèbera sa cartella de estratzione.</translation>
 <translation id="2379281330731083556">Imprenta impreande su programa predefinidu de su sistema... <ph name="SHORTCUT_KEY" /></translation>
@@ -38,8 +37,6 @@
 <translation id="2445081178310039857">Depes nàrrere in-ue cheres estrarre sa cartella istrinta.</translation>
 <translation id="2509495747794740764">Su valore de s'iscala depet èssere unu nùmeru intre 10 e 200.</translation>
 <translation id="26224892172169984">No permites a giassu web perunu de gestire sos protocollos</translation>
-<translation id="2678063897982469759">Torra a àtivare</translation>
-<translation id="2850541429955027218">Agiunghe unu tema</translation>
 <translation id="2902127500170292085"><ph name="EXTENSION_NAME" /> no podet comunicare cun cust'imprentadora. Abaida si s'imprentadora est cullegada e torra-bi a provare.</translation>
 <translation id="2932883381142163287">Sinnala</translation>
 <translation id="2941112035454246133">Bassu</translation>
@@ -64,9 +61,6 @@
 <translation id="3838085852053358637">No soe resurtadu a carrigare s'estensione</translation>
 <translation id="383891835335927981">Zassu web perunu est bistadu ismanniadu o impitticadu</translation>
 <translation id="385051799172605136">A-de-segus</translation>
-<translation id="3905761538810670789">Acontza s'aplicu</translation>
-<translation id="3908501907586732282">Ativa s'estensione</translation>
-<translation id="3927932062596804919">Nega</translation>
 <translation id="3979395879372752341">Estensione noa agiunta (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">–</translation>
 <translation id="407520071244661467">Iscala</translation>
@@ -75,6 +69,7 @@
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4100839878934973028">B'at aterun'aplicu in su'elaboradore chi at agiuntu un'aplicu chi podet mudare su comportamentu de Vivaldi.</translation>
 <translation id="4131410914670010031">Biancu e nieddu</translation>
+<translation id="4200983522494130825">Ischeda noa</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />K (<ph name="NUM_KILOBYTES_LIVE" />K live)</translation>
 <translation id="4345587454538109430">Asseta...</translation>
 <translation id="4348766275249686434">Arregolle sas faddinas</translation>
@@ -86,7 +81,6 @@
 <translation id="488785315393301722">Ammustra sos detallios</translation>
 <translation id="4927753642311223124">No b'at nudda de ite bìdere inighe, bae adenanti.</translation>
 <translation id="4988526792673242964">Pàginas</translation>
-<translation id="5027562294707732951">Agiunghe s'estensione</translation>
 <translation id="5039804452771397117">Permiti</translation>
 <translation id="5063480226653192405">Impreu</translation>
 <translation id="5154108062446123722">Assetios avantzados pro <ph name="PRINTING_DESTINATION" /></translation>
@@ -98,7 +92,6 @@
 <translation id="536638840841140142">Manc'unu</translation>
 <translation id="5398572795982417028">Su riferimentu de sa pàgina est foras de su limite chi est:<ph name="MAXIMUM_PAGE" /></translation>
 <translation id="5431318178759467895">Colore</translation>
-<translation id="5485102783864353244">Agiunghe s'aplicu</translation>
 <translation id="5542132724887566711">Contu</translation>
 <translation id="5556459405103347317">Torra-lu a carrigare</translation>
 <translation id="5575473780076478375">Estensione incognita: <ph name="EXTENSION_NAME" /></translation>
@@ -126,7 +119,6 @@
 <translation id="6878862640969460273">Panorama</translation>
 <translation id="6900284862687837908">Aplicu in background: <ph name="BACKGROUND_APP_URL" /></translation>
 <translation id="6945221475159498467">Sèbera</translation>
-<translation id="6970856801391541997">Imprenta pàginas ispecificas</translation>
 <translation id="6991665348624301627">Sèbera sa destinatzione</translation>
 <translation id="7005848115657603926">S'intervallu de sas pàginas no balet, imprea <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Oru de suta</translation>
@@ -177,6 +169,5 @@ Mantene su file cun sa crae in d-unu zassu siguru. Podet dare puru chi as a depe
 <translation id="9056810968620647706">No apo agatadu currispondentzia peruna.</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" agiunta</translation>
 <translation id="9218430445555521422">Asseta che a predefinidu</translation>
-<translation id="93766956588638423">Acontza s'estensione</translation>
 <translation id="998747458861718449">Cuntrolla</translation>
 </translationbundle>

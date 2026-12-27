@@ -24,7 +24,6 @@ import android.widget.ListView;
 import android.widget.TextView;
 
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
-import androidx.test.filters.SmallTest;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -75,7 +74,6 @@ public class BookmarkBarPopupTest {
     }
 
     @Test
-    @SmallTest
     public void testSetupEmptyView() {
         ViewGroup contentParent = new LinearLayout(mActivity);
         ListView menuList = new ListView(mActivity);
@@ -105,7 +103,6 @@ public class BookmarkBarPopupTest {
     }
 
     @Test
-    @SmallTest
     public void testConfigurePopupWindowSize_measuredWidthLessThanMax() {
         mPopup.setPopupWindowForTesting(mAnchoredPopupWindow);
         setupMockListMenuWithContent();
@@ -119,6 +116,7 @@ public class BookmarkBarPopupTest {
         int measuredHeight = 200;
         when(mMockListMenu.getMenuDimensions())
                 .thenReturn(new int[] {measuredWidth, measuredHeight});
+        when(mMockListMenu.getMaxItemWidth()).thenReturn(measuredWidth);
 
         mPopup.configurePopupWindowSize(mAnchoredPopupWindow, mMockListMenu);
 
@@ -126,7 +124,6 @@ public class BookmarkBarPopupTest {
     }
 
     @Test
-    @SmallTest
     public void testConfigurePopupWindowSize_measuredWidthGreaterThanMax() {
         mPopup.setPopupWindowForTesting(mAnchoredPopupWindow);
         setupMockListMenuWithContent();
@@ -140,6 +137,7 @@ public class BookmarkBarPopupTest {
         int measuredHeight = 200;
         when(mMockListMenu.getMenuDimensions())
                 .thenReturn(new int[] {measuredWidth, measuredHeight});
+        when(mMockListMenu.getMaxItemWidth()).thenReturn(measuredWidth);
 
         mPopup.configurePopupWindowSize(mAnchoredPopupWindow, mMockListMenu);
 
@@ -147,7 +145,6 @@ public class BookmarkBarPopupTest {
     }
 
     @Test
-    @SmallTest
     public void testConfigurePopupWindowSize_measuredLessThanMin() {
         mPopup.setPopupWindowForTesting(mAnchoredPopupWindow);
         setupMockListMenuWithContent();
@@ -162,6 +159,7 @@ public class BookmarkBarPopupTest {
         int measuredHeight = expectedMinSizePx - 10;
         when(mMockListMenu.getMenuDimensions())
                 .thenReturn(new int[] {measuredWidth, measuredHeight});
+        when(mMockListMenu.getMaxItemWidth()).thenReturn(measuredWidth);
 
         mPopup.configurePopupWindowSize(mAnchoredPopupWindow, mMockListMenu);
 
@@ -181,7 +179,6 @@ public class BookmarkBarPopupTest {
     }
 
     @Test
-    @SmallTest
     public void testShow_usesTransparentBackground() {
         View rootView = new View(mActivity);
         when(mAnchorView.getRootView()).thenReturn(rootView);
@@ -199,7 +196,6 @@ public class BookmarkBarPopupTest {
         try {
             mPopup.show(
                     mAnchorView,
-                    /* offset= */ null,
                     new ModelList(),
                     /* isIncognito= */ false,
                     /* dismissAllCallback= */ () -> {},
@@ -215,5 +211,70 @@ public class BookmarkBarPopupTest {
         } finally {
             UiWidgetFactory.setInstance(originalFactory);
         }
+    }
+
+    @Test
+    public void testShowAtOffset_usesTransparentBackground() {
+        View rootView = new View(mActivity);
+        when(mAnchorView.getRootView()).thenReturn(rootView);
+        when(mAnchorView.getViewTreeObserver()).thenReturn(rootView.getViewTreeObserver());
+
+        UiWidgetFactory originalFactory = UiWidgetFactory.getInstance();
+        UiWidgetFactory.setInstance(
+                new UiWidgetFactory() {
+                    @Override
+                    public ChromePopupWindow createPopupWindow(Context context) {
+                        return mMockPopupWindow;
+                    }
+                });
+
+        try {
+            mPopup.showAtOffset(
+                    mAnchorView,
+                    new android.graphics.Point(10, 20),
+                    new ModelList(),
+                    /* isIncognito= */ false,
+                    /* dismissAllCallback= */ () -> {},
+                    /* onDismissListener= */ () -> {},
+                    /* touchListener= */ null,
+                    /* touchInterceptor= */ null);
+
+            verify(mMockPopupWindow).setBackgroundDrawable(mDrawableCaptor.capture());
+
+            assertTrue(mDrawableCaptor.getValue() instanceof ColorDrawable);
+            assertEquals(
+                    Color.TRANSPARENT, ((ColorDrawable) mDrawableCaptor.getValue()).getColor());
+        } finally {
+            UiWidgetFactory.setInstance(originalFactory);
+        }
+    }
+
+    @Test
+    public void testShow_initializesFlyoutController() {
+        View rootView = new View(mActivity);
+        when(mAnchorView.getRootView()).thenReturn(rootView);
+        when(mAnchorView.getViewTreeObserver()).thenReturn(rootView.getViewTreeObserver());
+
+        mPopup.show(
+                mAnchorView,
+                new ModelList(),
+                /* isIncognito= */ false,
+                /* dismissAllCallback= */ () -> {},
+                /* onDismissListener= */ () -> {},
+                /* touchListener= */ null,
+                /* touchInterceptor= */ null);
+
+        assertNotNull(mPopup.getHierarchicalMenuControllerForTesting());
+        assertNotNull(mPopup.getHierarchicalMenuControllerForTesting().getFlyoutController());
+    }
+
+    @Test
+    public void testFlyoutHandler_getPopupRectAndDismiss() {
+        mPopup.dismissPopup(mAnchoredPopupWindow);
+        verify(mAnchoredPopupWindow).dismiss();
+
+        View contentView = new View(mActivity);
+        when(mAnchoredPopupWindow.getContentView()).thenReturn(contentView);
+        assertNotNull(mPopup.getPopupRect(mAnchoredPopupWindow));
     }
 }

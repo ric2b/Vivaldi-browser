@@ -2,13 +2,15 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+use std::rc::Rc;
+
 use starlark::{
     environment::{FrozenModule, GlobalsBuilder},
     values::UnpackValue,
 };
-use types::{EvaluatorContextExt, Label, PathResolver, UnpackedOwnedValue};
+use types::{EvalContext, EvaluatorContextExt, Label, PathResolver, UnpackedOwnedValue};
 
-use crate::{register_globals, FakeEvalContext};
+use crate::{register_globals, FakeEvalContext, FakeSession};
 
 type GlobalsConfig = Box<dyn Fn(&mut GlobalsBuilder)>;
 
@@ -22,7 +24,9 @@ pub struct Assert {
 
 impl Default for Assert {
     fn default() -> Self {
-        Self::new(FakeEvalContext::default())
+        Self::new(FakeEvalContext::default_rule_impl(Rc::new(
+            FakeSession::default(),
+        )))
     }
 }
 
@@ -57,6 +61,35 @@ impl Assert {
         s
     }
 
+    /// Creates a new `Assert` helper instance with rule evaluation globals and
+    /// builtins registered.
+    pub fn new_rule_assert() -> Self {
+        let mut assert = Self::default();
+        assert.modify_globals(|builder| {
+            rule::register_rule_globals!(builder, FakeEvalContext);
+            providers::register_providers(builder);
+
+            fn make_attr_schema<'v>(
+                kind: attr::AttrKind,
+                args: attr::AttrSpecArgs<'v>,
+                eval: &mut starlark::eval::Evaluator<'v, '_, '_>,
+            ) -> starlark::Result<starlark::values::Value<'v>> {
+                let context: &FakeEvalContext = eval.context();
+                attr::AttrSchema::create(
+                    kind,
+                    args,
+                    context.current_package(),
+                    &context.path_resolver,
+                    &eval.heap(),
+                )
+            }
+            builder.set("attr", attr::AttrModule { make_attr_schema });
+        });
+        let builtins = rule::register_builtin_rules::<FakeEvalContext>();
+        assert.module_add(builtins);
+        assert
+    }
+
     /// Adds a modifier to globals.
     /// This modifier is applied after all existing modifiers.
     pub fn modify_globals(&mut self, f: impl Fn(&mut GlobalsBuilder) + 'static) {
@@ -89,6 +122,11 @@ impl Assert {
     /// Returns a read-only reference to the fake evaluation context.
     pub fn context(&self) -> &FakeEvalContext {
         &self.context
+    }
+
+    /// Returns the current session.
+    pub fn session(&self) -> Rc<FakeSession> {
+        self.context.session.clone()
     }
 
     /// Asserts that the result of evaluating code is equal to expected.
@@ -130,7 +168,8 @@ impl Assert {
         self.assert.pass(code)
     }
 
-    /// Asserts that freezing the evaluated module fails with the expected error.
+    /// Asserts that freezing the evaluated module fails with the expected
+    /// error.
     #[track_caller]
     pub fn fail_to_freeze(&mut self, code: &str, expected_error: &str) -> starlark::Error {
         self.assert.fail_to_freeze(code, expected_error)

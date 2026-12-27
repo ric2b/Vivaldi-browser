@@ -15,11 +15,11 @@ import {ariaMetadata} from './ARIAMetadata.js';
 
 const UIStrings = {
   /**
-   * @description Text in ARIAAttributes View of the Accessibility panel
+   * @description Text in the ARIA attributes view under the Accessibility tab in the Elements panel.
    */
-  ariaAttributes: 'ARIA Attributes',
+  ariaAttributes: 'ARIA attributes',
   /**
-   * @description Text in ARIAAttributes View of the Accessibility panel
+   * @description Text in the ARIA attributes view under the Accessibility tab in the Elements panel.
    */
   noAriaAttributes: 'No ARIA attributes',
 } as const;
@@ -35,6 +35,8 @@ interface ViewInput {
   onCancelEditing: (attribute: SDK.DOMModel.Attribute) => void;
   attributeBeingEdited: SDK.DOMModel.Attribute|null;
   attributes: SDK.DOMModel.Attribute[];
+  backendNodeId?: number;
+  targetId?: string;
 }
 
 type View = (input: ViewInput, output: object, target: HTMLElement|DocumentFragment) => void;
@@ -70,7 +72,7 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
            .template=${html`
              <ul role="tree">
               ${input.attributes?.map(attribute => html`
-                <li role="treeitem">
+                <li role="treeitem" jslog=${VisualLogging.treeItem('aria-attribute')}>
                   <style>${accessibilityPropertiesStyles}</style>
                   <span class="ax-name monospace" @mousedown=${onStartEditing.bind(null, attribute)}>
                     ${attribute.name}
@@ -93,14 +95,22 @@ export const DEFAULT_VIEW: View = (input, output, target) => {
              </ul>
            `}></devtools-tree>`,
       // clang-format on
-      target, {container: {attributes: {jslog: `${VisualLogging.section('aria-attributes')}`}}});
+      target, {
+        container: {
+          attributes: {
+            jslog: `${VisualLogging.section('aria-attributes')}`,
+            ...(input.backendNodeId ? {'data-backend-node-id': `${input.backendNodeId}`} : {}),
+            ...(input.targetId ? {'data-target-id': `${input.targetId}`} : {}),
+          },
+        },
+      });
 };
 
 export class ARIAAttributesPane extends AccessibilitySubPane<ShadowRoot> {
   readonly #view: View;
   #attributeBeingEdited: SDK.DOMModel.Attribute|null = null;
 
-  constructor(view = DEFAULT_VIEW) {
+  constructor(view: View = DEFAULT_VIEW) {
     super({
       title: i18nString(UIStrings.ariaAttributes),
       viewId: 'aria-attributes',
@@ -150,6 +160,8 @@ export class ARIAAttributesPane extends AccessibilitySubPane<ShadowRoot> {
       onCommitEditing,
       onCancelEditing,
       propertyCompletions,
+      backendNodeId: this.node()?.backendNodeId(),
+      targetId: this.node()?.domModel().target().id(),
     };
     this.#view(input, {}, this.contentElement);
   }

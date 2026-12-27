@@ -4,19 +4,60 @@
 
 #include "components/origin_gating/core/types.h"
 
+#include <string>
 #include <utility>
+#include <variant>
 
 #include "base/check.h"
+#include "third_party/abseil-cpp/absl/functional/overload.h"
 
 namespace origin_gating {
 
-std::string GateableEventToString(GateableEvent event) {
-  switch (event) {
-    case origin_gating::GateableEvent::kNavigationRequest:
+GateableEvent::GateableEvent(NavigationRequestEvent event)
+    : data_(std::move(event)) {}
+
+GateableEvent::GateableEvent(NavigationResponseEvent event)
+    : data_(std::move(event)) {}
+
+GateableEvent::GateableEvent(PageActionEvent event) : data_(std::move(event)) {}
+
+GateableEvent::GateableEvent(const GateableEvent&) = default;
+GateableEvent& GateableEvent::operator=(const GateableEvent&) = default;
+GateableEvent::GateableEvent(GateableEvent&&) = default;
+GateableEvent& GateableEvent::operator=(GateableEvent&&) = default;
+GateableEvent::~GateableEvent() = default;
+
+GateableEvent::Type GateableEvent::type() const {
+  return static_cast<Type>(data_.index());
+}
+
+const GURL& GateableEvent::destination() const {
+  return std::visit(
+      [](const auto& event) -> const GURL& { return event.destination; },
+      data_);
+}
+
+const GURL* GateableEvent::source() const {
+  return std::visit(
+      absl::Overload{
+          [](const NavigationRequestEvent& event) -> const GURL* {
+            return &event.source;
+          },
+          [](const NavigationResponseEvent& event) -> const GURL* {
+            return &event.source;
+          },
+          [](const PageActionEvent&) -> const GURL* { return nullptr; },
+      },
+      data_);
+}
+
+std::string GateableEventTypeToString(GateableEvent::Type type) {
+  switch (type) {
+    case GateableEvent::Type::kNavigationRequest:
       return "NavigationRequest";
-    case origin_gating::GateableEvent::kNavigationResponse:
+    case GateableEvent::Type::kNavigationResponse:
       return "NavigationResponse";
-    case origin_gating::GateableEvent::kPageAction:
+    case GateableEvent::Type::kPageAction:
       return "PageAction";
   }
 }
@@ -35,14 +76,16 @@ std::string DecisionSourceToString(DecisionSource source) {
       return "CacheWithoutUserConfirmation";
     case DecisionSource::kEnterprisePolicy:
       return "EnterprisePolicy";
-    case DecisionSource::kForbidIpAddress:
-      return "ForbidIpAddress";
-    case DecisionSource::kRequireHttps:
-      return "RequireHttps";
+    case DecisionSource::kForbidNonLocalhostIpAddress:
+      return "ForbidNonLocalhostIpAddress";
+    case DecisionSource::kRequireHttpsOrLocalhost:
+      return "RequireHttpsOrLocalhost";
     case DecisionSource::kRequireHttpsOrHttp:
       return "RequireHttpsOrHttp";
-    case DecisionSource::kActorContainerConfig:
-      return "ActorContainerConfig";
+    case DecisionSource::kBlockByTaskPolicyConfig:
+      return "BlockByTaskPolicyConfig";
+    case DecisionSource::kAllowByTaskPolicyConfig:
+      return "AllowByTaskPolicyConfig";
     case DecisionSource::kNoVerdict:
       return "NoVerdict";
   }
@@ -51,8 +94,9 @@ std::string DecisionSourceToString(DecisionSource source) {
 DecisionAttribution::DecisionAttribution(DecisionSource source)
     : attribution_(source) {}
 
-DecisionAttribution::DecisionAttribution(std::string custom_predicate_name)
-    : attribution_(std::move(custom_predicate_name)) {}
+DecisionAttribution::DecisionAttribution(
+    const CustomPredicateAttribution& attribution)
+    : attribution_(attribution) {}
 
 DecisionAttribution::~DecisionAttribution() = default;
 
@@ -77,29 +121,8 @@ DecisionSource DecisionAttribution::Source() const {
   return std::get<DecisionSource>(attribution_);
 }
 
-const std::string& DecisionAttribution::CustomPredicateName() const {
-  CHECK(is_custom_predicate());
-  return std::get<std::string>(attribution_);
-}
-
 bool DecisionAttribution::operator==(DecisionSource source) const {
   return is_source() && Source() == source;
-}
-
-bool DecisionAttribution::operator==(std::string_view name) const {
-  return is_custom_predicate() && CustomPredicateName() == name;
-}
-
-bool DecisionAttribution::operator==(const DecisionAttribution& other) const =
-    default;
-
-std::string DecisionAttribution::ToString() const {
-  switch (type()) {
-    case Type::kDecisionSource:
-      return DecisionSourceToString(Source());
-    case Type::kCustomPredicate:
-      return CustomPredicateName();
-  }
 }
 
 }  // namespace origin_gating

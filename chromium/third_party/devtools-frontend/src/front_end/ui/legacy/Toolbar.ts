@@ -28,23 +28,23 @@ import {Widget} from './Widget.js';
 
 const UIStrings = {
   /**
-   * @description Announced screen reader message for ToolbarSettingToggle when the setting is toggled on.
+   * @description Announcement text for screen readers when a toolbar toggle button is pressed.
    */
   pressed: 'pressed',
   /**
-   * @description Announced screen reader message for ToolbarSettingToggle when the setting is toggled off.
+   * @description Announcement text for screen readers when a toolbar toggle button is not pressed.
    */
   notPressed: 'not pressed',
   /**
-   * @description Tooltip shown when the user hovers over the clear icon to empty the text input.
+   * @description Tooltip text and accessible label for the clear input button in a toolbar input.
    */
   clearInput: 'Clear',
   /**
-   * @description Placeholder for filter bars that shows before the user types in a filter keyword.
+   * @description Placeholder text for a filter input in a toolbar.
    */
   filter: 'Filter',
   /**
-   * @description Tooltip shown when the user hovers over the regex icon to toggle regular-expression filtering.
+   * @description Tooltip text and accessible label for the regular expression toggle button in a filter toolbar.
    */
   useRegularExpression: 'Use regular expression',
 } as const;
@@ -873,11 +873,15 @@ export class ToolbarFilter extends ToolbarInput {
         toggledIconName: regexIconName,
         toggleType: Buttons.Button.ToggleType.PRIMARY,
         toggled: false,
+        checked: false,
         title: i18nString(UIStrings.useRegularExpression),
         jslogContext: regexIconName,
       };
+      regexButton.style.setProperty('--dot-toggle-top', 'calc(100% - var(--sys-size-3) - var(--sys-size-1))');
+      regexButton.style.setProperty('--dot-toggle-left', 'calc(100% - var(--sys-size-3) - var(--sys-size-1))');
       ARIAUtils.setLabel(regexButton, i18nString(UIStrings.useRegularExpression));
       regexButton.addEventListener('click', () => {
+        regexButton.checked = regexButton.toggled;
         onRegexToggle?.();
       });
       this.insertTrailingElement(regexButton);
@@ -886,7 +890,7 @@ export class ToolbarFilter extends ToolbarInput {
 }
 
 export class ToolbarInputElement extends HTMLElement {
-  static observedAttributes = ['value', 'disabled', 'regex'];
+  static observedAttributes: string[] = ['value', 'disabled', 'regex'];
 
   item?: ToolbarInput;
   datalist: HTMLDataListElement|null = null;
@@ -1431,7 +1435,7 @@ export class ToolbarSettingCheckbox extends ToolbarCheckbox {
       setting: Common.Settings.Setting<boolean>, tooltip?: Common.UIString.LocalizedString,
       alternateTitle?: Common.UIString.LocalizedString) {
     const uiDescriptor = SettingUIRegistration.SettingUIRegistration.maybeResolve(setting.descriptor());
-    const title = alternateTitle || uiDescriptor?.title?.() || setting.title();
+    const title = alternateTitle ?? uiDescriptor?.title ?? ('' as Common.UIString.LocalizedString);
     super(title, tooltip, undefined, setting.name);
     bindCheckbox(this.element as CheckboxLabel, setting);
   }

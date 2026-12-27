@@ -9,10 +9,15 @@
 #include "base/functional/callback.h"
 #include "base/notreached.h"
 
+// Included because the enums declarations are needed, cannot be forward declared
+#include "components/security_state/core/security_state.h"
+
+
 // Helper instance to allow access code from non-linked components.
 
 // Only forward declarations are allowed here.
 class Browser;
+class BrowserWebContentsDelegate;
 class BrowserWindowInterface;
 class Profile;
 class GURL;
@@ -223,17 +228,19 @@ class VivaldiBrowserComponentWrapper {
   virtual int BrowserListGetCount() = 0;
   virtual bool BrowserListHasActive(Profile* profile) = 0;
   virtual void BrowserListInitVivaldiCommandState() = 0;
-  virtual Browser* FindBrowserWithTab(content::WebContents* tab) = 0;
-  virtual Browser* FindLastActiveBrowserWithProfile(Profile* profile) = 0;
+  virtual BrowserWindowInterface* FindBrowserWithTab(
+      content::WebContents* tab) = 0;
+  virtual BrowserWindowInterface* FindLastActiveBrowserWithProfile(
+      Profile* profile) = 0;
   virtual void BrowserDoCloseContents(content::WebContents* tab) = 0;
-  virtual Browser* FindBrowserForEmbedderWebContents(
+  virtual BrowserWindowInterface* FindBrowserForEmbedderWebContents(
       content::WebContents* web_contents) = 0;
   virtual void ShowExtensionErrorDialog(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       extensions::ExternalInstallError* error) = 0;
   virtual void EnsureTabDialogsCreated(content::WebContents* web_contents) = 0;
   virtual content::WebContents* BrowserAddNewContents(
-      Browser*,
+      BrowserWindowInterface*,
       content::WebContents* source,
       std::unique_ptr<content::WebContents> new_contents,
       const GURL& target_url,
@@ -284,9 +291,10 @@ class VivaldiBrowserComponentWrapper {
       std::string secondary_pattern_string,
       std::string content_type_string,
       std::string content_setting_string) = 0;
-  virtual Browser* GetWorkspaceBrowser(const double workspace_id) = 0;
+  virtual BrowserWindowInterface* GetWorkspaceBrowser(
+      const double workspace_id) = 0;
   virtual content::WebContents* GetFollowerTab(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       const std::string follower_ext_id) = 0;
 
   virtual int CountTabsInWorkspace(TabStripModel* tab_strip,
@@ -295,7 +303,7 @@ class VivaldiBrowserComponentWrapper {
       content::WebContents* contents) = 0;
   virtual VivaldiBrowserWindow* VivaldiBrowserWindowFromId(int id) = 0;
   virtual VivaldiBrowserWindow* VivaldiBrowserWindowFromBrowser(
-      Browser* browser) = 0;
+      BrowserWindowInterface* browser) = 0;
   virtual int WindowPrivateCreate(
       Profile* profile,
       extensions::vivaldi::window_private::WindowType param_window_type,
@@ -305,7 +313,7 @@ class VivaldiBrowserComponentWrapper {
       const std::string& viv_ext_data,
       const std::string& tab_url,
       base::OnceCallback<void(VivaldiBrowserWindow* window)> callback) = 0;
-  virtual Browser* FindBrowserByWindowId(
+  virtual BrowserWindowInterface* FindBrowserByWindowId(
       int32_t /*SessionId::id_type*/ window_id) = 0;
   virtual BrowserWindowInterface* FindBrowserWindowInterfaceByWindowId(
       int32_t /*SessionId::id_type*/ window_id) = 0;
@@ -475,8 +483,11 @@ class VivaldiBrowserComponentWrapper {
   virtual void CreateWebNavigationTabObserver(
       content::WebContents* web_contents) = 0;
 
+  virtual BrowserWebContentsDelegate* GetBrowserWebContentsDelegate(
+      BrowserWindowInterface* browser) = 0;
+
   virtual void OpenExtensionOptionPage(const extensions::Extension* extension,
-                                       Browser* browser) = 0;
+                                       BrowserWindowInterface* browser) = 0;
 
   virtual const std::vector<std::unique_ptr<extensions::MenuItem>>*
   GetExtensionMenuItems(content::BrowserContext* context, std::string id) = 0;
@@ -487,11 +498,24 @@ class VivaldiBrowserComponentWrapper {
                                       std::string menu_id) = 0;
 
   virtual void VivaldiForBrowserShowWebsiteSettingsAt(
-      Browser* browser,
+      BrowserWindowInterface* browser,
       Profile* profile,
       content::WebContents* web_contents,
       const GURL& url,
       gfx::Point pos) = 0;
+
+  virtual void SetFullscreen(BrowserWindowInterface* browser,
+                             bool enable,
+                             int64_t display_id) = 0;
+
+  virtual security_state::SecurityLevel VivaldiGetBrowserSecurityLevel(
+      content::WebContents* web_contents) = 0;
+
+  virtual std::unique_ptr<security_state::VisibleSecurityState>
+  VivaldiGetBrowserVisibleSecurityState(content::WebContents* web_contents) = 0;
+
+  virtual security_state::MaliciousContentStatus VivaldiGetBrowserMaliciousContentStatus(
+      content::WebContents* web_contents) = 0;
 
   //<..>
 };

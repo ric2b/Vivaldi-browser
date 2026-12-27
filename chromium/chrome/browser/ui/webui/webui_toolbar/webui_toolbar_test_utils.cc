@@ -48,9 +48,12 @@ CreateValidNavigationControlsState() {
       toolbar_ui_api::mojom::SplitTabsControlState::New(),
       std::move(back_forward_state),
       toolbar_ui_api::mojom::HomeControlState::New(),
+      toolbar_ui_api::mojom::PerformanceInterventionControlState::New(),
       toolbar_ui_api::mojom::AppMenuControlState::New(),
       toolbar_ui_api::mojom::AvatarControlState::New(),
-      /*battery_saver_button_visible=*/false,
+      toolbar_ui_api::mojom::OverflowButtonControlState::New(),
+      toolbar_ui_api::mojom::MediaControlState::New(),
+      toolbar_ui_api::mojom::BatterySaverControlState::New(),
       toolbar_ui_api::mojom::LocationBarState::New(
           toolbar_ui_api::mojom::OmniboxViewState::New(),
           toolbar_ui_api::mojom::LocationBarFlags::New(),
@@ -61,19 +64,22 @@ CreateValidNavigationControlsState() {
                   toolbar_ui_api::IconHandle(),
                   toolbar_ui_api::mojom::SecurityLevel::kNone,
                   /*text=*/std::u16string(),
+                  /*tooltip=*/std::u16string(),
                   toolbar_ui_api::mojom::SecurityChipAccessibilityState::New(
+                      /*role=*/toolbar_ui_api::mojom::SecurityChipRole::kButton,
                       /*label=*/std::u16string(),
                       /*description=*/std::u16string()),
                   /*is_clickable=*/false,
                   /*is_text_dangerous=*/false,
-                  /*is_visible=*/true),
+                  /*is_visible=*/true,
+                  /*is_context_menu_visible=*/false),
               std::vector<toolbar_ui_api::mojom::ContentSettingImageStatePtr>(),
               /*permission_dashboard=*/nullptr),
           toolbar_ui_api::mojom::SelectedKeywordStatePtr()),
       std::vector<extensions_bar::mojom::ExtensionActionInfoPtr>(),
       std::vector<toolbar_ui_api::mojom::PinnedToolbarActionStatePtr>(),
       /*layout_constants_version=*/0,
-      /*touch_ui=*/false);
+      /*touch_ui=*/false, toolbar_ui_api::mojom::GlicButtonState::New());
 }
 
 MockCommandUpdater::MockCommandUpdater() = default;

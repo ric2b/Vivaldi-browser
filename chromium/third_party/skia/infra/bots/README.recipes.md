@@ -10,9 +10,9 @@
   * [doxygen](#recipe_modules-doxygen)
   * [env](#recipe_modules-env)
   * [flavor](#recipe_modules-flavor)
+  * [gcloud](#recipe_modules-gcloud)
   * [git](#recipe_modules-git)
   * [gold_upload](#recipe_modules-gold_upload)
-  * [gsutil](#recipe_modules-gsutil)
   * [infra](#recipe_modules-infra)
   * [run](#recipe_modules-run)
   * [vars](#recipe_modules-vars)
@@ -23,14 +23,13 @@
   * [builder_name_schema:examples/full](#recipes-builder_name_schema_examples_full)
   * [checkout:examples/full](#recipes-checkout_examples_full)
   * [compile](#recipes-compile)
-  * [compute_buildstats](#recipes-compute_buildstats)
   * [docker:examples/full](#recipes-docker_examples_full)
   * [doxygen:examples/full](#recipes-doxygen_examples_full)
   * [env:examples/full](#recipes-env_examples_full)
   * [flavor:examples/full](#recipes-flavor_examples_full)
+  * [gcloud:examples/full](#recipes-gcloud_examples_full)
   * [git:examples/full](#recipes-git_examples_full)
   * [gold_upload:examples/full](#recipes-gold_upload_examples_full)
-  * [gsutil:examples/full](#recipes-gsutil_examples_full)
   * [housekeeper](#recipes-housekeeper)
   * [infra](#recipes-infra)
   * [infra:examples/full](#recipes-infra_examples_full)
@@ -42,9 +41,6 @@
   * [test](#recipes-test)
   * [test_canvaskit](#recipes-test_canvaskit)
   * [test_lottie_web](#recipes-test_lottie_web)
-  * [upload_buildstats_results](#recipes-upload_buildstats_results)
-  * [upload_dm_results](#recipes-upload_dm_results)
-  * [upload_nano_results](#recipes-upload_nano_results)
   * [vars:examples/full](#recipes-vars_examples_full)
   * [xcode:examples/full](#recipes-xcode_examples_full)
 ## Recipe Modules
@@ -160,6 +156,31 @@ Return a flavor utils object specific to the given builder.
 &mdash; **def [setup](/infra/bots/recipe_modules/flavor/api.py#53)(self, app_name):**
 
 &mdash; **def [step](/infra/bots/recipe_modules/flavor/api.py#59)(self, name, cmd, \*\*kwargs):**
+### *recipe_modules* / [gcloud](/infra/bots/recipe_modules/gcloud)
+
+[DEPS](/infra/bots/recipe_modules/gcloud/__init__.py#8): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/service\_account][recipe_engine/recipe_modules/service_account], [recipe\_engine/step][recipe_engine/recipe_modules/step], [run](#recipe_modules-run), [vars](#recipe_modules-vars)
+
+
+#### **class [GCloudAPI](/infra/bots/recipe_modules/gcloud/api.py#10)([RecipeApi][recipe_engine/wkt/RecipeApi]):**
+
+&mdash; **def [\_\_call\_\_](/infra/bots/recipe_modules/gcloud/api.py#11)(self, step_name, \*args):**
+
+Run "gcloud" with the given args.
+
+This assumes there exists an executable called gcloud on the PATH.
+
+&mdash; **def [cp](/infra/bots/recipe_modules/gcloud/api.py#24)(self, name, src, dst, extra_args=None):**
+
+Attempt to upload or download files to/from Google Cloud Storage (GCS).
+
+Args:
+  name: string. Will be used to fill out the step name.
+  src: string. Absolute path for a local file or gcs file (e.g. gs://...)
+  dst: string. Same as src.
+  extra_args: optional list of args to be passed to gcloud cp. e.g. [-Z]
+    asks all files be compressed with gzip after upload and before download.
+
+If the operation fails, it will be retried multiple times.
 ### *recipe_modules* / [git](/infra/bots/recipe_modules/git)
 
 [DEPS](/infra/bots/recipe_modules/git/__init__.py#8): [recipe\_engine/path][recipe_engine/recipe_modules/path], [env](#recipe_modules-env)
@@ -175,7 +196,7 @@ Requires the infra/git and infra/tools/git CIPD packages to be installed
 in the 'git' relative path.
 ### *recipe_modules* / [gold\_upload](/infra/bots/recipe_modules/gold_upload)
 
-[DEPS](/infra/bots/recipe_modules/gold_upload/__init__.py#8): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/json][recipe_engine/recipe_modules/json], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [flavor](#recipe_modules-flavor), [gsutil](#recipe_modules-gsutil), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
+[DEPS](/infra/bots/recipe_modules/gold_upload/__init__.py#8): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/json][recipe_engine/recipe_modules/json], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [flavor](#recipe_modules-flavor), [gcloud](#recipe_modules-gcloud), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
 
 
 #### **class [GoldUploadApi](/infra/bots/recipe_modules/gold_upload/api.py#11)([RecipeApi][recipe_engine/wkt/RecipeApi]):**
@@ -184,37 +205,6 @@ in the 'git' relative path.
 
 Attempt to upload files to Gold.
 This module assumes setup has occurred for the vars and flavor modules.
-### *recipe_modules* / [gsutil](/infra/bots/recipe_modules/gsutil)
-
-[DEPS](/infra/bots/recipe_modules/gsutil/__init__.py#8): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/step][recipe_engine/recipe_modules/step], [run](#recipe_modules-run), [vars](#recipe_modules-vars)
-
-
-#### **class [GSUtilApi](/infra/bots/recipe_modules/gsutil/api.py#10)([RecipeApi][recipe_engine/wkt/RecipeApi]):**
-
-&mdash; **def [\_\_call\_\_](/infra/bots/recipe_modules/gsutil/api.py#11)(self, step_name, \*args):**
-
-Run gsutil with the given args.
-
-This assumes there exists an executable called gsutil on the PATH.
-This probably only works for Linux/Mac, but those are the only
-hosts that we try to upload to GCS from anyway.
-
-&mdash; **def [cp](/infra/bots/recipe_modules/gsutil/api.py#20)(self, name, src, dst, extra_gsutil_args=None, extra_args=None, multithread=False):**
-
-Attempt to upload or download files to/from Google Cloud Storage (GCS).
-
-Args:
-  name: string. Will be used to fill out the step name.
-  src: string. Absolute path for a local file or gcs file (e.g. gs://...)
-  dst: string. Same as src.
-  extra_gsutil_args: optional list of args to be passed to gsutil before the
-    cp command.
-  extra_args: optional list of args to be passed to gsutil cp. e.g. [-Z]
-    asks all files be compressed with gzip after upload and before download.
-  multi_thread: if the -m argument should be used to copy multiple items
-    at once (e.g. gsutil -m cp foo* gs://bar/dir)
-
-If the operation fails, it will be retried multiple times.
 ### *recipe_modules* / [infra](/infra/bots/recipe_modules/infra)
 
 [DEPS](/infra/bots/recipe_modules/infra/__init__.py#8): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/raw\_io][recipe_engine/recipe_modules/raw_io], [recipe\_engine/step][recipe_engine/recipe_modules/step], [run](#recipe_modules-run), [vars](#recipe_modules-vars)
@@ -329,20 +319,6 @@ Prepare the variables.
 
 
 &mdash; **def [RunSteps](/infra/bots/recipes/compile.py#26)(api):**
-### *recipes* / [compute\_buildstats](/infra/bots/recipes/compute_buildstats.py)
-
-[DEPS](/infra/bots/recipes/compute_buildstats.py#11): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/raw\_io][recipe_engine/recipe_modules/raw_io], [recipe\_engine/step][recipe_engine/recipe_modules/step], [checkout](#recipe_modules-checkout), [env](#recipe_modules-env), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
-
-
-&mdash; **def [RunSteps](/infra/bots/recipes/compute_buildstats.py#33)(api):**
-
-&mdash; **def [add\_binary\_size\_output\_property](/infra/bots/recipes/compute_buildstats.py#29)(result, source, binary_size):**
-
-&mdash; **def [analyze\_cpp\_lib](/infra/bots/recipes/compute_buildstats.py#103)(api, checkout_root, out_dir, files):**
-
-&mdash; **def [keys\_and\_props](/infra/bots/recipes/compute_buildstats.py#79)(api):**
-
-&mdash; **def [make\_treemap](/infra/bots/recipes/compute_buildstats.py#131)(api, checkout_root, out_dir, files):**
 ### *recipes* / [docker:examples/full](/infra/bots/recipe_modules/docker/examples/full.py)
 
 [DEPS](/infra/bots/recipe_modules/docker/examples/full.py#6): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [docker](#recipe_modules-docker), [vars](#recipe_modules-vars)
@@ -369,6 +345,12 @@ Prepare the variables.
 &mdash; **def [RunSteps](/infra/bots/recipe_modules/flavor/examples/full.py#31)(api):**
 
 &mdash; **def [test\_exceptions](/infra/bots/recipe_modules/flavor/examples/full.py#16)(api):**
+### *recipes* / [gcloud:examples/full](/infra/bots/recipe_modules/gcloud/examples/full.py)
+
+[DEPS](/infra/bots/recipe_modules/gcloud/examples/full.py#9): [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [gcloud](#recipe_modules-gcloud), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
+
+
+&mdash; **def [RunSteps](/infra/bots/recipe_modules/gcloud/examples/full.py#20)(api):**
 ### *recipes* / [git:examples/full](/infra/bots/recipe_modules/git/examples/full.py)
 
 [DEPS](/infra/bots/recipe_modules/git/examples/full.py#6): [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/step][recipe_engine/recipe_modules/step], [git](#recipe_modules-git)
@@ -381,12 +363,6 @@ Prepare the variables.
 
 
 &mdash; **def [RunSteps](/infra/bots/recipe_modules/gold_upload/examples/full.py#21)(api):**
-### *recipes* / [gsutil:examples/full](/infra/bots/recipe_modules/gsutil/examples/full.py)
-
-[DEPS](/infra/bots/recipe_modules/gsutil/examples/full.py#9): [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [gsutil](#recipe_modules-gsutil), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
-
-
-&mdash; **def [RunSteps](/infra/bots/recipe_modules/gsutil/examples/full.py#19)(api):**
 ### *recipes* / [housekeeper](/infra/bots/recipes/housekeeper.py)
 
 [DEPS](/infra/bots/recipes/housekeeper.py#12): [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [checkout](#recipe_modules-checkout), [doxygen](#recipe_modules-doxygen), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
@@ -409,12 +385,12 @@ Prepare the variables.
 &mdash; **def [RunSteps](/infra/bots/recipe_modules/infra/examples/full.py#21)(api):**
 ### *recipes* / [perf](/infra/bots/recipes/perf.py)
 
-[DEPS](/infra/bots/recipes/perf.py#14): [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/json][recipe_engine/recipe_modules/json], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/raw\_io][recipe_engine/recipe_modules/raw_io], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [env](#recipe_modules-env), [flavor](#recipe_modules-flavor), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
+[DEPS](/infra/bots/recipes/perf.py#14): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/json][recipe_engine/recipe_modules/json], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/raw\_io][recipe_engine/recipe_modules/raw_io], [recipe\_engine/service\_account][recipe_engine/recipe_modules/service_account], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [env](#recipe_modules-env), [flavor](#recipe_modules-flavor), [gcloud](#recipe_modules-gcloud), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
 
 
-&mdash; **def [RunSteps](/infra/bots/recipes/perf.py#103)(api):**
+&mdash; **def [RunSteps](/infra/bots/recipes/perf.py#129)(api):**
 
-&mdash; **def [perf\_steps](/infra/bots/recipes/perf.py#30)(api):**
+&mdash; **def [perf\_steps](/infra/bots/recipes/perf.py#33)(api):**
 
 Run Skia benchmarks.
 ### *recipes* / [perf\_skottietrace](/infra/bots/recipes/perf_skottietrace.py)
@@ -483,7 +459,7 @@ A dictionary is returned that has the following structure:
 [DEPS](/infra/bots/recipes/test.py#12): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/raw\_io][recipe_engine/recipe_modules/raw_io], [recipe\_engine/step][recipe_engine/recipe_modules/step], [env](#recipe_modules-env), [flavor](#recipe_modules-flavor), [gold\_upload](#recipe_modules-gold_upload), [run](#recipe_modules-run), [vars](#recipe_modules-vars)
 
 
-&mdash; **def [RunSteps](/infra/bots/recipes/test.py#135)(api):**
+&mdash; **def [RunSteps](/infra/bots/recipes/test.py#133)(api):**
 
 &mdash; **def [test\_steps](/infra/bots/recipes/test.py#29)(api):**
 
@@ -500,24 +476,6 @@ Run the DM test.
 
 
 &mdash; **def [RunSteps](/infra/bots/recipes/test_lottie_web.py#28)(api):**
-### *recipes* / [upload\_buildstats\_results](/infra/bots/recipes/upload_buildstats_results.py)
-
-[DEPS](/infra/bots/recipes/upload_buildstats_results.py#9): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [vars](#recipe_modules-vars)
-
-
-&mdash; **def [RunSteps](/infra/bots/recipes/upload_buildstats_results.py#20)(api):**
-### *recipes* / [upload\_dm\_results](/infra/bots/recipes/upload_dm_results.py)
-
-[DEPS](/infra/bots/recipes/upload_dm_results.py#12): [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/json][recipe_engine/recipe_modules/json], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [gsutil](#recipe_modules-gsutil), [vars](#recipe_modules-vars)
-
-
-&mdash; **def [RunSteps](/infra/bots/recipes/upload_dm_results.py#28)(api):**
-### *recipes* / [upload\_nano\_results](/infra/bots/recipes/upload_nano_results.py)
-
-[DEPS](/infra/bots/recipes/upload_nano_results.py#9): [recipe\_engine/context][recipe_engine/recipe_modules/context], [recipe\_engine/file][recipe_engine/recipe_modules/file], [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/service\_account][recipe_engine/recipe_modules/service_account], [recipe\_engine/step][recipe_engine/recipe_modules/step], [recipe\_engine/time][recipe_engine/recipe_modules/time], [vars](#recipe_modules-vars)
-
-
-&mdash; **def [RunSteps](/infra/bots/recipes/upload_nano_results.py#21)(api):**
 ### *recipes* / [vars:examples/full](/infra/bots/recipe_modules/vars/examples/full.py)
 
 [DEPS](/infra/bots/recipe_modules/vars/examples/full.py#6): [recipe\_engine/path][recipe_engine/recipe_modules/path], [recipe\_engine/platform][recipe_engine/recipe_modules/platform], [recipe\_engine/properties][recipe_engine/recipe_modules/properties], [recipe\_engine/step][recipe_engine/recipe_modules/step], [vars](#recipe_modules-vars)
@@ -531,20 +489,20 @@ Run the DM test.
 
 &mdash; **def [RunSteps](/infra/bots/recipe_modules/xcode/examples/full.py#14)(api):**
 
-[depot_tools/recipe_modules/bot_update]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/571fb811a3a9e24afccbaf3191a2afaeeab17d78/recipes/README.recipes.md#recipe_modules-bot_update
-[depot_tools/recipe_modules/gclient]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/571fb811a3a9e24afccbaf3191a2afaeeab17d78/recipes/README.recipes.md#recipe_modules-gclient
-[depot_tools/recipe_modules/git]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/571fb811a3a9e24afccbaf3191a2afaeeab17d78/recipes/README.recipes.md#recipe_modules-git
-[depot_tools/recipe_modules/gitiles]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/571fb811a3a9e24afccbaf3191a2afaeeab17d78/recipes/README.recipes.md#recipe_modules-gitiles
-[depot_tools/recipe_modules/tryserver]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/571fb811a3a9e24afccbaf3191a2afaeeab17d78/recipes/README.recipes.md#recipe_modules-tryserver
-[recipe_engine/recipe_modules/cipd]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-cipd
-[recipe_engine/recipe_modules/context]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-context
-[recipe_engine/recipe_modules/file]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-file
-[recipe_engine/recipe_modules/json]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-json
-[recipe_engine/recipe_modules/path]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-path
-[recipe_engine/recipe_modules/platform]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-platform
-[recipe_engine/recipe_modules/properties]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-properties
-[recipe_engine/recipe_modules/raw_io]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-raw_io
-[recipe_engine/recipe_modules/service_account]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-service_account
-[recipe_engine/recipe_modules/step]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-step
-[recipe_engine/recipe_modules/time]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/README.recipes.md#recipe_modules-time
-[recipe_engine/wkt/RecipeApi]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/b53d33619617ab41cefeecf850e688ab695e1073/recipe_engine/recipe_api.py#439
+[depot_tools/recipe_modules/bot_update]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/2f55ae8ab76ec888d02c8626a4e53f61a4e4deb6/recipes/README.recipes.md#recipe_modules-bot_update
+[depot_tools/recipe_modules/gclient]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/2f55ae8ab76ec888d02c8626a4e53f61a4e4deb6/recipes/README.recipes.md#recipe_modules-gclient
+[depot_tools/recipe_modules/git]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/2f55ae8ab76ec888d02c8626a4e53f61a4e4deb6/recipes/README.recipes.md#recipe_modules-git
+[depot_tools/recipe_modules/gitiles]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/2f55ae8ab76ec888d02c8626a4e53f61a4e4deb6/recipes/README.recipes.md#recipe_modules-gitiles
+[depot_tools/recipe_modules/tryserver]: https://chromium.googlesource.com/chromium/tools/depot_tools.git/+/2f55ae8ab76ec888d02c8626a4e53f61a4e4deb6/recipes/README.recipes.md#recipe_modules-tryserver
+[recipe_engine/recipe_modules/cipd]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-cipd
+[recipe_engine/recipe_modules/context]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-context
+[recipe_engine/recipe_modules/file]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-file
+[recipe_engine/recipe_modules/json]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-json
+[recipe_engine/recipe_modules/path]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-path
+[recipe_engine/recipe_modules/platform]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-platform
+[recipe_engine/recipe_modules/properties]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-properties
+[recipe_engine/recipe_modules/raw_io]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-raw_io
+[recipe_engine/recipe_modules/service_account]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-service_account
+[recipe_engine/recipe_modules/step]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-step
+[recipe_engine/recipe_modules/time]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/README.recipes.md#recipe_modules-time
+[recipe_engine/wkt/RecipeApi]: https://chromium.googlesource.com/infra/luci/recipes-py.git/+/8d329b44e9656a1b4e4c8006e0b99fca7e4a3a73/recipe_engine/recipe_api.py#442

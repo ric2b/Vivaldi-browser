@@ -6,6 +6,7 @@ import * as Common from '../../core/common/common.js';
 import type * as SDK from '../../core/sdk/sdk.js';
 import type * as Workspace from '../workspace/workspace.js';
 
+// eslint-disable-next-line @devtools/es-modules-import
 import type * as StackTrace from './stack_trace.js';
 import type {EvalOrigin, FrameNode, ParsedFrameInfo} from './Trie.js';
 
@@ -34,10 +35,10 @@ export class StackTraceImpl<SyncFragmentT extends FragmentImpl|DebuggableFragmen
 }
 
 export class FragmentImpl implements StackTrace.StackTrace.Fragment {
-  static readonly EMPTY_FRAGMENT = new FragmentImpl();
+  static readonly EMPTY_FRAGMENT: FragmentImpl = new FragmentImpl();
 
   readonly node?: FrameNode;
-  readonly stackTraces = new Set<AnyStackTraceImpl>();
+  readonly stackTraces: Set<AnyStackTraceImpl> = new Set<AnyStackTraceImpl>();
 
   /**
    * Fragments are deduplicated based on the node.

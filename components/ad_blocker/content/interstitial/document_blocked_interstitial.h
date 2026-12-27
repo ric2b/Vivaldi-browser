@@ -9,6 +9,7 @@
 #include <string>
 
 #include "components/ad_blocker/public/content/adblock_tab_state_and_logs.h"
+#include "components/ad_blocker/public/core/adblock_types.h"
 #include "components/security_interstitials/content/security_interstitial_page.h"
 
 class GURL;
@@ -26,7 +27,7 @@ class DocumentBlockedInterstitial
   DocumentBlockedInterstitial(
       content::WebContents* web_contents,
       const GURL& request_url,
-      RuleGroup blocking_group,
+      BlockingCategory blocking_group,
       std::string_view rule_text,
       std::string rule_source_name,
       GURL rule_source_link,
@@ -54,7 +55,7 @@ class DocumentBlockedInterstitial
  private:
   friend class LookalikeUrlNavigationThrottleBrowserTest;
 
-  RuleGroup blocking_group_;
+  BlockingCategory blocking_category_;
   std::string rule_text_;
   std::string rule_source_name_;
   GURL rule_source_link_;

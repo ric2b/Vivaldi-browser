@@ -10,6 +10,7 @@ import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 import * as EmulationModel from '../../models/emulation/emulation.js';
 import type * as LighthouseModel from '../../models/lighthouse/lighthouse.js';
+import * as UI from '../../ui/legacy/legacy.js';
 import * as Emulation from '../emulation/emulation.js';
 
 import type {LighthouseRun as LighthouseRunType, ProtocolService} from './LighthouseProtocolService.js';
@@ -39,7 +40,7 @@ const UIStrings = {
   /**
    * @description Help text in the Lighthouse panel.
    */
-  atLeastOneCategoryMustBeSelected: 'At least one category must be selected.',
+  atLeastOneCategoryMustBeSelected: 'At least one category must be selected',
   /**
    * @description Text in sidebar of the Application panel.
    */
@@ -116,7 +117,7 @@ const UIStrings = {
   /**
    * @description Tooltip description of a radio option for a Lighthouse mode that audits a page navigation.
    */
-  navigationTooltip: 'Navigation mode analyzes a page load, exactly like the original Lighthouse reports.',
+  navigationTooltip: 'Navigation mode analyzes a page load, exactly like the original Lighthouse reports',
   /**
    * @description Label of a radio option for a Lighthouse mode that audits user interactions over a period of time.
    */
@@ -124,7 +125,7 @@ const UIStrings = {
   /**
    * @description Tooltip description of a radio option for a Lighthouse mode that audits user interactions over a period of time.
    */
-  timespanTooltip: 'Timespan mode analyzes an arbitrary period of time, typically containing user interactions.',
+  timespanTooltip: 'Timespan mode analyzes an arbitrary period of time, typically containing user interactions',
   /**
    * @description Label of a radio option for a Lighthouse mode that audits the current page state.
    */
@@ -132,7 +133,7 @@ const UIStrings = {
   /**
    * @description Tooltip description of a radio option for a Lighthouse mode that audits the current page state.
    */
-  snapshotTooltip: 'Snapshot mode analyzes the page in a particular state, typically after user interactions.',
+  snapshotTooltip: 'Snapshot mode analyzes the page in a particular state, typically after user interactions',
   /**
    * @description Text for the mobile platform, as opposed to desktop.
    */
@@ -167,7 +168,7 @@ const UIStrings = {
    * Lighthouse. Resetting the storage clears/empties it to a neutral state.
    */
   resetStorageLocalstorage:
-      'Reset storage (`cache`, `service workers`, etc) before auditing. (Good for performance & `PWA` testing)',
+      'Reset storage (`cache`, `service workers`, etc) before auditing (Good for performance & `PWA` testing)',
   /**
    * @description Text of checkbox to enable JavaScript sampling while running audits in Lighthouse.
    */
@@ -200,7 +201,7 @@ class LighthouseRun {
     emulation: {
       type: EmulationModel.DeviceModeModel.Type,
       enabled: boolean,
-      outlineEnabled: boolean,
+
       toolbarControlsEnabled: boolean,
       scale: number,
       device: EmulationModel.EmulatedDevices.EmulatedDevice|null,
@@ -273,7 +274,6 @@ class LighthouseRun {
   /**
    * We set the device emulation on the DevTools-side for two reasons:
    * 1. To workaround some odd device metrics emulation bugs like occuluding viewports
-   * 2. To get the attractive device outline
    */
   private async setupEmulationAndProtocolConnection(): Promise<void> {
     const emulationModel = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
@@ -281,7 +281,6 @@ class LighthouseRun {
       emulation: {
         type: emulationModel.type(),
         enabled: emulationModel.enabledSetting().get(),
-        outlineEnabled: emulationModel.deviceOutlineSetting().get(),
         toolbarControlsEnabled: emulationModel.toolbarControlsEnabledSetting().get(),
         scale: emulationModel.scaleSetting().get(),
         device: emulationModel.device(),
@@ -296,7 +295,11 @@ class LighthouseRun {
       emulationModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
     } else if (this.flags.formFactor === 'mobile') {
       emulationModel.enabledSetting().set(true);
-      emulationModel.deviceOutlineSetting().set(true);
+
+      // The emulation model is currently coupled to the UI.
+      // We must wait for the device mode view to render so that it can
+      // initialize the model with the available spatial constraints.
+      await UI.Widget.Widget.allUpdatesComplete;
 
       for (const device of EmulationModel.EmulatedDevices.EmulatedDevicesList.instance().standard()) {
         if (device.title === 'Moto G Power') {
@@ -319,10 +322,9 @@ class LighthouseRun {
       // https://bugs.chromium.org/p/chromium/issues/detail?id=1337089
       emulationModel.emulate(EmulationModel.DeviceModeModel.Type.None, null, null);
 
-      const {type, enabled, outlineEnabled, toolbarControlsEnabled, scale, device, mode} =
-          this.emulationStateBefore.emulation;
+      const {type, enabled, toolbarControlsEnabled, scale, device, mode} = this.emulationStateBefore.emulation;
       emulationModel.enabledSetting().set(enabled);
-      emulationModel.deviceOutlineSetting().set(outlineEnabled);
+
       emulationModel.toolbarControlsEnabledSetting().set(toolbarControlsEnabled);
 
       // `emulate` will ignore the `scale` parameter for responsive emulation.
@@ -383,7 +385,8 @@ export class LighthouseController extends Common.ObjectWrapper.ObjectWrapper<Eve
       runtimeSetting.setting.addChangeListener(this.recomputePageAuditability.bind(this));
     }
 
-    const javaScriptDisabledSetting = Common.Settings.Settings.instance().moduleSetting('java-script-disabled');
+    const javaScriptDisabledSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.javaScriptDisabledSettingDescriptor);
     javaScriptDisabledSetting.addChangeListener(this.recomputePageAuditability.bind(this));
 
     SDK.TargetManager.TargetManager.instance().observeModels(SDK.ServiceWorkerManager.ServiceWorkerManager, this);
@@ -492,7 +495,7 @@ export class LighthouseController extends Common.ObjectWrapper.ObjectWrapper<Eve
   }
 
   private javaScriptDisabled(): boolean {
-    return Common.Settings.Settings.instance().moduleSetting('java-script-disabled').get();
+    return Common.Settings.Settings.instance().resolve(SDK.SDKSettings.javaScriptDisabledSettingDescriptor).get();
   }
 
   private async hasImportantResourcesNotCleared(): Promise<string> {

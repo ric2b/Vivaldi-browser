@@ -33,8 +33,8 @@
 <translation id="353418192940651934">Manter pilha</translation>
 <translation id="3607792383367580513">Traduzir</translation>
 <translation id="3692650606013198282">Abrir em privado</translation>
+<translation id="3812085181789967792">Grade de Abas Privadas</translation>
 <translation id="3873885181515160073">Criar sua nova pilha de abas, dando-lhe um nome e cor</translation>
-<translation id="3922395466317605522">Personalizar Menu</translation>
 <translation id="3981599532037327317">Abra ${url} em privado</translation>
 <translation id="398477389655464998">Copiar link para destaque</translation>
 <translation id="3993429087389909418">As abas continuam abertas neste dispositivo, mas a pilha será excluída de todos os dispositivos que usem a conta <ph name="USER_EMAIL" />.</translation>
@@ -78,13 +78,13 @@ A transferência também deve estar ativada na seção Geral de Configurações,
 <translation id="6309282378909663947">Senhas do gerenciador de senhas do Vivaldi</translation>
 <translation id="6464648082977038075">Fechar abas privadas</translation>
 <translation id="6478587527114893588">Fechar pilha.</translation>
+<translation id="6525550806864373485">Editar Menu</translation>
 <translation id="6527405730445064713">Pilha de abas. Expandida.</translation>
 <translation id="6532106788206463496">Salvar mudanças</translation>
 <translation id="6575010608310776688">Continuar no modo privado</translation>
 <translation id="6636411080833380839">Remover da pilha</translation>
 <translation id="6644512095122093795">Oferecer para salvar senhas</translation>
 <translation id="6666425778700353369">Isto excluirá a pilha de todos os dispositivos que usem a conta <ph name="USER_EMAIL" />.</translation>
-<translation id="6680416467695217368">Personalizar Menu</translation>
 <translation id="6695835495840050460">Toque em "Adicionar aba à nova pilha"</translation>
 <translation id="6708694844902784277">Excluir pilha</translation>
 <translation id="6827597288286078054">Pesquisa privada</translation>

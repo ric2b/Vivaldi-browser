@@ -6,6 +6,7 @@
 
 #include <variant>
 
+#include "base/containers/to_array.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -18,11 +19,8 @@
 #include "crypto/random.h"
 #include "device/fido/cable/pairing.h"
 #include "device/fido/cable/v2_constants.h"
-#include "device/fido/cbor_extract.h"
 #include "device/fido/fido_device.h"
-#include "device/fido/fido_parsing_utils.h"
 #include "device/fido/network_context_factory.h"
-#include "device/fido/public/features.h"
 #include "device/fido/public/fido_constants.h"
 #include "device/fido/public/fido_types.h"
 #include "net/base/isolation_info.h"
@@ -34,11 +32,6 @@
 #include "third_party/boringssl/src/include/openssl/aes.h"
 #include "third_party/boringssl/src/include/openssl/digest.h"
 #include "third_party/boringssl/src/include/openssl/hkdf.h"
-
-using device::cbor_extract::IntKey;
-using device::cbor_extract::Is;
-using device::cbor_extract::StepOrByte;
-using device::cbor_extract::Stop;
 
 namespace device::cablev2 {
 
@@ -63,11 +56,8 @@ enum class CableV2TunnelEvent {
 };
 
 uint32_t GetWebSocketOptions() {
-  uint32_t options = network::mojom::kWebSocketOptionBlockAllCookies;
-  if (base::FeatureList::IsEnabled(kWebAuthnSocketMaxPriorityMode)) {
-    options |= network::mojom::kWebSocketOptionMaximumPriority;
-  }
-  return options;
+  return network::mojom::kWebSocketOptionBlockAllCookies |
+         network::mojom::kWebSocketOptionMaximumPriority;
 }
 
 void RecordEvent(CableV2TunnelEvent event, tunnelserver::KnownDomainID domain) {
@@ -145,8 +135,7 @@ FidoTunnelDevice::FidoTunnelDevice(
 
   QRInfo& info = std::get<QRInfo>(info_);
   info.pairing_callback = std::move(pairing_callback);
-  info.local_identity_seed =
-      fido_parsing_utils::Materialize(local_identity_seed);
+  info.local_identity_seed = base::ToArray(local_identity_seed);
   info.tunnel_server_domain = components.tunnel_server_domain;
 
   info.psk =
@@ -179,7 +168,9 @@ FidoTunnelDevice::FidoTunnelDevice(
       /*throttling_profile_id=*/std::nullopt,
       // This is a browser-internal connection for the caBLE rendezvous tunnel.
       // It does not belong to any webpage, so we bypass connection allowlists.
-      /*network_restrictions_id=*/network::GetNoOpNetworkRestrictionsId());
+      /*network_restrictions_id=*/network::GetNoOpNetworkRestrictionsId(),
+      /*target_address_space=*/network::mojom::IPAddressSpace::kUnknown,
+      /*target_network=*/std::nullopt);
 }
 
 FidoTunnelDevice::FidoTunnelDevice(
@@ -240,7 +231,9 @@ FidoTunnelDevice::FidoTunnelDevice(
       /*throttling_profile_id=*/std::nullopt,
       // This is a browser-internal connection for the caBLE rendezvous tunnel.
       // It does not belong to any webpage, so we bypass connection allowlists.
-      /*network_restrictions_id=*/network::GetNoOpNetworkRestrictionsId());
+      /*network_restrictions_id=*/network::GetNoOpNetworkRestrictionsId(),
+      /*target_address_space=*/network::mojom::IPAddressSpace::kUnknown,
+      /*target_network=*/std::nullopt);
 }
 
 FidoTunnelDevice::~FidoTunnelDevice() {

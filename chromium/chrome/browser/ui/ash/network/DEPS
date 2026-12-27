@@ -14,11 +14,8 @@ include_rules = [
   "+chrome/browser/ash/login/users",
   "+chrome/browser/ash/profiles",
   "+chrome/browser/chromeos/network",
-  "+chrome/browser/notifications",
-  "+chrome/browser/prefs",
   "+chrome/browser/profiles",
   "+chrome/browser/ui/ash/system",
-  "+chrome/browser/ui/browser.h",
   "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
   "+chrome/browser/ui/dialogs/browser_dialogs.h",
   "+chrome/browser/ui/navigator/browser_navigator.h",
@@ -27,9 +24,14 @@ include_rules = [
   "+chrome/browser/ui/webui/ash/cellular_setup",
   "+chrome/browser/ui/webui/ash/floating_workspace",
   "+chrome/grit",
-  "+chrome/test",
+
+  "+ui/message_center/message_center.h",
 ]
 
 specific_include_rules = {
+  # Reads the incognito availability preference.
+  "network_portal_signin_controller(_unittest)?\\.cc": [
+    "+chrome/browser/prefs/incognito_mode_prefs.h",
+  ],
   "tether_notification_presenter_unittest\\.cc": ["+chrome/common"],
 }

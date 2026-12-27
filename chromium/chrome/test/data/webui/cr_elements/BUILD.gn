@@ -16,6 +16,7 @@ build_webui_tests("build") {
     "cr_action_menu_test.ts",
     "cr_auto_img_test.ts",
     "cr_button_test.ts",
+    "cr_chip_test.ts",
     "cr_dialog_test.ts",
     "cr_input_test.ts",
     "cr_lazy_render_lit_test.ts",
@@ -32,12 +33,14 @@ build_webui_tests("build") {
     "deduping_mixin_test.ts",
   ]
 
+  ts_composite = true
+  ts_definitions = [ "//tools/typescript/definitions/pending.d.ts" ]
+
   if (!is_android) {
     files += [
       "cr_a11y_announcer_test.ts",
       "cr_card_radio_button_test.ts",
       "cr_checkbox_test.ts",
-      "cr_chip_test.ts",
       "cr_collapse_test.ts",
       "cr_drawer_test.ts",
       "cr_expand_button_test.ts",
@@ -53,7 +56,6 @@ build_webui_tests("build") {
       "cr_lazy_render_test.ts",
       "cr_link_row_test.ts",
       "cr_loading_gradient_test.ts",
-      "cr_lottie_test.ts",
       "cr_menu_selector_focus_test.ts",
       "cr_page_selector_test.ts",
       "cr_policy_indicator_test.ts",
@@ -85,15 +87,8 @@ build_webui_tests("build") {
       "web_ui_listener_mixin_test.ts",
     ]
 
-    static_files = [
-      "cr_lottie_green.json",
-      "cr_lottie_blue.json",
-    ]
-
-    ts_composite = true
-    ts_definitions = [
+    ts_definitions += [
       "//tools/typescript/definitions/chrome_event.d.ts",
-      "//tools/typescript/definitions/pending.d.ts",
       "//tools/typescript/definitions/settings_private.d.ts",
     ]
   }

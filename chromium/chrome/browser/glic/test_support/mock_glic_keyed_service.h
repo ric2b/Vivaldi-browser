@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_TEST_SUPPORT_MOCK_GLIC_KEYED_SERVICE_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_TEST_SUPPORT_MOCK_GLIC_KEYED_SERVICE_H_
 #define CHROME_BROWSER_GLIC_TEST_SUPPORT_MOCK_GLIC_KEYED_SERVICE_H_
 
 #include "base/memory/weak_ptr.h"
@@ -10,9 +10,10 @@
 #include "chrome/browser/glic/public/glic_invoke_options.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/test_support/mock_glic_instance_coordinator.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
 #include "testing/gmock/include/gmock/gmock.h"
+
+class BrowserWindowInterface;
 
 namespace glic {
 
@@ -31,6 +32,10 @@ class MockGlicKeyedService : public GlicKeyedService {
               (GlicInvokeOptions),
               (override));
   MOCK_METHOD(void, CloseFloatingPanel, (), (override));
+  MOCK_METHOD(void,
+              ShowUI,
+              (BrowserWindowInterface*, mojom::InvocationSource),
+              (override));
   MOCK_METHOD(void,
               ToggleUI,
               (BrowserWindowInterface*, bool, mojom::InvocationSource),

@@ -48,6 +48,7 @@ class TargetGenerator {
 
   virtual bool FillSources();
   bool FillPublic();
+  bool FillPublicInputs();
   bool FillConfigs();
   bool FillOutputs(bool allow_substitutions);
   bool FillCheckIncludes();
@@ -71,6 +72,7 @@ class TargetGenerator {
   bool FillMetadata();
   bool FillTestonly();
   bool FillAssertNoDeps();
+  bool FillCheckIncludesStrict();
   bool FillWriteRuntimeDeps();
 
   // Reads configs/deps from the given var name, and uses the given setting on

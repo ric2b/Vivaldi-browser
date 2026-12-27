@@ -13,13 +13,9 @@ import {html, render} from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 import * as PanelsCommon from '../common/common.js';
 
-import {MobileThrottlingSelector} from './MobileThrottlingSelector.js';
-import {
-  type Conditions,
-  type ConditionsList,
-  type MobileThrottlingConditionsGroup,
-  ThrottlingPresets,
-} from './ThrottlingPresets.js';
+import {ThrottlingPresets} from './ThrottlingPresets.js';
+
+export import CPUPerformanceTier = SDK.CPUThrottlingManager.CPUPerformanceTier;
 
 export interface CPUThrottlingSelectorWrapper {
   control: UI.Toolbar.ToolbarComboBox;
@@ -28,43 +24,39 @@ export interface CPUThrottlingSelectorWrapper {
 
 const UIStrings = {
   /**
-   *@description Text to indicate the network connectivity is offline
+   * @description Text to indicate the network connectivity is offline.
    */
   offline: 'Offline',
   /**
-   *@description Text in Throttling Manager of the Network panel
+   * @description Text in throttling manager of the Network panel.
    */
   forceDisconnectedFromNetwork: 'Force disconnected from network',
   /**
-   * @description Text for throttling the network
-   */
-  throttling: 'Throttling',
-  /**
-   * @description Icon title in Throttling Manager of the Network panel
+   * @description Icon title in throttling manager of the Network panel.
    */
   cpuThrottlingIsEnabled: 'CPU throttling is enabled',
   /**
-   * @description Screen reader label for a select box that chooses the CPU throttling speed in the Performance panel
+   * @description Screen reader label for a select box that chooses the CPU throttling speed in the Performance panel.
    */
   cpuThrottling: 'CPU throttling',
   /**
-   * @description Tooltip text in Throttling Manager of the Performance panel
+   * @description Tooltip text in throttling manager of the Performance panel.
    */
-  excessConcurrency: 'Exceeding the default value may degrade system performance.',
+  excessConcurrency: 'Exceeding the default value may degrade system performance',
   /**
-   * @description Tooltip text in Throttling Manager of the Performance panel
+   * @description Tooltip text in throttling manager of the Performance panel.
    */
   resetConcurrency: 'Reset to the default value',
   /**
-   * @description Label for an check box that neables overriding navigator.hardwareConcurrency
+   * @description Label for a checkbox that enables overriding navigator.hardwareConcurrency.
    */
   hardwareConcurrency: 'Hardware concurrency',
   /**
-   * @description Tooltip text for an input box that overrides navigator.hardwareConcurrency on the page
+   * @description Tooltip text for an input box that overrides navigator.hardwareConcurrency on the page.
    */
-  hardwareConcurrencySettingLabel: 'Override the value reported by navigator.hardwareConcurrency',
+  hardwareConcurrencySettingLabel: 'Override the value reported by `navigator.hardwareConcurrency`',
   /**
-   * @description Text label for a selection box showing that a specific option is recommended for CPU or Network throttling.
+   * @description Text label for a selection box showing that a specific option is recommended for CPU or network throttling.
    * @example {Fast 4G} PH1
    * @example {4x slowdown} PH1
    */
@@ -90,25 +82,15 @@ const UIStrings = {
    */
   saveDataOff: '\'Save-Data\': off',
   /**
-   * @description Tooltip text for an select element that overrides navigator.connection.saveData on the page
+   * @description Tooltip text for a select element that overrides navigator.connection.saveData on the page.
    */
-  saveDataSettingTooltip: 'Override the value reported by navigator.connection.saveData on the page',
+  saveDataSettingTooltip: 'Override the value reported by `navigator.connection.saveData` on the page',
 } as const;
 const str_ = i18n.i18n.registerUIStrings('panels/mobile_throttling/ThrottlingManager.ts', UIStrings);
 const i18nString = i18n.i18n.getLocalizedString.bind(undefined, str_);
 let throttlingManagerInstance: ThrottlingManager;
 
-class PromiseQueue<T> {
-  #promise = Promise.resolve();
-
-  push(promise: Promise<T>): Promise<T> {
-    return new Promise(r => {
-      this.#promise = this.#promise.then(async () => r(await promise));
-    });
-  }
-}
-
-export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<ThrottlingManager.EventTypes> {
+export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<void> {
   private readonly cpuThrottlingControls: Set<UI.Toolbar.ToolbarComboBox>;
   private readonly cpuThrottlingOptions: PanelsCommon.CPUThrottlingOption.CPUThrottlingOption[];
   private readonly customNetworkConditionsSetting: Common.Settings.Setting<SDK.NetworkManager.Conditions[]>;
@@ -121,7 +103,6 @@ export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<Thrott
   #hardwareConcurrencyOverrideEnabled = false;
   #currentCPUThrottlingOption: PanelsCommon.CPUThrottlingOption.CPUThrottlingOption =
       PanelsCommon.CPUThrottlingOption.NoThrottlingOption;
-  readonly #emulationQueue = new PromiseQueue<void>();
   get hardwareConcurrencyOverrideEnabled(): boolean {
     return this.#hardwareConcurrencyOverrideEnabled;
   }
@@ -204,53 +185,6 @@ export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<Thrott
     }
 
     return checkbox;
-  }
-
-  createMobileThrottlingButton(): UI.Toolbar.ToolbarMenuButton {
-    const button = new UI.Toolbar.ToolbarMenuButton(appendItems, undefined, undefined, 'mobile-throttling');
-    button.setTitle(i18nString(UIStrings.throttling));
-    button.setDarkText();
-
-    let options: ConditionsList = [];
-    let selectedIndex = -1;
-    const selector = new MobileThrottlingSelector(populate, select);
-    return button;
-
-    function appendItems(contextMenu: UI.ContextMenu.ContextMenu): void {
-      for (let index = 0; index < options.length; ++index) {
-        const conditions = options[index];
-        if (!conditions) {
-          continue;
-        }
-        if (conditions.title === ThrottlingPresets.getCustomConditions().title &&
-            conditions.description === ThrottlingPresets.getCustomConditions().description) {
-          continue;
-        }
-        contextMenu.defaultSection().appendCheckboxItem(
-            conditions.title, selector.optionSelected.bind(selector, conditions as Conditions),
-            {checked: selectedIndex === index, jslogContext: conditions.jslogContext});
-      }
-    }
-
-    function populate(groups: MobileThrottlingConditionsGroup[]): ConditionsList {
-      options = [];
-      for (const group of groups) {
-        for (const conditions of group.items) {
-          options.push(conditions);
-        }
-        options.push(null);
-      }
-      return options;
-    }
-
-    function select(index: number): void {
-      selectedIndex = index;
-      const option = options[index];
-      if (option) {
-        button.setText(option.title);
-        button.setTitle(`${option.title}: ${option.description}`);
-      }
-    }
   }
 
   private updatePanelIcon(): void {
@@ -359,19 +293,6 @@ export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<Thrott
     };
   }
 
-  setSaveDataOverride(selectedIndex: number): void {
-    let override = SDK.EmulationModel.DataSaverOverride.UNSET;
-    if (selectedIndex === 1) {
-      override = SDK.EmulationModel.DataSaverOverride.ENABLED;
-    } else if (selectedIndex === 2) {
-      override = SDK.EmulationModel.DataSaverOverride.DISABLED;
-    }
-    for (const emulationModel of SDK.TargetManager.TargetManager.instance().models(SDK.EmulationModel.EmulationModel)) {
-      void this.#emulationQueue.push(emulationModel.setDataSaverOverride(override));
-    }
-    this.dispatchEventToListeners(ThrottlingManager.Events.SAVE_DATA_OVERRIDE_CHANGED, selectedIndex);
-  }
-
   createSaveDataOverrideSelector(className?: string): HTMLSelectElement {
     const select = document.createElement('select');
     select.title = i18nString(UIStrings.saveDataSettingTooltip);
@@ -457,6 +378,14 @@ export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<Thrott
     this.cpuThrottlingManager.setHardwareConcurrency(concurrency);
   }
 
+  effectiveCPUPerformanceTier(): CPUPerformanceTier|undefined {
+    return this.cpuThrottlingManager.effectiveCPUPerformanceTier();
+  }
+
+  setCPUPerformanceTier(tier?: CPUPerformanceTier): void {
+    this.cpuThrottlingManager.setCPUPerformanceTier(tier);
+  }
+
   private isDirty(): boolean {
     const networkConditions = SDK.NetworkManager.MultitargetNetworkManager.instance().networkConditions();
     const knownCurrentConditions = this.#getCurrentNetworkConditions();
@@ -465,8 +394,8 @@ export class ThrottlingManager extends Common.ObjectWrapper.ObjectWrapper<Thrott
 }
 
 export interface SaveDataOverrideViewInput {
-  selectedIndex: number;
-  onSelect: (index: number) => void;
+  selectedOption: SDK.EmulationModel.DataSaverOverride;
+  onSelect: (selectedOption: SDK.EmulationModel.DataSaverOverride) => void;
 }
 
 export type SaveDataOverrideViewFunction =
@@ -475,48 +404,43 @@ export type SaveDataOverrideViewFunction =
 export const DEFAULT_SAVE_DATA_VIEW: SaveDataOverrideViewFunction = (input, _output, target) => {
   // clang-format off
   render(html`
-    <option value="unset" ?selected=${input.selectedIndex === 0}>${i18nString(UIStrings.noSaveDataOverride)}</option>
-    <option value="enabled" ?selected=${input.selectedIndex === 1}>${i18nString(UIStrings.saveDataOn)}</option>
-    <option value="disabled" ?selected=${input.selectedIndex === 2}>${i18nString(UIStrings.saveDataOff)}</option>
-  `, target, {container: {listeners: {change: (e: Event) => input.onSelect((e.target as HTMLSelectElement).selectedIndex)}}});
+    <option value=${SDK.EmulationModel.DataSaverOverride.UNSET} ?selected=${input.selectedOption === SDK.EmulationModel.DataSaverOverride.UNSET}>${i18nString(UIStrings.noSaveDataOverride)}</option>
+    <option value=${SDK.EmulationModel.DataSaverOverride.ENABLED} ?selected=${input.selectedOption === SDK.EmulationModel.DataSaverOverride.ENABLED}>${i18nString(UIStrings.saveDataOn)}</option>
+    <option value=${SDK.EmulationModel.DataSaverOverride.DISABLED} ?selected=${input.selectedOption === SDK.EmulationModel.DataSaverOverride.DISABLED}>${i18nString(UIStrings.saveDataOff)}</option>
+  `, target, {container: {listeners: {change: (e: Event) => input.onSelect((e.target as HTMLSelectElement).value as SDK.EmulationModel.DataSaverOverride)}}});
   // clang-format on
 };
 
-export class SaveDataOverrideSelect extends
-    Common.ObjectWrapper.eventMixin<ThrottlingManager.EventTypes, typeof UI.Widget.Widget<HTMLSelectElement>>(
-        UI.Widget.Widget) {
-  #selectedIndex = 0;
+export class SaveDataOverrideSelect extends UI.Widget.Widget<HTMLSelectElement> {
+  readonly #setting: Common.Settings.Setting<SDK.EmulationModel.DataSaverOverride>;
   readonly #view: SaveDataOverrideViewFunction;
 
-  constructor(element: HTMLElement, view = DEFAULT_SAVE_DATA_VIEW) {
+  constructor(element: HTMLElement, view: SaveDataOverrideViewFunction = DEFAULT_SAVE_DATA_VIEW) {
     super(element);
     this.#view = view;
-    ThrottlingManager.instance().addEventListener(ThrottlingManager.Events.SAVE_DATA_OVERRIDE_CHANGED, ({data}) => {
-      this.#selectedIndex = data;
-      this.requestUpdate();
-    });
+    this.#setting = Common.Settings.Settings.instance().resolve(SDK.SDKSettings.dataSaverSettingDescriptor);
     this.performUpdate();
   }
 
+  override wasShown(): void {
+    super.wasShown();
+    this.#setting.addChangeListener(this.requestUpdate, this);
+    this.requestUpdate();
+  }
+
+  override willHide(): void {
+    super.willHide();
+    this.#setting.removeChangeListener(this.requestUpdate, this);
+  }
+
   override performUpdate(): void {
-    this.#view(
-        {
-          selectedIndex: this.#selectedIndex,
-          onSelect: index => {
-            ThrottlingManager.instance().setSaveDataOverride(index);
-          },
-        },
-        undefined, this.contentElement);
-  }
-}
-
-export namespace ThrottlingManager {
-  export const enum Events {
-    SAVE_DATA_OVERRIDE_CHANGED = 'SaveDataOverrideChanged',
-  }
-
-  export interface EventTypes {
-    [Events.SAVE_DATA_OVERRIDE_CHANGED]: number;
+    this.#view({
+      selectedOption: this.#setting.get(),
+      onSelect: selectedOption => {
+        this.#setting.set(selectedOption);
+      },
+    },
+               undefined, this.contentElement);
   }
 }
 

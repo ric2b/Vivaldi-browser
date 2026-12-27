@@ -39,10 +39,13 @@
 #include "chrome/browser/notifications/notification_display_service_tester.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ash/capture_mode/chrome_capture_mode_delegate.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chromeos/ash/experiences/screenshot_area/screenshot_area.h"
@@ -73,26 +76,6 @@ namespace policy {
 
 namespace {
 
-const DlpContentRestrictionSet kEmptyRestrictionSet;
-const DlpContentRestrictionSet kScreenshotRestricted(
-    DlpContentRestriction::kScreenshot,
-    DlpRulesManager::Level::kBlock);
-const DlpContentRestrictionSet kScreenshotWarned(
-    DlpContentRestriction::kScreenshot,
-    DlpRulesManager::Level::kWarn);
-const DlpContentRestrictionSet kScreenshotReported(
-    DlpContentRestriction::kScreenshot,
-    DlpRulesManager::Level::kReport);
-const DlpContentRestrictionSet kScreenShareRestricted(
-    DlpContentRestriction::kScreenShare,
-    DlpRulesManager::Level::kBlock);
-const DlpContentRestrictionSet kScreenShareReported(
-    DlpContentRestriction::kScreenShare,
-    DlpRulesManager::Level::kReport);
-const DlpContentRestrictionSet kScreenShareWarned(
-    DlpContentRestriction::kScreenShare,
-    DlpRulesManager::Level::kWarn);
-
 constexpr char kScreenShareBlockedNotificationId[] = "screen_share_dlp_blocked";
 constexpr char kScreenSharePausedNotificationId[] =
     "screen_share_dlp_paused-label";
@@ -108,8 +91,6 @@ constexpr char kRuleId[] = "testid1";
 constexpr char kLabel[] = "label";
 constexpr char kWindowId[] = "windowId123";
 constexpr mojo::ReceiverId kReceiverId = 1;
-const DlpRulesManager::RuleMetadata kRuleMetadata(kRuleName, kRuleId);
-const std::u16string kApplicationTitle = u"example.com";
 
 const base::TimeDelta kScreenShareResumeDelayForTesting = base::Milliseconds(0);
 
@@ -182,8 +163,9 @@ class DlpContentManagerAshBrowserTest : public InProcessBrowserTest {
     ASSERT_TRUE(DlpRulesManagerFactory::GetForPrimaryProfile());
 
     EXPECT_CALL(*mock_rules_manager_, GetSourceUrlPattern(_, _, _, _))
-        .WillRepeatedly(testing::DoAll(testing::SetArgPointee<3>(kRuleMetadata),
-                                       testing::Return(kSrcPattern)));
+        .WillRepeatedly(
+            testing::DoAll(testing::SetArgPointee<3>(rule_metadata_),
+                           testing::Return(kSrcPattern)));
     EXPECT_CALL(*mock_rules_manager_, IsRestricted(_, _))
         .WillRepeatedly(testing::Return(DlpRulesManager::Level::kAllow));
     EXPECT_CALL(*mock_rules_manager_, GetReportingManager())
@@ -239,6 +221,23 @@ class DlpContentManagerAshBrowserTest : public InProcessBrowserTest {
   }
 
  protected:
+  const std::u16string application_title_ = u"example.com";
+  const DlpRulesManager::RuleMetadata rule_metadata_{kRuleName, kRuleId};
+
+  const DlpContentRestrictionSet empty_restriction_set_;
+  const DlpContentRestrictionSet screenshot_restricted_{
+      DlpContentRestriction::kScreenshot, DlpRulesManager::Level::kBlock};
+  const DlpContentRestrictionSet screenshot_warned_{
+      DlpContentRestriction::kScreenshot, DlpRulesManager::Level::kWarn};
+  const DlpContentRestrictionSet screenshot_reported_{
+      DlpContentRestriction::kScreenshot, DlpRulesManager::Level::kReport};
+  const DlpContentRestrictionSet screen_share_restricted_{
+      DlpContentRestriction::kScreenShare, DlpRulesManager::Level::kBlock};
+  const DlpContentRestrictionSet screen_share_reported_{
+      DlpContentRestriction::kScreenShare, DlpRulesManager::Level::kReport};
+  const DlpContentRestrictionSet screen_share_warned_{
+      DlpContentRestriction::kScreenShare, DlpRulesManager::Level::kWarn};
+
   std::unique_ptr<DlpContentManagerTestHelper> helper_;
   base::HistogramTester histogram_tester_;
   raw_ptr<MockDlpRulesManager, DanglingUntriaged> mock_rules_manager_;
@@ -412,7 +411,7 @@ IN_PROC_BROWSER_TEST_F(ScreenshotTest, WarningProceededReportedAfterCapture) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kExampleUrl)));
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  helper_->ChangeConfidentiality(web_contents, kScreenshotWarned);
+  helper_->ChangeConfidentiality(web_contents, screenshot_warned_);
   ScreenshotArea fullscreen = ScreenshotArea::CreateForAllRootWindows();
   CheckScreenshotRestriction(fullscreen, /*expected_allowed=*/true);
   ASSERT_EQ(events_.size(), 1u);
@@ -481,7 +480,7 @@ IN_PROC_BROWSER_TEST_F(ScreenshotTest, CheckRestriction_Blocked_Lacros) {
       static_cast<DlpContentManagerAsh*>(helper_->GetContentManager());
   exo::SetShellApplicationId(window, kWindowId);
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenshotRestricted);
+                                      screenshot_restricted_);
   CheckScreenshotRestriction(fullscreen, false);
   CheckScreenshotRestriction(window_area, false);
   CheckScreenshotRestriction(partial_in, false);
@@ -542,15 +541,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -560,7 +560,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotRestricted);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_restricted_);
 
   // Start capture of the whole screen.
   base::RunLoop run_loop;
@@ -595,15 +595,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest, VideoCaptureReported) {
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -613,7 +614,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest, VideoCaptureReported) {
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotReported);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_reported_);
 
   // Start capture of the whole screen.
   base::RunLoop run_loop;
@@ -650,15 +651,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -668,7 +670,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotRestricted);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_restricted_);
 
   // Start capture of the whole screen.
   base::RunLoop run_loop;
@@ -704,15 +706,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -722,7 +725,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotRestricted);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_restricted_);
   // Check that the warning is not shown.
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
 
@@ -761,15 +764,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -779,7 +783,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotWarned);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_warned_);
 
   // Start capture of the whole screen.
   base::RunLoop run_loop;
@@ -835,15 +839,16 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
       browser()->GetWindow()->GetNativeWindow()->GetRootWindow();
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   content::WebContents* web_contents1 =
       browser1->tab_strip_model()->GetActiveWebContents();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
 
@@ -853,7 +858,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   browser2->GetWindow()->SetBounds(gfx::Rect(0, 0, 700, 700));
 
   // Make first window content as confidential.
-  helper_->ChangeConfidentiality(web_contents1, kScreenshotWarned);
+  helper_->ChangeConfidentiality(web_contents1, screenshot_warned_);
 
   // Start capture of the whole screen.
   base::RunLoop run_loop;
@@ -922,7 +927,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshBrowserTest,
   capture_mode_delegate->StartObservingRestrictedContent(
       root_window, root_window->bounds(), stop_cb_.Get());
 
-  helper_->ChangeConfidentiality(web_contents, kScreenshotWarned);
+  helper_->ChangeConfidentiality(web_contents, screenshot_warned_);
   // Check that the warning not shown yet, but the contents are already stored.
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
   ASSERT_TRUE(helper_->GetRunningVideoCaptureInfo().has_value());
@@ -1096,7 +1101,7 @@ class DlpContentManagerAshScreenShareBrowserTest
       DlpContentManagerAsh* manager =
           static_cast<DlpContentManagerAsh*>(helper_->GetContentManager());
 
-      manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+      manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                     stop_cb_.Get(), state_change_cb_.Get(),
                                     source_cb_.Get());
     }
@@ -1120,7 +1125,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   exo::SetShellApplicationId(shell_surface->GetWidget()->GetNativeWindow(),
                              kWindowId);
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenShareRestricted);
+                                      screen_share_restricted_);
   base::MockCallback<content::MediaStreamUI::StateChangeCallback>
       state_change_cb;
   base::MockCallback<base::RepeatingClosure> stop_cb;
@@ -1141,7 +1146,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
     EXPECT_CALL(state_change_cb,
                 Run(testing::_, blink::mojom::MediaStreamStateChange::PAUSE))
         .Times(1);
-    manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+    manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                   stop_cb.Get(), state_change_cb.Get(),
                                   base::DoNothing());
     // Show the confidential data.
@@ -1169,11 +1174,11 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   DlpContentManagerAsh* manager =
       static_cast<DlpContentManagerAsh*>(helper_->GetContentManager());
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenshotRestricted);
+                                      screenshot_restricted_);
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kEmptyRestrictionSet);
+                                      empty_restriction_set_);
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenShareRestricted);
+                                      screen_share_restricted_);
   exo::SetShellApplicationId(shell_surface->GetWidget()->GetNativeWindow(),
                              kWindowId);
   shell_surface->root_surface()->Commit();
@@ -1197,7 +1202,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
     EXPECT_CALL(state_change_cb,
                 Run(testing::_, blink::mojom::MediaStreamStateChange::PAUSE))
         .Times(1);
-    manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+    manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                   stop_cb.Get(), state_change_cb.Get(),
                                   base::DoNothing());
     // Show the confidential data.
@@ -1239,7 +1244,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
           data_controls::dlp::kScreenSharePausedOrResumedUMA,
       false, 0);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareRestricted);
+  helper_->ChangeConfidentiality(web_contents, screen_share_restricted_);
 
   CheckEvents(DlpRulesManager::Restriction::kScreenShare,
               web_contents->GetLastCommittedURL().spec(),
@@ -1257,7 +1262,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
           data_controls::dlp::kScreenSharePausedOrResumedUMA,
       false, 0);
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
   WaitForScreenShareResume();
 
   EXPECT_FALSE(
@@ -1308,7 +1313,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
       content::WebContentsMediaCaptureId(
           web_contents->GetPrimaryMainFrame()->GetProcess()->GetDeprecatedID(),
           web_contents->GetPrimaryMainFrame()->GetRoutingID()));
-  manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+  manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                 stop_cb_.Get(), state_change_cb_.Get(),
                                 base::DoNothing());
 
@@ -1316,7 +1321,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
               Run(testing::_, blink::mojom::MediaStreamStateChange::PAUSE))
       .Times(1);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareRestricted);
+  helper_->ChangeConfidentiality(web_contents, screen_share_restricted_);
 
   CheckEvents(DlpRulesManager::Restriction::kScreenShare,
               web_contents->GetLastCommittedURL().spec(),
@@ -1355,7 +1360,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   EXPECT_FALSE(display_service_tester.GetNotification(
       kScreenShareResumedNotificationId));
   manager->OnScreenShareStopped(kLabel, media_id);
-  manager->OnScreenShareStarted(kLabel, {new_media_id}, kApplicationTitle,
+  manager->OnScreenShareStarted(kLabel, {new_media_id}, application_title_,
                                 base::DoNothing(), base::DoNothing(),
                                 base::DoNothing());
 
@@ -1472,7 +1477,7 @@ IN_PROC_BROWSER_TEST_P(CheckAndStartScreenShareTest, FullScreenShare) {
         false, 0);
   }
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
 }
 
 IN_PROC_BROWSER_TEST_P(CheckAndStartScreenShareTest, TabShare) {
@@ -1522,7 +1527,7 @@ IN_PROC_BROWSER_TEST_P(CheckAndStartScreenShareTest, TabShare) {
         false, 0);
   }
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
 }
 
 IN_PROC_BROWSER_TEST_P(CheckRunningScreenShareTest, FullScreenShare) {
@@ -1594,7 +1599,7 @@ IN_PROC_BROWSER_TEST_P(CheckRunningScreenShareTest, FullScreenShare) {
       /*blocked_suffix=*/data_controls::dlp::kScreenShareBlockedUMA,
       /*warned_suffix=*/data_controls::dlp::kScreenShareWarnedUMA);
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
   WaitForScreenShareResume();
 }
 
@@ -1667,7 +1672,7 @@ IN_PROC_BROWSER_TEST_P(CheckRunningScreenShareTest, TabShare) {
       /*blocked_suffix=*/data_controls::dlp::kScreenShareBlockedUMA,
       /*warned_suffix=*/data_controls::dlp::kScreenShareWarnedUMA);
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
   WaitForScreenShareResume();
 }
 
@@ -1701,7 +1706,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
       .Times(1);
   EXPECT_CALL(stop_cb_, Run).Times(0);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
   VerifyHistogramCounts(
       /*blocked_count=*/0,
       /*warned_count=*/1,
@@ -1716,7 +1721,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   EXPECT_CALL(state_change_cb_,
               Run(testing::_, blink::mojom::MediaStreamStateChange::PLAY))
       .Times(1);
-  helper_->ChangeConfidentiality(web_contents, kScreenShareRestricted);
+  helper_->ChangeConfidentiality(web_contents, screen_share_restricted_);
   EXPECT_TRUE(
       display_service_tester.GetNotification(kScreenSharePausedNotificationId)
           .has_value());
@@ -1727,7 +1732,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
       /*blocked_suffix=*/data_controls::dlp::kScreenShareBlockedUMA,
       /*warned_suffix=*/data_controls::dlp::kScreenShareWarnedUMA);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
   VerifyHistogramCounts(
       /*blocked_count=*/1,
       /*warned_count=*/2,
@@ -1744,7 +1749,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
           data_controls::dlp::kScreenShareWarnProceededUMA,
       false, 0);
 
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
 }
 
 // Tests that when blocked content becomes visible while the warn dialog for a
@@ -1769,14 +1774,14 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
       .Times(0);
   EXPECT_CALL(stop_cb_, Run).Times(0);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
   ASSERT_EQ(helper_->ActiveWarningDialogsCount(), 1);
   EXPECT_FALSE(
       display_service_tester.GetNotification(kScreenSharePausedNotificationId)
           .has_value());
 
   // While the dialog is open, blocked content appears.
-  helper_->ChangeConfidentiality(web_contents, kScreenShareRestricted);
+  helper_->ChangeConfidentiality(web_contents, screen_share_restricted_);
   base::RunLoop().RunUntilIdle();
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
   EXPECT_TRUE(
@@ -1810,17 +1815,17 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
               ShowDlpWarningDialog(testing::_,
                                    DlpWarnDialog::DlpWarnDialogOptions(
                                        DlpWarnDialog::Restriction::kScreenShare,
-                                       expected_contents, kApplicationTitle)))
+                                       expected_contents, application_title_)))
       .Times(1);
   expected_contents.GetContents().begin()->title = u"New Title";
   EXPECT_CALL(*mock_dlp_warn_notifier,
               ShowDlpWarningDialog(testing::_,
                                    DlpWarnDialog::DlpWarnDialogOptions(
                                        DlpWarnDialog::Restriction::kScreenShare,
-                                       expected_contents, kApplicationTitle)))
+                                       expected_contents, application_title_)))
       .Times(1);
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
 
   ASSERT_FALSE(helper_->GetRunningScreenShares().empty());
   auto actual_contents = helper_->GetRunningScreenShares()
@@ -1832,7 +1837,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   EXPECT_EQ(actual_contents.begin()->title, u"example.com");
 
   // Another check should be ignored if contents don't change.
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
 
   // Change the title.
   EXPECT_TRUE(content::ExecJs(web_contents,
@@ -1857,21 +1862,22 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
       static_cast<DlpContentManagerAsh*>(helper_->GetContentManager());
 
   // Open first browser window.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   chrome::NewTab(browser1, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, GURL(kExampleUrl)));
   aura::Window* browser1_window = browser()->GetWindow()->GetNativeWindow();
 
   // Open second browser window.
-  Browser* browser2 =
-      Browser::Create(Browser::CreateParams(browser()->GetProfile(), true));
+  BrowserWindowInterface* browser2 =
+      CreateBrowserWindow(BrowserWindowCreateParams(
+          browser()->GetProfile(), /*from_user_gesture=*/true));
   chrome::NewTab(browser2, NewTabTypes::kNoUserAction);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser2, GURL(kGoogleUrl)));
   content::WebContents* web_contents2 =
       browser2->tab_strip_model()->GetActiveWebContents();
 
   // Make second window content as confidential.
-  helper_->ChangeConfidentiality(web_contents2, kScreenShareRestricted);
+  helper_->ChangeConfidentiality(web_contents2, screen_share_restricted_);
 
   // Resize both contents to be visible so that visibility state won't change.
   browser1->GetWindow()->SetBounds(gfx::Rect(0, 00, 500, 500));
@@ -1884,7 +1890,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   // Start screen share of the first window.
   const auto media_id = content::DesktopMediaID::RegisterNativeWindow(
       content::DesktopMediaID::TYPE_WINDOW, browser1_window);
-  manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+  manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                 stop_cb_.Get(), state_change_cb_.Get(),
                                 /*source_callback=*/base::DoNothing());
 
@@ -1915,7 +1921,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL(kExampleUrl)));
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
 
   auto media_id = MaybeStartFullScreenShare(
       web_contents, /*expect_allowed=*/true, /*expect_warning=*/true);
@@ -1939,8 +1945,8 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   // Since contents allowed by the user are cached, further checks do not
   // trigger a new warning. We have to switch the level as calls to
   // CheckRunningScreenShares() are ignored if there are no changes.
-  helper_->ChangeConfidentiality(web_contents, kEmptyRestrictionSet);
-  helper_->ChangeConfidentiality(web_contents, kScreenShareWarned);
+  helper_->ChangeConfidentiality(web_contents, empty_restriction_set_);
+  helper_->ChangeConfidentiality(web_contents, screen_share_warned_);
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
   EXPECT_EQ(events_.size(), 2u);
   VerifyHistogramCounts(
@@ -1982,13 +1988,13 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
               Run(testing::_, blink::mojom::MediaStreamStateChange::PLAY))
       .Times(1);
 
-  manager->OnScreenShareStarted(kLabel, {media_id}, kApplicationTitle,
+  manager->OnScreenShareStarted(kLabel, {media_id}, application_title_,
                                 stop_cb_.Get(), state_change_cb_.Get(),
                                 /*source_callback=*/base::DoNothing());
   exo::SetShellApplicationId(browser()->GetWindow()->GetNativeWindow(),
                              kWindowId);
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenShareWarned);
+                                      screen_share_warned_);
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 1);
   DismissDialog(/*allow=*/true);
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
@@ -1997,7 +2003,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   // this should not trigger a new warning. // TODO: this is ignored due to no
   // change
   manager->OnWindowRestrictionChanged(kReceiverId, kWindowId,
-                                      kScreenShareWarned);
+                                      screen_share_warned_);
   EXPECT_EQ(helper_->ActiveWarningDialogsCount(), 0);
 }
 
@@ -2012,7 +2018,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), origin));
   content::WebContents* web_contents =
       browser()->tab_strip_model()->GetActiveWebContents();
-  helper_->ChangeConfidentiality(web_contents, kScreenShareReported);
+  helper_->ChangeConfidentiality(web_contents, screen_share_reported_);
 
   MaybeStartTabShare(web_contents);
   CheckEvents(DlpRulesManager::Restriction::kScreenShare,
@@ -2041,7 +2047,7 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
   // affect the shared tab.
   helper_->ChangeConfidentiality(
       browser()->tab_strip_model()->GetActiveWebContents(),
-      kScreenShareRestricted);
+      screen_share_restricted_);
   chrome::SelectNextTab(browser());
   ASSERT_EQ(browser()->tab_strip_model()->GetActiveWebContents(), web_contents);
 
@@ -2066,11 +2072,11 @@ IN_PROC_BROWSER_TEST_F(DlpContentManagerAshScreenShareBrowserTest,
                                          content::DesktopMediaID::kFakeId);
   DlpContentManagerAsh* manager =
       static_cast<DlpContentManagerAsh*>(helper_->GetContentManager());
-  manager->OnScreenShareStarted("", {media_id}, kApplicationTitle,
+  manager->OnScreenShareStarted("", {media_id}, application_title_,
                                 stop_cb_.Get(), state_change_cb_.Get(),
                                 source_cb_.Get());
 
-  helper_->ChangeConfidentiality(web_contents, kScreenShareReported);
+  helper_->ChangeConfidentiality(web_contents, screen_share_reported_);
   ASSERT_TRUE(events_.empty());
 }
 
@@ -2116,7 +2122,7 @@ IN_PROC_BROWSER_TEST_P(ScreenShareNavigateWebContentsTest, Reporting) {
       browser()->tab_strip_model()->GetActiveWebContents();
 
   // Start sharing unrestricted content.
-  helper_->UpdateConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->UpdateConfidentiality(web_contents, empty_restriction_set_);
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), unrestricted_url));
   MaybeStartTabShare(web_contents);
 
@@ -2131,7 +2137,7 @@ IN_PROC_BROWSER_TEST_P(ScreenShareNavigateWebContentsTest, Reporting) {
 
   //   Navigate to reported content. Should emit a report event.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), reported_url));
-  helper_->UpdateConfidentiality(web_contents, kScreenShareReported);
+  helper_->UpdateConfidentiality(web_contents, screen_share_reported_);
   helper_->CheckRunningScreenShares();
 
   ASSERT_EQ(events_.size(), 1u);
@@ -2144,14 +2150,14 @@ IN_PROC_BROWSER_TEST_P(ScreenShareNavigateWebContentsTest, Reporting) {
 
   // Navigate to unrestricted content. Should not emit any events.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), unrestricted_url));
-  helper_->UpdateConfidentiality(web_contents, kEmptyRestrictionSet);
+  helper_->UpdateConfidentiality(web_contents, empty_restriction_set_);
   helper_->CheckRunningScreenShares();
   ASSERT_EQ(events_.size(), 1u);
 
   // Navigate to the previous reported content. Should not emit any report
   // event.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), reported_url));
-  helper_->UpdateConfidentiality(web_contents, kScreenShareReported);
+  helper_->UpdateConfidentiality(web_contents, screen_share_reported_);
   helper_->CheckRunningScreenShares();
   ASSERT_EQ(events_.size(), 1u);
 
@@ -2194,7 +2200,7 @@ IN_PROC_BROWSER_TEST_P(ScreenShareNavigateWebContentsTest, Reporting) {
   // Navigate to the previous reported content. Should not emit any reporting
   // event.
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), reported_url));
-  helper_->UpdateConfidentiality(web_contents, kScreenShareReported);
+  helper_->UpdateConfidentiality(web_contents, screen_share_reported_);
   helper_->CheckRunningScreenShares();
   EXPECT_EQ(events_.size(), prev_events_size);
   WaitForScreenShareResume();

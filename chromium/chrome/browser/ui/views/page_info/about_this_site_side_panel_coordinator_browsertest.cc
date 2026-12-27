@@ -5,12 +5,14 @@
 #include "base/strings/escape.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/page_info/about_this_site_side_panel.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/page_info/web_view_side_panel_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
@@ -69,7 +71,7 @@ class AboutThisSiteSidePanelCoordinatorBrowserTest
   }
 
   content::WebContents* web_contents() {
-    return browser()->tab_strip_model()->GetActiveWebContents();
+    return browser()->GetTabStripModel()->GetActiveWebContents();
   }
 
   SidePanelEntry* GetAboutThisSiteEntryForActiveTab() {
@@ -78,7 +80,7 @@ class AboutThisSiteSidePanelCoordinatorBrowserTest
   }
 
   bool IsAboutThisSiteSidePanelShowing() {
-    return browser()->GetFeatures().side_panel_ui()->IsSidePanelEntryShowing(
+    return SidePanelUI::From(browser())->IsSidePanelEntryShowing(
         SidePanelEntryKey(SidePanelEntryId::kAboutThisSite));
   }
 
@@ -263,10 +265,11 @@ IN_PROC_BROWSER_TEST_F(AboutThisSiteSidePanelCoordinatorBrowserTest,
   EXPECT_TRUE(IsAboutThisSiteSidePanelShowing());
 
   // Close side panel.
-  browser()->GetFeatures().side_panel_ui()->Close();
+  SidePanelUI::From(browser())->Close();
   ASSERT_TRUE(base::test::RunUntil([&]() {
-    return browser()->GetBrowserView().side_panel()->state() ==
-           SidePanel::State::kClosed;
+    return BrowserView::GetBrowserViewForBrowser(browser())
+               ->side_panel()
+               ->state() == SidePanel::State::kClosed;
   }));
   EXPECT_FALSE(IsAboutThisSiteSidePanelShowing());
 
@@ -319,8 +322,8 @@ IN_PROC_BROWSER_TEST_F(AboutThisSiteSidePanelCoordinatorBrowserTest,
   EXPECT_EQ(dialog_manager->delegate(), side_panel_view);
 
   // Verify safe teardown when the live side panel view hierarchy is closed.
-  browser()->GetFeatures().side_panel_ui()->DisableAnimationsForTesting();
-  browser()->GetFeatures().side_panel_ui()->Close();
+  SidePanelUI::From(browser())->DisableAnimationsForTesting();
+  SidePanelUI::From(browser())->Close();
   EXPECT_FALSE(IsAboutThisSiteSidePanelShowing());
 }
 

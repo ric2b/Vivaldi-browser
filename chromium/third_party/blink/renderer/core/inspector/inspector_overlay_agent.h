@@ -119,7 +119,7 @@ class CORE_EXPORT InspectTool : public GarbageCollected<InspectTool> {
   virtual void Trace(Visitor* visitor) const;
   virtual bool HideOnHideHighlight();
   virtual bool HideOnMouseMove();
-  virtual void OnAgentDisable() {}
+  virtual void Dispose() {}
 
  protected:
   Member<InspectorOverlayAgent> overlay_;
@@ -193,6 +193,8 @@ class CORE_EXPORT InspectorOverlayAgent final
   static std::unique_ptr<InspectorContainerQueryContainerHighlightConfig>
   ToContainerQueryContainerHighlightConfig(
       protocol::Overlay::ContainerQueryContainerHighlightConfig*);
+  static std::unique_ptr<InspectorImcbHighlightConfig> ToImcbHighlightConfig(
+      protocol::Overlay::ImcbHighlightConfig*);
   static std::unique_ptr<InspectorFlexItemHighlightConfig>
   ToFlexItemHighlightConfig(protocol::Overlay::FlexItemHighlightConfig*);
   static std::unique_ptr<InspectorIsolationModeHighlightConfig>

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -168,7 +169,7 @@ IPEndpoint UdpSocketPosix::GetLocalEndpoint() const {
 }
 
 void UdpSocketPosix::Bind() {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
   if (is_closed()) {
     OnError(Error::Code::kSocketClosedFailure);
     return;
@@ -221,7 +222,7 @@ void UdpSocketPosix::Bind() {
 
 void UdpSocketPosix::SetMulticastOutboundInterface(
     NetworkInterfaceIndex ifindex) {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
   if (is_closed()) {
     OnError(Error::Code::kSocketClosedFailure);
     return;
@@ -258,7 +259,7 @@ void UdpSocketPosix::SetMulticastOutboundInterface(
 
 void UdpSocketPosix::JoinMulticastGroup(const IPAddress& address,
                                         NetworkInterfaceIndex ifindex) {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
   if (is_closed()) {
     OnError(Error::Code::kSocketClosedFailure);
     return;
@@ -479,9 +480,9 @@ void UdpSocketPosix::ReceiveMessage() {
   // calling into all the other methods.
 
   if (is_closed()) {
-    task_runner_.PostTask([weak_this = weak_factory_.GetWeakPtr()] {
+    task_runner_->PostTask([weak_this = weak_factory_.GetWeakPtr()] {
       if (auto* self = weak_this.get()) {
-        if (auto* client = self->client_) {
+        if (auto* client = self->client_.get()) {
           client->OnRead(self, Error::Code::kSocketClosedFailure);
         }
       }
@@ -505,10 +506,10 @@ void UdpSocketPosix::ReceiveMessage() {
     }
   }
 
-  task_runner_.PostTask([weak_this = weak_factory_.GetWeakPtr(),
-                         result = std::move(read_result)]() mutable {
+  task_runner_->PostTask([weak_this = weak_factory_.GetWeakPtr(),
+                          result = std::move(read_result)]() mutable {
     if (auto* self = weak_this.get()) {
-      if (auto* client = self->client_) {
+      if (auto* client = self->client_.get()) {
         client->OnRead(self, std::move(result));
       }
     }
@@ -516,7 +517,7 @@ void UdpSocketPosix::ReceiveMessage() {
 }
 
 void UdpSocketPosix::SendMessage(ByteView data, const IPEndpoint& dest) {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
   if (is_closed()) {
     if (client_) {
       client_->OnSendError(this, Error::Code::kSocketClosedFailure);
@@ -576,7 +577,7 @@ void UdpSocketPosix::SendMessage(ByteView data, const IPEndpoint& dest) {
 }
 
 void UdpSocketPosix::SetDscp(UdpSocket::DscpMode mode) {
-  OSP_CHECK(task_runner_.IsRunningOnTaskRunner());
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
   if (is_closed()) {
     OnError(Error::Code::kSocketClosedFailure);
     return;
@@ -606,6 +607,43 @@ void UdpSocketPosix::SetDscp(UdpSocket::DscpMode mode) {
 
   OSP_DVLOG << __func__ << ": successfully set DSCP to "
             << static_cast<int>(mode);
+}
+
+void UdpSocketPosix::SetReceiveBufferSize(size_t size) {
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
+  if (is_closed()) {
+    OnError(Error::Code::kSocketClosedFailure);
+    return;
+  }
+  if (size > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    OSP_LOG_WARN << "Requested SO_RCVBUF size exceeds int max: " << size;
+    return;
+  }
+  // UDP is connectionless and allows setting SO_RCVBUF / SO_SNDBUF at any time
+  // after socket creation.  Changes take effect immediately for subsequent
+  // datagrams.
+  const int int_size = static_cast<int>(size);
+  if (setsockopt(handle_.fd, SOL_SOCKET, SO_RCVBUF, &int_size,
+                 sizeof(int_size)) == -1) {
+    OSP_LOG_WARN << "Failed to set SO_RCVBUF to " << size;
+  }
+}
+
+void UdpSocketPosix::SetSendBufferSize(size_t size) {
+  OSP_CHECK(task_runner_->IsRunningOnTaskRunner());
+  if (is_closed()) {
+    OnError(Error::Code::kSocketClosedFailure);
+    return;
+  }
+  if (size > static_cast<size_t>(std::numeric_limits<int>::max())) {
+    OSP_LOG_WARN << "Requested SO_SNDBUF size exceeds int max: " << size;
+    return;
+  }
+  const int int_size = static_cast<int>(size);
+  if (setsockopt(handle_.fd, SOL_SOCKET, SO_SNDBUF, &int_size,
+                 sizeof(int_size)) == -1) {
+    OSP_LOG_WARN << "Failed to set SO_SNDBUF to " << size;
+  }
 }
 
 void UdpSocketPosix::OnError(Error::Code error_code) {

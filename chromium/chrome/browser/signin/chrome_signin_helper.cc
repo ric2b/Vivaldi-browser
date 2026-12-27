@@ -14,7 +14,6 @@
 #include "base/strings/string_util.h"
 #include "base/supports_user_data.h"
 #include "build/build_config.h"
-#include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/account_consistency_mode_manager.h"
 #include "chrome/browser/signin/account_reconcilor_factory.h"
@@ -40,6 +39,8 @@
 #include "google_apis/gaia/gaia_auth_util.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "net/http/http_response_headers.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 
 #if BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/android/tab_android.h"
@@ -375,9 +376,9 @@ void ProcessMirrorHeader(
 
   if (service_type == signin::GAIA_SERVICE_TYPE_INCOGNITO) {
     web_contents->OpenURL(
-        content::OpenURLParams(continue_url, content::Referrer(),
-                               WindowOpenDisposition::OFF_THE_RECORD,
-                               ui::PAGE_TRANSITION_AUTO_TOPLEVEL, false),
+        content::OpenURLParams::CreateBrowserInitiated(
+            continue_url, WindowOpenDisposition::OFF_THE_RECORD,
+            ui::PAGE_TRANSITION_AUTO_TOPLEVEL),
         /*navigation_handle_callback=*/{});
     return;
   }
@@ -648,8 +649,7 @@ void FixAccountConsistencyRequestHeader(
   // Google Drive.
   int profile_mode_mask = PROFILE_MODE_DEFAULT;
   if (incognito_availability ==
-          static_cast<int>(policy::IncognitoModeAvailability::kDisabled) ||
-      IncognitoModePrefs::ArePlatformParentalControlsEnabled()) {
+      static_cast<int>(policy::IncognitoModeAvailability::kDisabled)) {
     profile_mode_mask |= PROFILE_MODE_INCOGNITO_DISABLED;
   }
 

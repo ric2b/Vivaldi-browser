@@ -83,7 +83,6 @@ class ExecutionContext;
 class ImageData;
 class ImageDataSettings;
 class MemoryManagedPaintCanvas;
-class MemoryManagedPaintRecorder;
 class Path2D;
 class SVGResource;
 class Canvas2DResourceProvider;
@@ -163,6 +162,7 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   void SetOriginTainted() final;
   void DisableAcceleration() override;
   bool ShouldDisableAccelerationBecauseOfReadback() const override;
+  void RecordingCleared() override;
 
   // CanvasHibernationHandler::Delegate implementation
   Canvas2DResourceProvider* GetSharedImageProvider() const override;
@@ -206,10 +206,6 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   Color GetCurrentColor() const final;
 
   MemoryManagedPaintCanvas* GetOrCreatePaintCanvas() final;
-  using BaseRenderingContext2D::GetPaintCanvas;  // Pull the non-const overload.
-  const MemoryManagedPaintCanvas* GetPaintCanvas() const final;
-  const MemoryManagedPaintRecorder* Recorder() const override;
-  MemoryManagedPaintRecorder* Recorder();
 
   void WillDraw(const gfx::Rect& dirty_rect,
                 CanvasPerformanceMonitor::DrawType) final;
@@ -218,7 +214,6 @@ class MODULES_EXPORT CanvasRenderingContext2D final
 
   sk_sp<PaintFilter> StateGetFilter() final;
 
-  void PreFinalizeFrame() override;
   void FinalizeFrame(FlushReason) override;
 
   CanvasRenderingContextHost* GetCanvasRenderingContextHost() const override;
@@ -231,6 +226,12 @@ class MODULES_EXPORT CanvasRenderingContext2D final
 
   std::optional<cc::PaintRecord> FlushCanvas(FlushReason) override;
 
+ protected:
+  void DidFlushRecording(const cc::PaintRecord& recording,
+                         bool clear_frame,
+                         FlushReason reason) override;
+
+ public:
   void Trace(Visitor*) const override;
 
   ImageData* getImageDataInternal(int sx,
@@ -315,8 +316,6 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   // This method should be called only when both providers are null.
   void RecreateResourceProvider();
 
-  void FlushIfRecordingLimitExceeded();
-
   void WakeUpFromHibernation();
 
   FilterOperations filter_operations_;
@@ -335,6 +334,9 @@ class MODULES_EXPORT CanvasRenderingContext2D final
   // For privacy reasons we need to delay contextLost events until the page is
   // visible. In order to do this we will hold on to a bool here
   bool needs_context_lost_event_ = false;
+
+ private:
+  std::optional<cc::PaintRecord> last_recording_;
 };
 
 }  // namespace blink

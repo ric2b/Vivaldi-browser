@@ -16,7 +16,7 @@ void IOSurfaceCaptureDeviceBase::AllocateAndStart(
     const media::VideoCaptureParams& params,
     std::unique_ptr<Client> client) {
   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
-  DCHECK(client && !client_);
+  CHECK(client && !client_, base::NotFatalUntil::M160);
   client_ = std::move(client);
   capture_params_ = params;
 
@@ -109,6 +109,15 @@ void IOSurfaceCaptureDeviceBase::ComputeFrameSizeAndDestRect(
     // frame.
     dest_rect_in_frame = gfx::RectF(gfx::SizeF(frame_size));
   }
+}
+
+}  // namespace content
+
+namespace content {
+void IOSurfaceCaptureDeviceBase::InvalidateBuffers() {
+  DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+  CHECK(client_);
+  client_->InvalidateBuffers();
 }
 
 }  // namespace content

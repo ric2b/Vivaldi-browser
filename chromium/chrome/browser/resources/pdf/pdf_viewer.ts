@@ -83,6 +83,9 @@ import type {DocumentDimensionsMessageData} from './pdf_viewer_utils.js';
 import {getSaveToDriveManageStorageUrl, getSaveToDriveOpenInDriveUrl} from './pdf_viewer_utils.js';
 // </if> enable_pdf_save_to_drive
 import {hasCtrlModifier, hasCtrlModifierOnly, shouldIgnoreKeyEvents, verifyPdfHeader} from './pdf_viewer_utils.js';
+// <if expr="enable_pdf_ink2">
+import {getTextStyleForShortcut} from './pdf_viewer_utils.js';
+// </if>
 // <if expr="enable_pdf_save_to_drive">
 import {recordSaveToDriveBubbleActionMetrics, recordSaveToDriveBubbleRetryMetrics, recordSaveToDriveMetrics, recordShowSaveToDriveBubbleMetrics} from './save_to_drive_metrics.js';
 // </if> enable_pdf_save_to_drive
@@ -148,6 +151,15 @@ function hasFixedCtrlModifierOnly(e: KeyboardEvent): boolean {
   return e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey;
 }
 
+// Like hasCtrlModifierOnly(), but allow the shift modifier.
+function hasCtrlModifierMaybeWithShift(e: KeyboardEvent): boolean {
+  let metaModifier = e.metaKey;
+  // <if expr="is_macosx">
+  metaModifier = e.ctrlKey;
+  // </if>
+  return hasCtrlModifier(e) && !e.altKey && !metaModifier;
+}
+
 const LOCAL_STORAGE_SIDENAV_COLLAPSED_KEY: string = 'sidenavCollapsed';
 
 /**
@@ -156,7 +168,7 @@ const LOCAL_STORAGE_SIDENAV_COLLAPSED_KEY: string = 'sidenavCollapsed';
 // LINT.IfChange(PdfBackgroundColor)
 const BACKGROUND_COLOR: number = 0xff282828;
 // clang-format off
-// LINT.ThenChange(//chrome/browser/resources/pdf/pdf_embedder.css:PdfBackgroundColor, //components/pdf/common/pdf_util.cc:PdfBackgroundColor)
+// LINT.ThenChange(//components/pdf/common/pdf_util.cc:PdfBackgroundColor)
 // clang-format on
 
 // <if expr="enable_pdf_ink2 or enable_pdf_save_to_drive">
@@ -546,6 +558,17 @@ export class PdfViewerElement extends PdfViewerBaseElement {
       return;
     }
 
+    // <if expr="enable_pdf_ink2">
+    if (this.isInTextAnnotationMode_()) {
+      const textStyle = getTextStyleForShortcut(e);
+      if (textStyle !== null) {
+        e.preventDefault();
+        Ink2Manager.getInstance().toggleTextStyle(textStyle);
+        return;
+      }
+    }
+    // </if>
+
     switch (e.key) {
       case 'a':
         // Take over Ctrl+A (but not other combinations like Ctrl-Shift-A).
@@ -563,6 +586,12 @@ export class PdfViewerElement extends PdfViewerBaseElement {
           this.maybeCreateTextAnnotation_();
         }
         return;
+      case 'v':
+        if ((e as ExtendedKeyEvent).fromPlugin && hasCtrlModifierOnly(e) &&
+            this.isInTextAnnotationMode_()) {
+          this.maybePasteTextAnnotation_();
+        }
+        return;
       // </if>
       default:
         break;
@@ -571,6 +600,21 @@ export class PdfViewerElement extends PdfViewerBaseElement {
     // Handle toolbar related key events.
     this.handleToolbarKeyEvent_(e);
   }
+
+  // <if expr="enable_pdf_ink2">
+  private maybePasteTextAnnotation_() {
+    // Ignore paste if focus is actively on some other element like
+    // a side panel/nav or toolbar.
+    const focused = this.shadowRoot.activeElement;
+    if (!!focused && !this.$.scroller.contains(focused)) {
+      return;
+    }
+
+    const annotations = this.shadowRoot.querySelector('ink-text-annotations');
+    assert(annotations);
+    annotations.pasteAnnotation();
+  }
+  // </if>
 
   /**
    * Helper for handleKeyEvent dealing with events that control toolbars.
@@ -601,23 +645,18 @@ export class PdfViewerElement extends PdfViewerBaseElement {
         return;
       // <if expr="enable_pdf_ink2">
       case 'z':
-        // <if expr="is_macosx">
-        if (e.metaKey && !e.ctrlKey && !e.altKey) {
+      case 'Z':
+        if (hasCtrlModifierMaybeWithShift(e)) {
           if (e.shiftKey) {
             this.$.toolbar.redo();
           } else {
             this.$.toolbar.undo();
           }
         }
-        // </if>  is_macosx
-        // <if expr="not is_macosx">
-        if (hasCtrlModifierOnly(e)) {
-          this.$.toolbar.undo();
-        }
-        // </if>  not is_macosx
         return;
       // <if expr="not is_macosx">
       case 'y':
+      case 'Y':
         if (hasCtrlModifierOnly(e)) {
           this.$.toolbar.redo();
         }
@@ -630,12 +669,14 @@ export class PdfViewerElement extends PdfViewerBaseElement {
   }
 
   // <if expr="enable_pdf_ink2">
-  private maybeCreateTextAnnotation_(location?: Point): Promise<void> {
-    if (this.textboxState_ !== TextBoxState.INACTIVE) {
-      return this.maybeCommitActiveTextbox_();
+  private async maybeCreateTextAnnotation_(location?: Point): Promise<void> {
+    const hasActive = this.isTextboxActive_();
+    if (hasActive) {
+      await this.maybeCommitActiveTextbox_();
     }
-    Ink2Manager.getInstance().initializeTextAnnotation(location);
-    return Promise.resolve();
+
+    Ink2Manager.getInstance().initializeTextAnnotation(
+        location, /*onlyExisting=*/ hasActive);
   }
 
   private recordEnterExitAnnotationModeMetrics_(
@@ -673,10 +714,14 @@ export class PdfViewerElement extends PdfViewerBaseElement {
 
   // <if expr="enable_pdf_ink2">
   // Handles the annotation mode being updated from the toolbar buttons.
-  protected async onAnnotationModeUpdated_(e: CustomEvent<AnnotationMode>) {
+  protected onAnnotationModeUpdated_(e: CustomEvent<AnnotationMode>) {
+    this.setAnnotationMode_(e.detail);
+  }
+
+  private async setAnnotationMode_(newAnnotationMode: AnnotationMode):
+      Promise<void> {
     assert(this.pdfInk2Enabled_);
 
-    const newAnnotationMode = e.detail;
     if (newAnnotationMode === this.annotationMode_) {
       return;
     }
@@ -712,23 +757,28 @@ export class PdfViewerElement extends PdfViewerBaseElement {
   }
 
   private async enterPresentationMode_(): Promise<void> {
-    // <if expr="enable_pdf_ink2">
-    // Exit annotation mode if it was enabled.
-    if (this.pdfInk2Enabled_ && this.annotationMode_ !== AnnotationMode.OFF) {
-      this.restoreAnnotationMode_ = this.annotationMode_;
-      this.$.toolbar.setAnnotationMode(AnnotationMode.OFF);
-    }
-    assert(this.annotationMode_ === AnnotationMode.OFF);
-    // </if>
-
     const scroller = this.$.scroller;
 
     this.viewport.saveZoomState();
 
-    await Promise.all([
+    // Initiate `requestFullscreen()` synchronously to capture the user gesture
+    // before any asynchronous operations (such as committing text annotations
+    // when exiting text annotation mode).
+    const fullscreenPromise = Promise.all([
       eventToPromise('fullscreenchange', scroller),
       scroller.requestFullscreen(),
     ]);
+
+    // <if expr="enable_pdf_ink2">
+    // Exit annotation mode if it was enabled.
+    if (this.pdfInk2Enabled_ && this.annotationMode_ !== AnnotationMode.OFF) {
+      this.restoreAnnotationMode_ = this.annotationMode_;
+      await this.setAnnotationMode_(AnnotationMode.OFF);
+    }
+    assert(this.annotationMode_ === AnnotationMode.OFF);
+    // </if>
+
+    await fullscreenPromise;
 
     this.forceFit(FittingType.FIT_TO_HEIGHT);
 
@@ -754,17 +804,18 @@ export class PdfViewerElement extends PdfViewerBaseElement {
 
     // Set zoom back to original zoom before presentation mode.
     this.viewport.restoreZoomState();
+  }
 
-    // <if expr="enable_pdf_ink2">
-    // Enter annotation mode again if it was enabled before entering
-    // Presentation mode.
+  // <if expr="enable_pdf_ink2">
+  private async maybeRestoreAnnotationMode_(): Promise<void> {
+    // Restore annotation mode if it was previously enabled.
     if (this.restoreAnnotationMode_ !== AnnotationMode.OFF) {
-      this.$.toolbar.setAnnotationMode(this.restoreAnnotationMode_);
+      await this.setAnnotationMode_(this.restoreAnnotationMode_);
       assert(this.annotationMode_ !== AnnotationMode.OFF);
       this.restoreAnnotationMode_ = AnnotationMode.OFF;
     }
-    // </if>
   }
+  // </if> enable_pdf_ink2
 
   private focusPlugin_() {
     // Focus the embed in this frame, so the browser routes keyboard events to
@@ -783,6 +834,9 @@ export class PdfViewerElement extends PdfViewerBaseElement {
     await eventToPromise('fullscreenchange', this.$.scroller);
 
     this.exitPresentationMode_();
+    // <if expr="enable_pdf_ink2">
+    await this.maybeRestoreAnnotationMode_();
+    // </if>
   }
 
   protected onPropertiesClick_() {
@@ -1197,6 +1251,7 @@ export class PdfViewerElement extends PdfViewerBaseElement {
     // Show the password dialog if it is not already shown. Otherwise, respond
     // to an incorrect password.
     if (!this.showPasswordDialog_) {
+      this.hadPassword_ = true;
       this.showPasswordDialog_ = true;
       this.sendScriptingMessage({type: 'passwordPrompted'});
     } else {
@@ -1903,13 +1958,13 @@ export class PdfViewerElement extends PdfViewerBaseElement {
     record(UserAction.SAVE);
     switch (requestType) {
       case SaveRequestType.ANNOTATION:
-        record(UserAction.SAVE_WITH_ANNOTATION);
         // <if expr="enable_pdf_ink2">
-        if (this.pdfInk2Enabled_) {
-          record(UserAction.SAVE_WITH_INK2_ANNOTATION);
-        }
-        // </if>
+        record(UserAction.SAVE_WITH_INK2_ANNOTATION);
         break;
+        // </if>
+        // <if expr="not enable_pdf_ink2">
+        assertNotReached();
+        // </if>
       case SaveRequestType.ORIGINAL:
         record(
             this.hasCommittedEdits_() ? UserAction.SAVE_ORIGINAL :

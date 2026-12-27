@@ -8,16 +8,21 @@ import './location_bar.js';
 import './split_tabs_button.js';
 import './home_button.js';
 import './battery_saver_button.js';
+import './performance_intervention_button.js';
 import './pinned_toolbar_actions.js';
 import './extensions.js';
 import './app_menu_button.js';
+import './glic_button.js';
 import './avatar_button.js';
+import './media_button.js';
+import './overflow_button.js';
 import '/shared/icon_table.js';
 import '/shared/icon_from_table.js';
 import './icons.js';
 
 import {assert} from '//resources/js/assert.js';
 import {loadTimeData} from '//resources/js/load_time_data.js';
+import {MetricsReporterImpl} from '//resources/js/metrics_reporter/metrics_reporter.js';
 import {TrackedElementManager} from '//resources/js/tracked_element/tracked_element_manager.js';
 import {CrLitElement, nothing} from '//resources/lit/v3_0/lit.rollup.js';
 import type {PropertyValues} from '//resources/lit/v3_0/lit.rollup.js';
@@ -27,14 +32,17 @@ import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/h
 
 import {getCss} from './app.css.js';
 import {getHtml} from './app.html.js';
-import {BrowserProxyImpl, EventDispositionFlag, INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE} from './browser_proxy.js';
-import type {BrowserProxy, IconUpdate, NavigationControlsState, NavigationControlsStateListenerHandle} from './browser_proxy.js';
+import {BrowserProxyImpl, EventDispositionFlag, INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE, INVALID_SHOW_SPLIT_TABS_CONTEXT_MENU_HANDLE} from './browser_proxy.js';
+import type {BrowserProxy, FocusRequestHandle, FocusRequestListener, IconUpdate, NavigationControlsState, NavigationControlsStateListener, NavigationControlsStateListenerHandle, ShowSplitTabsContextMenuHandle, ShowSplitTabsContextMenuListener} from './browser_proxy.js';
+import type {OverflowButtonElement} from './overflow_button.js';
+import type {ResponsiveControl} from './responsive_control.js';
 import {setHasHelpBubble} from './toolbar_button.js';
 
 // clang-format off
 // Helper so tests can find what they needed when optimization is on.
 // Exporting from this file, the rollup file, ensures that we test the
 // same code that we ship in optimized builds.
+import type {BrowserControlsServiceInterface} from '/shared/browser_controls_api.mojom-webui.js';
 import type {IconFromTableElement} from '/shared/icon_from_table.js';
 import {
   AppMenuIconType,
@@ -44,23 +52,30 @@ import {
   ContextMenuType,
   FocusRequestTarget,
   LhsChipIdentifier,
+  SecurityChipRole,
   OmniboxTextColor,
+  PageActionAnimationStyle,
   PageActionId,
   PageActionTrigger,
   PermissionAction,
   PermissionChipTheme,
   PermissionPromptStyle,
+  PinnedToolbarAction,
   SplitTabActiveLocation,
 } from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import {IconType} from '/shared/icon_handle.mojom-webui.js';
-import type {OmniboxAction, LocationBarState, PageActionState, PermissionChipState, PermissionDashboardState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
+import type {GlicButtonState, OmniboxAction, LocationBarState, PageActionState, PermissionChipState, PermissionDashboardState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
+import type {AdjustOmniboxTextForCopyResult, InitialState, OverflowMenuItem, ToolbarUIServiceInterface} from '/shared/toolbar_ui_api.mojom-webui.js';
 import {PermissionChipElement} from '/shared/permission_chip.js';
 import type {PermissionDashboardElement} from '/shared/permission_dashboard.js';
 
 import {INVALID_FOCUS_REQUEST_HANDLE} from './browser_proxy.js';
 import {AppMenuButtonElement} from './app_menu_button.js';
+import {BatterySaverButtonElement} from './battery_saver_button.js';
+import {GlicButtonElement} from './glic_button.js';
 import {ContentSettingIconElement} from './content_setting_icon.js';
 import {ContentSettingsIconsElement} from './content_settings_icons.js';
+import type {ExtensionsElement} from './extensions.js';
 import {LocationBarElement} from './location_bar.js';
 import {LocationIconElement} from './location_icon.js';
 import {PageActionIconElement} from './page_action_icon.js';
@@ -70,18 +85,32 @@ import type {PinnedToolbarActionsElement} from './pinned_toolbar_actions.js';
 import {PointerProxyImpl} from './pointer_proxy.js';
 import type {PointerProxy} from './pointer_proxy.js';
 import {ReadonlyOmniboxElement} from './readonly_omnibox.js';
-import {getClickSourceType, getContextMenuSourceType, PressHandler} from './toolbar_button.js';
-import {ToolbarChipButtonElement} from './toolbar_chip_button.js';
-import {CrLazyIconset} from './cr_lazy_iconset.js';
 
+import {AnimationTracker} from '/shared/animation_tracker.js';
+
+import {ToolbarActionContainerMixin} from './toolbar_action_container_mixin.js';
+import type {KeyedActionState, ToolbarActionContainerMixinInterface} from './toolbar_action_container_mixin.js';
+import {ToolbarActionMixin} from './toolbar_action_mixin.js';
+import type {ToolbarActionMixinInterface} from './toolbar_action_mixin.js';
+import {OverflowableToolbarActionContainerMixin} from './overflowable_toolbar_action_container_mixin.js';
+import type {OverflowableToolbarActionContainer} from './overflowable_toolbar_action_container_mixin.js';
+import {OverflowableToolbarActionMixin} from './overflowable_toolbar_action_mixin.js';
+import type {OverflowableToolbarActionElement, OverflowableToolbarActionMixinInterface} from './overflowable_toolbar_action_mixin.js';
+import {getClickSourceType, getContextMenuSourceType, PressHandler, shouldSkipNextClick} from './toolbar_button.js';
+import {ToolbarChipButtonElement} from './toolbar_chip_button.js';
+
+import {CrLazyIconset} from '/shared/cr_lazy_iconset.js';
 import {IconsetMap} from '//resources/cr_elements/cr_icon/iconset_map.js';
 import {getTrustedHTML} from '//resources/js/static_types.js';
 
 // TODO(crbug.com/535392412): do not export these from app.ts, find a better place for them instead.
 export {
+  AnimationTracker,
   AppMenuButtonElement,
   AppMenuIconType,
   AppMenuSeverity,
+  AvatarToolbarButtonState,
+  BatterySaverButtonElement,
   BrowserProxyImpl,
   ContextMenuType,
   ContentSettingIconElement,
@@ -90,6 +119,7 @@ export {
   CrLazyIconset,
   EventDispositionFlag,
   FocusRequestTarget,
+  GlicButtonElement,
   getClickSourceType,
   getContextMenuSourceType,
   getTrustedHTML,
@@ -101,10 +131,12 @@ export {
   IconsetMap,
   INVALID_FOCUS_REQUEST_HANDLE,
   INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE,
+  INVALID_SHOW_SPLIT_TABS_CONTEXT_MENU_HANDLE,
   LhsChipIdentifier,
   LocationBarElement,
   LocationIconElement,
   OmniboxTextColor,
+  PageActionAnimationStyle,
   PageActionIconElement,
   PageActionIconsElement,
   PageActionId,
@@ -113,17 +145,38 @@ export {
   PermissionChipElement,
   PermissionChipTheme,
   PermissionPromptStyle,
+  PinnedToolbarAction,
   PointerProxyImpl,
   PressHandler,
   ReadonlyOmniboxElement,
   resetInitialStateForTesting,
+  OverflowableToolbarActionContainerMixin,
+  OverflowableToolbarActionMixin,
+  SecurityChipRole,
+  shouldSkipNextClick,
+  ToolbarActionContainerMixin,
+  ToolbarActionMixin,
   ToolbarChipButtonElement,
   TrackedElementManager,
 };
 export type {
+  AdjustOmniboxTextForCopyResult,
+  BrowserControlsServiceInterface,
+  BrowserProxy,
+  ExtensionsElement,
+  FocusRequestHandle,
+  FocusRequestListener,
+  GlicButtonState,
   IconFromTableElement,
+  InitialState,
+  KeyedActionState,
   LocationBarState,
+  NavigationControlsStateListener,
+  NavigationControlsStateListenerHandle,
   OmniboxAction,
+  OverflowableToolbarActionContainer,
+  OverflowableToolbarActionElement,
+  OverflowableToolbarActionMixinInterface,
   PageActionState,
   PermissionChipState,
   PermissionDashboardElement,
@@ -131,9 +184,21 @@ export type {
   PinnedToolbarActionElement,
   PinnedToolbarActionsElement,
   PointerProxy,
+  ShowSplitTabsContextMenuHandle,
+  ShowSplitTabsContextMenuListener,
+  ToolbarActionContainerMixinInterface,
+  ToolbarActionMixinInterface,
   ToolbarFlatStateSchema,
+  ToolbarUIServiceInterface,
 };
+export {SearchboxBrowserProxy} from '//resources/cr_components/searchbox/searchbox_browser_proxy.js';
 // clang-format on
+
+// LINT.IfChange(InitialWebUIRendererMilestones)
+const MARK_JS_RESOURCES_LOADED = 'JsResourcesLoaded';
+const MARK_LOAD_TIME_DATA_READ = 'LoadTimeDataRead';
+const MARK_JS_COMPOSITION_COMPLETE = 'JsCompositionComplete';
+// LINT.ThenChange(//chrome/browser/page_load_metrics/observers/initial_webui_page_load_metrics_observer.cc:InitialWebUIRendererMilestones)
 
 const TRACKED_ELEMENTS: Array<{selector: string, id: string}> = [
   {selector: '#back', id: 'kToolbarBackButtonElementId'},
@@ -142,9 +207,13 @@ const TRACKED_ELEMENTS: Array<{selector: string, id: string}> = [
   {selector: '#split-tabs', id: 'kToolbarSplitTabsToolbarButtonElementId'},
   {selector: '#location-bar', id: 'kLocationBarElementId'},
   {selector: '#home', id: 'kToolbarHomeButtonElementId'},
-  {selector: '#app-menu', id: 'kToolbarAppMenuButtonElementId'},
-  {selector: '#avatar', id: 'kToolbarAvatarButtonElementId'},
+  {selector: '#overflow', id: 'kToolbarOverflowButtonElementId'},
   {selector: '#battery-saver', id: 'kToolbarBatterySaverButtonElementId'},
+  {
+    selector: '#performance-intervention',
+    id: 'kToolbarPerformanceInterventionButtonElementId',
+  },
+  {selector: '#media', id: 'kToolbarMediaButtonElementId'},
 ];
 
 const AppElementBase = HelpBubbleMixinLit(CrLitElement);
@@ -275,10 +344,14 @@ export class ToolbarAppElement extends AppElementBase {
       isBackForwardButtonEnabled_: {type: Boolean},
       isPinnedToolbarActionsEnabled_: {type: Boolean},
       isExtensionsContainerEnabled_: {type: Boolean},
+      isGlicButtonEnabled_: {type: Boolean},
       isAvatarButtonEnabled_: {type: Boolean},
+      isPerformanceInterventionButtonEnabled_: {type: Boolean},
+      isMediaButtonEnabled_: {type: Boolean},
       isInitialized_: {type: Boolean},
       isInitializedSyncForTesting_: {type: Boolean},
       initialSyncBootSuccess_: {type: Boolean},
+      webUIToolbarFullyEnabled_: {type: Boolean},
     };
   }
 
@@ -300,8 +373,14 @@ export class ToolbarAppElement extends AppElementBase {
       loadTimeData.getBoolean('enablePinnedToolbarActions');
   protected accessor isExtensionsContainerEnabled_: boolean =
       loadTimeData.getBoolean('enableExtensionsContainer');
+  protected accessor isGlicButtonEnabled_: boolean =
+    false; // loadTimeData.getBoolean('enableGlicButton');
   protected accessor isAvatarButtonEnabled_: boolean =
       loadTimeData.getBoolean('enableAvatarButton');
+  protected accessor isPerformanceInterventionButtonEnabled_: boolean =
+      loadTimeData.getBoolean('enablePerformanceInterventionButton');
+  protected accessor isMediaButtonEnabled_: boolean =
+      loadTimeData.getBoolean('enableMediaButton');
   /**
    * Tracks whether the element has received its first navigation state
    * update from the browser and completed its initial visual render.
@@ -316,6 +395,10 @@ export class ToolbarAppElement extends AppElementBase {
       hasInitialStateKey(ToolbarStateKey.IS_NAVIGATION_LOADING) &&
       hasInitialStateKey(ToolbarStateKey.BACK_BUTTON_ENABLED) &&
       hasInitialStateKey(ToolbarStateKey.FORWARD_BUTTON_ENABLED);
+  private omniboxResizingPrioritizationEnabled_: boolean =
+      loadTimeData.getBoolean('omniboxResizingPrioritizationEnabled');
+  protected accessor webUIToolbarFullyEnabled_: boolean =
+      loadTimeData.getBoolean('webUIToolbarFullyEnabled');
   protected accessor navigationControlsState_: NavigationControlsState = {
     reloadControlState: {
       // While this will be overwritten anyways, this matches the default value
@@ -333,6 +416,7 @@ export class ToolbarAppElement extends AppElementBase {
       location: SplitTabActiveLocation.kStart,
       shouldBeShown: false,
       isContextMenuVisible: false,
+      menuOpenToken: 0,
     },
     backForwardControlState: {
       backButtonState: {
@@ -345,12 +429,16 @@ export class ToolbarAppElement extends AppElementBase {
         shouldBeShown: true,
         isContextMenuVisible: false,
       },
-      backButtonLeadingMargin: 0,
+      windowIsMaximizedOrFullscreen: false,
     },
     homeControlState: {
       shouldBeShown:
           getTypedBoolean(ToolbarStateKey.HOME_BUTTON_SHOULD_BE_SHOWN),
       isContextMenuVisible: false,
+    },
+    performanceInterventionControlState: {
+      shouldBeShown: false,
+      isActive: true,
     },
     appMenuControlState: {
       iconType: AppMenuIconType.kNone,
@@ -359,11 +447,14 @@ export class ToolbarAppElement extends AppElementBase {
       accessibilityText: '',
       tooltip: '',
       isContextMenuVisible: false,
-      trailingMargin: 0,
+      windowIsMaximizedOrFullscreen: false,
     },
 
-    batterySaverButtonVisible:
-        getTypedBoolean(ToolbarStateKey.BATTERY_SAVER_BUTTON_VISIBLE),
+    batterySaverControlState: {
+      shouldBeShown:
+          getTypedBoolean(ToolbarStateKey.BATTERY_SAVER_BUTTON_VISIBLE),
+      preventOverflow: false,
+    },
     locationBarState: {
       omniboxViewState: {
         browserVersion: 0,
@@ -373,6 +464,7 @@ export class ToolbarAppElement extends AppElementBase {
         placeholder: null,
         inlineAutocompletion: '',
         additionalText: '',
+        a11yFriendlySuggestionText: '',
         selection: null,
         textIsUrl: false,
         userInputInProgress: false,
@@ -380,6 +472,8 @@ export class ToolbarAppElement extends AppElementBase {
       locationBarFlags: {
         userInputInProgress: false,
         popupOpen: false,
+        forceAimButtonFocusRing: false,
+        isVirtualKeyboardVisible: false,
       },
       selectedKeyword: null,
       contentSettingImageStates: [],
@@ -388,13 +482,16 @@ export class ToolbarAppElement extends AppElementBase {
           icon: {handleId: 0n},
           securityLevel: 0,
           text: '',
+          tooltip: '',
           accessibilityState: {
+            role: SecurityChipRole.kButton,
             label: '',
             description: '',
           },
           isClickable: false,
           isTextDangerous: false,
           isVisible: true,
+          isContextMenuVisible: false,
         },
         activityIndicators: [],
         permissionDashboard: null,
@@ -411,6 +508,20 @@ export class ToolbarAppElement extends AppElementBase {
       enabled: true,
       hasLinearGradientRing: false,
     },
+    overflowButtonControlState: {
+      isContextMenuVisible: false,
+    },
+    mediaControlState: {
+      enabled: true,
+      shouldBeShown: false,
+      isContextMenuVisible: false,
+    },
+    glicButtonState: {
+      open: false,
+      shouldShow: false,
+      isContextMenuVisible: false,
+      nudgeLabel: null,
+    },
     layoutConstantsVersion:
         getTypedInteger(ToolbarStateKey.LAYOUT_CONSTANTS_VERSION),
     touchUi: getTypedBoolean(ToolbarStateKey.TOUCH_UI),
@@ -424,12 +535,35 @@ export class ToolbarAppElement extends AppElementBase {
           INVALID_NAVIGATION_CONTROLS_STATE_LISTENER_HANDLE;
   private iconTable_: IconTable;
   private isPageInitialized_: boolean = false;
+  private hasReadState_ = false;
+  private hasReceivedNavigationState_ = false;
   private initializeSessionId_: number = 0;
+  private resizeObserver_?: ResizeObserver;
+
+  // Indicates whether there's a pending call to layoutIfNeeded_() on the next
+  // animation frame, so another one will not be queued.
+  private pendingLayoutIfNeeded_: boolean = false;
+  // Indicates whether a layout needs to be done. If set, the next
+  // layoutIfNeeded_() call will always do a layout, unless
+  // layoutResponsiveControls() is called directly in the meantime. Any code
+  // that sets this to true should also schedule a layoutIfNeeded_() call.
+  private pendingLayout_: boolean = false;
+
   private dragOverListener_ = (e: DragEvent) => this.onDragOver_(e);
   private dropListener_ = (e: DragEvent) => this.onDrop_(e);
   private keyDownListener_ = (e: KeyboardEvent) => this.onKeyDown_(e);
+  private windowResizeListener_:
+      () => void = () => this.scheduleLayoutIfNeeded_();
+  private requestLayoutListener_:
+      () => void = () => this.scheduleLayoutResponsiveControls_();
+  private layoutNowListener_:
+      () => void = () => this.layoutResponsiveControls();
 
   private isRtl_: boolean = loadTimeData.getString('textdirection') === 'rtl';
+
+  get browserProxyForTesting(): BrowserProxy {
+    return this.browserProxy_;
+  }
 
   protected readonly initialBootSnapshot_: {
     backButtonEnabled: boolean,
@@ -468,6 +602,7 @@ export class ToolbarAppElement extends AppElementBase {
     this.browserProxy_ = BrowserProxyImpl.getInstance();
     this.iconTable_ = IconTable.getInstance();
     ColorChangeUpdater.forDocument().start();
+    MetricsReporterImpl.getInstance().mark(MARK_JS_RESOURCES_LOADED);
   }
 
   /**
@@ -477,11 +612,32 @@ export class ToolbarAppElement extends AppElementBase {
   override connectedCallback() {
     super.connectedCallback();
 
+    if (this.webUIToolbarFullyEnabled_) {
+      this.setAttribute('webui-toolbar-fully-enabled', '');
+    }
+
     const sessionId = ++this.initializeSessionId_;
+
+    this.setAttribute('role', 'toolbar');
 
     this.addEventListener('dragover', this.dragOverListener_);
     this.addEventListener('drop', this.dropListener_);
     this.addEventListener('keydown', this.keyDownListener_);
+    this.addEventListener('request-layout', this.requestLayoutListener_);
+    this.addEventListener('layout-now', this.layoutNowListener_);
+
+    // This ResizeObserver performs a new layout, if needed, when toolbar-app is
+    // resized. This is too late in the process to avoid a visible re-layout,
+    // but serves to make sure if there's any path where we resize elements but
+    // fail to call one of the other methods that triggers a new layout, we'll
+    // still do a layout.
+    //
+    // Since this method does nothing if window size and the toolbar size match,
+    // this is a fairly low overhead call, if we don't need to do a new layout.
+    this.resizeObserver_ =
+        new ResizeObserver(() => this.scheduleLayoutIfNeeded_());
+    this.resizeObserver_.observe(this);
+    window.addEventListener('resize', this.windowResizeListener_);
 
     // Initial setup of CSS variables
     this.style.setProperty(
@@ -502,18 +658,50 @@ export class ToolbarAppElement extends AppElementBase {
               this.iconTable_.applyUpdates(iconUpdates);
               this.navigationControlsState_ = state;
 
+              if (!this.hasReadState_) {
+                this.hasReadState_ = true;
+                MetricsReporterImpl.getInstance().mark(
+                    MARK_LOAD_TIME_DATA_READ);
+              }
+
+              const isFirstNavigationState = !this.hasReceivedNavigationState_;
+              if (isFirstNavigationState) {
+                this.hasReceivedNavigationState_ = true;
+                this.updateComplete.then(() => {
+                  const avatar =
+                      this.shadowRoot.querySelector<HTMLElement>('#avatar');
+                  if (avatar) {
+                    requestAnimationFrame(() => {
+                      avatar.classList.remove('initial-load');
+                    });
+                  }
+                });
+              }
+
               // Defer notifying the browser that the page is ready until after
               // the first Mojo-populated update has completed its render cycle.
               if (!this.isInitialized_) {
                 this.isInitialized_ = true;
                 this.updateComplete.then(() => {
+                  MetricsReporterImpl.getInstance().mark(
+                      MARK_JS_COMPOSITION_COMPLETE);
                   this.initializePage_(sessionId);
                 });
               }
+
+              // This message may result in microtasks that ultimately end up
+              // resizing the toolbar. Call scheduleLayoutIfNeeded_() to
+              // schedule a check if a new layout is needed to adjust the
+              // toolbar's size to correct for any newly shown/hidden controls
+              // that are not ResponsiveControls. The task will run right before
+              // the next render frame, after all microtasks that might affect
+              // layout have been executed.
+              this.scheduleLayoutIfNeeded_();
             });
 
     if (this.isInitialized_) {
       this.updateComplete.then(() => {
+        MetricsReporterImpl.getInstance().mark(MARK_JS_COMPOSITION_COMPLETE);
         this.initializePage_(sessionId);
       });
     }
@@ -549,7 +737,11 @@ export class ToolbarAppElement extends AppElementBase {
       '#extensions',
       '#pinnedToolbarActions',
       '#battery-saver',
+      '#performance-intervention',
+      '#glic-button',
       '#avatar',
+      '#media',
+      '#overflow',
       '#app-menu',
     ];
     const promises =
@@ -574,6 +766,11 @@ export class ToolbarAppElement extends AppElementBase {
     this.removeEventListener('dragover', this.dragOverListener_);
     this.removeEventListener('drop', this.dropListener_);
     this.removeEventListener('keydown', this.keyDownListener_);
+    this.removeEventListener('request-layout', this.requestLayoutListener_);
+    this.removeEventListener('layout-now', this.layoutNowListener_);
+
+    this.resizeObserver_?.disconnect();
+    window.removeEventListener('resize', this.windowResizeListener_);
 
     this.browserProxy_.removeNavigationStateListener(
         this.navigationStateListenerHandle_);
@@ -581,6 +778,7 @@ export class ToolbarAppElement extends AppElementBase {
     this.isInitialized_ =
         !getTypedBoolean(ToolbarStateKey.INITIAL_WEBUI_SURFACE_SYNC_ENABLED) ||
         hasInitialStateKey(ToolbarStateKey.IS_NAVIGATION_LOADING);
+    this.hasReceivedNavigationState_ = false;
     this.initializeSessionId_++;
 
     if (this.isPageInitialized_) {
@@ -710,6 +908,230 @@ export class ToolbarAppElement extends AppElementBase {
       chrome.histograms.recordTime(
           'InitialWebUI.Toolbar.ParseFinishedToFirstUpdate',
           Math.round(performance.now() - entry.domInteractive));
+    }
+  }
+
+  /**
+   * Schedules a layoutIfNeeded_() on the next animation frame, if one isn't
+   * already scheduled. layoutIfNeeded_() will layout the ResponsiveControls if
+   * getAvailableWidth() is non-zero, meaning the window and toolbar have
+   * different widths so a new layout is needed, or if `pendingLayout_` is
+   * true.
+   *
+   * The scheduled task should be fast if no layout is actually needed.
+   *
+   * Called on window resize, toolbar-app resize, or when something happens that
+   * may result in resizing the toolbar-app. Also used by
+   * scheduleLayoutResponsiveControls_().
+   */
+  private scheduleLayoutIfNeeded_() {
+    if (!this.webUIToolbarFullyEnabled_ || this.pendingLayoutIfNeeded_) {
+      return;
+    }
+    this.pendingLayoutIfNeeded_ = true;
+    requestAnimationFrame(() => this.layoutIfNeeded_());
+  }
+
+  /**
+   * Schedules a layout of responsive controls before the next animation frame.
+   * Multiple calls are aggregated into a single layout, so this should
+   * typically be used rather than calling layoutResponsiveControls() directly.
+   *
+   * This should be called whenever any control's visibility state or size
+   * changes, and a new layout is definitely needed. ResponsiveControls
+   * themselves are responsible for bubbling up `request-layout` events to the
+   * app to trigger layouts when their preferred and/or minimize sizes may have
+   * changed, while non-responsive controls are monitored by watching the size
+   * of the toolbar-app element itself. If two or more non-ResponsiveControls
+   * change in size in such a way that the toolbar's size remains the same, no
+   * resize is triggered, which is fine, since that should have no effect on
+   * which ResponsiveControls should be displayed.
+   */
+  private scheduleLayoutResponsiveControls_() {
+    if (!this.webUIToolbarFullyEnabled_ || this.pendingLayout_) {
+      return;
+    }
+    this.pendingLayout_ = true;
+    this.scheduleLayoutIfNeeded_();
+  }
+
+  private layoutIfNeeded_() {
+    this.pendingLayoutIfNeeded_ = false;
+    if (!this.isConnected) {
+      this.pendingLayout_ = false;
+      return;
+    }
+
+    if (this.pendingLayout_ || this.getAvailableWidth() !== 0) {
+      // Note that this will set `pendingLayout_` to false.
+      this.layoutResponsiveControls();
+    }
+  }
+
+  /**
+   * Returns the amount of available width for the toolbar, in pixels, which is
+   * the difference between the window inner width and the current width of this
+   * element (`window.innerWidth - this.clientWidth`). This is intended to be
+   * used during layout, which attempts to size controls so that there's exactly
+   * 0 available width.
+   *
+   * Note that this value can be negative if the toolbar element's client width
+   * exceeds the window's inner width.
+   */
+  getAvailableWidth(): number {
+    return window.innerWidth - this.clientWidth;
+  }
+
+  /**
+   * Resizes / shows / hides responsive controls based on available space in the
+   * toolbar. Returns true if all controls were successfully laid out; returns
+   * false if `failOnOverflow` is true and any control overflowed.
+   *
+   * If true is returned, all available space on the window should be taken up
+   * by the toolbar and its controls. If false is returned, the method has
+   * exited early, and the toolbar may not be taking up all available space in
+   * the window - the expectation is that this method will be called again,
+   * after making the overflow button visible, without `failOnOverflow` set.
+   */
+  private runLayoutPass(
+      responsiveControls: ResponsiveControl[], locationBar: LocationBarElement,
+      failOnOverflow: boolean): boolean {
+    // Set all responsive elements that should be shown to their minimum width.
+    for (const control of responsiveControls) {
+      // Controls that should not be shown are hidden by other means than
+      // setting `overflow-display-none`, so they can be ignored entirely.
+      if (control.shouldBeShown()) {
+        control.setToMinWidth();
+      }
+    }
+
+    // Try expanding each element to preferred width in order of priority.
+    for (const control of responsiveControls) {
+      if (!control.shouldBeShown()) {
+        continue;
+      }
+
+      control.expandUpToPreferredWidth();
+
+      if (failOnOverflow && control.controlsToAddToOverflowMenu().length > 0) {
+        return false;
+      }
+    }
+
+    // Assign all remaining space to the location bar.
+    if (locationBar.shouldBeShown()) {
+      locationBar.setToMaxAvailableWidth();
+    }
+
+    return true;
+  }
+
+  /**
+   * Returns a prioritized Array of responsive controls that can be resized or
+   * hidden so the toolbar fits in the window. Earlier controls in the Array
+   * have higher priority.
+   *
+   * Controls that can't be hidden on overflow or otherwise change size in
+   * response to the amount of available width are not ResponsiveControls, so
+   * are not returned by this method. e.g., of the navigation buttons on the
+   * left of the toolbar, the back and reload buttons are always shown, and
+   * never moved to the overflow menu, so are not included.
+   */
+  getResponsiveControls(): Array<ResponsiveControl&HTMLElement> {
+    const locationBar =
+        this.shadowRoot.querySelector<LocationBarElement>('#location-bar')!;
+
+    const buttons = [
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#avatar'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
+          '#split-tabs'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#forward'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#home'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
+          '#battery-saver'),
+      this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>('#media'),
+    ];
+
+    const groupedControls =
+        [this.shadowRoot.querySelector<ResponsiveControl&HTMLElement>(
+            '#pinnedToolbarActions')];
+
+    return (this.omniboxResizingPrioritizationEnabled_ ?
+                [locationBar, ...buttons, ...groupedControls] :
+                [...buttons, locationBar, ...groupedControls])
+        .filter((el): el is ResponsiveControl&HTMLElement => el !== null);
+  }
+
+  /**
+   * Returns information on all controls that are currently hidden due to
+   * overflow and should therefore be displayed on the overflow menu.
+   */
+  getOverflowedMenuItems(): OverflowMenuItem[] {
+    const overflowControls: OverflowMenuItem[] = [];
+    for (const control of this.getResponsiveControls()) {
+      overflowControls.push(...control.controlsToAddToOverflowMenu());
+    }
+    return overflowControls;
+  }
+
+  /**
+   * Resizes / shows / hides responsive controls based on available space in the
+   * toolbar.
+   *
+   * This should generally only be called through
+   * `scheduleLayoutResponsiveControls_`, to avoid redundant calls, which can
+   * be fairly heavy weight.
+   *
+   * TODO(crbug.com/491791965): Investigate performance of this method. It does
+   * force a lot of layouts, which may well be a performance issue. There are
+   * ways to improve performance, at potentially significant complexity cost.
+   */
+  private layoutResponsiveControls() {
+    this.pendingLayout_ = false;
+
+    // If `webUIToolbarFullyEnabled_` is false, the C++ FlexLayout class will
+    // handle laying out controls.
+    if (!this.webUIToolbarFullyEnabled_) {
+      return;
+    }
+
+    const responsiveControls = this.getResponsiveControls();
+    const locationBar =
+        this.shadowRoot.querySelector<LocationBarElement>('#location-bar')!;
+    const overflowButton =
+        this.shadowRoot.querySelector<OverflowButtonElement>('#overflow')!;
+
+    // If the overflow button was not shown before, set all controls to their
+    // preferred widths and see if the toolbar then fits in the window. If so,
+    // expand the location bar to take up any remaining width in the window, and
+    // we're done.
+    //
+    // This is an optimization to avoid performing extra layouts in the common
+    // case where all controls fit, since each expandUpToPreferredWidth() call
+    // in runLayoutPass() triggers a layout, which can be expensive.
+    if (overflowButton.hasAttribute('hidden')) {
+      for (const control of responsiveControls) {
+        if (control.shouldBeShown()) {
+          control.setToPreferredWidth();
+        }
+      }
+      if (this.getAvailableWidth() >= 0) {
+        if (locationBar.shouldBeShown()) {
+          locationBar.setToMaxAvailableWidth();
+        }
+        return;
+      }
+    }
+
+    // Hide the overflow button and attempt to lay out all buttons, failing on
+    // any overflow.
+    overflowButton.toggleAttribute('hidden', true);
+    if (!this.runLayoutPass(
+            responsiveControls, locationBar, /*failOnOverflow=*/ true)) {
+      // If any control overflowed, show overflow button and do another pass.
+      overflowButton.toggleAttribute('hidden', false);
+      this.runLayoutPass(
+          responsiveControls, locationBar, /*failOnOverflow=*/ false);
     }
   }
 

@@ -15,8 +15,10 @@
 #include "chrome/browser/ash/browser_delegate/browser_controller_impl.h"
 #include "chrome/browser/ash/login/demo_mode/demo_mode_test_helper.h"
 #include "chrome/browser/ash/login/demo_mode/demo_session.h"
+#include "chrome/browser/ash/login/users/profile_user_manager_controller.h"
 #include "chrome/browser/ash/login/users/scoped_account_id_annotator.h"
 #include "chrome/browser/ash/settings/scoped_cros_settings_test_helper.h"
+#include "chrome/browser/global_features.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -28,11 +30,12 @@
 #include "chromeos/ash/components/policy/device_local_account/device_local_account_type.h"
 #include "components/account_id/account_id.h"
 #include "components/account_id/account_id_literal.h"
+#include "components/application_locale_storage/application_locale_storage.h"
 #include "components/metrics/metrics_state_manager.h"
 #include "components/metrics/startup_visibility.h"
 #include "components/metrics/test/test_enabled_state_provider.h"
 #include "components/prefs/pref_service.h"
-#include "components/session_manager/test/test_user_session_manager.h"
+#include "components/session_manager/test/user_session_test_environment.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/account_capabilities_test_mutator.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
@@ -63,6 +66,12 @@ PrefService* local_state() {
   return TestingBrowserProcess::GetGlobal()->local_state();
 }
 
+ApplicationLocaleStorage* application_locale_storage() {
+  return TestingBrowserProcess::GetGlobal()
+      ->GetFeatures()
+      ->application_locale_storage();
+}
+
 class PersonalizationAppUtilsTest : public testing::Test {
  public:
   PersonalizationAppUtilsTest() = default;
@@ -80,8 +89,6 @@ class PersonalizationAppUtilsTest : public testing::Test {
         user_type == user_manager::UserType::kGuest
             ? profile_manager_->CreateGuestProfile()
             : profile_manager_->CreateTestingProfile(account_id.GetUserEmail());
-    user_manager::UserManager::Get()->OnUserProfileCreated(account_id,
-                                                           profile->GetPrefs());
     return profile;
   }
 
@@ -108,12 +115,16 @@ class PersonalizationAppUtilsTest : public testing::Test {
         {features::kSeaPenDemoMode, features::kFeatureManagementSeaPen},
         {features::kGrowthCampaignsInDemoMode, features::kGrowthFramework});
 
-    user_session_manager_ =
-        std::make_unique<ash::test::TestUserSessionManager>(local_state());
+    user_session_test_environment_ =
+        std::make_unique<ash::test::UserSessionTestEnvironment>(local_state());
 
     profile_manager_ = std::make_unique<TestingProfileManager>(
         TestingBrowserProcess::GetGlobal());
     ASSERT_TRUE(profile_manager_->SetUp());
+    profile_user_manager_controller_ =
+        std::make_unique<ash::ProfileUserManagerController>(
+            profile_manager_->profile_manager(),
+            user_manager::UserManager::Get());
 
     // Ensures ProfileHelper / BrowserContextHelper singleton is initialized.
     TestingBrowserProcess::GetGlobal()->platform_part()->profile_helper();
@@ -141,8 +152,9 @@ class PersonalizationAppUtilsTest : public testing::Test {
     TestingBrowserProcess::GetGlobal()->SetVariationsService(nullptr);
     test_variations_service_.reset();
     metrics_state_manager_.reset();
-    user_session_manager_.reset();
     profile_manager_.reset();
+    profile_user_manager_controller_.reset();
+    user_session_test_environment_.reset();
     browser_controller_.reset();
     testing::Test::TearDown();
   }
@@ -158,17 +170,17 @@ class PersonalizationAppUtilsTest : public testing::Test {
     user_manager::User* user = nullptr;
     switch (user_type) {
       case user_manager::UserType::kRegular:
-        user = user_session_manager_->AddRegularUser(account_id);
+        user = user_session_test_environment_->AddRegularUser(account_id);
         break;
       case user_manager::UserType::kGuest:
         EXPECT_EQ(account_id, user_manager::GuestAccountId());
-        user = user_session_manager_->AddGuestUser();
+        user = user_session_test_environment_->AddGuestUser();
         break;
       case user_manager::UserType::kChild:
-        user = user_session_manager_->AddChildUser(account_id);
+        user = user_session_test_environment_->AddChildUser(account_id);
         break;
       case user_manager::UserType::kPublicAccount:
-        user = user_session_manager_->AddPublicAccountUser(
+        user = user_session_test_environment_->AddPublicAccountUser(
             account_id.GetUserEmail());
         break;
       default:
@@ -176,13 +188,16 @@ class PersonalizationAppUtilsTest : public testing::Test {
         return;
     }
     ASSERT_TRUE(user);
-    user_session_manager_->LogIn(user->GetAccountId());
+    user_session_test_environment_->LogIn(user->GetAccountId());
   }
 
   base::test::ScopedFeatureList scoped_feature_list_;
   content::BrowserTaskEnvironment task_environment_;
   std::unique_ptr<ash::BrowserControllerImpl> browser_controller_;
-  std::unique_ptr<ash::test::TestUserSessionManager> user_session_manager_;
+  std::unique_ptr<ash::test::UserSessionTestEnvironment>
+      user_session_test_environment_;
+  std::unique_ptr<ash::ProfileUserManagerController>
+      profile_user_manager_controller_;
   std::unique_ptr<TestingProfileManager> profile_manager_;
   metrics::TestEnabledStateProvider metrics_enabled_state_provider_{
       /*consent=*/false, /*enabled=*/false};
@@ -331,7 +346,7 @@ TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInput_UnknownAge) {
 
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, std::nullopt);
 
-  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile, "en-US"));
 }
 
 TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInput_MinorUser) {
@@ -341,7 +356,7 @@ TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInput_MinorUser) {
 
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, false);
 
-  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile, "en-US"));
 }
 
 TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInput_AdultUser) {
@@ -351,7 +366,7 @@ TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInput_AdultUser) {
 
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, true);
 
-  ASSERT_TRUE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_TRUE(IsEligibleForSeaPenTextInput(regular_profile, "en-US"));
 }
 
 TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInputEnglishUsers) {
@@ -362,10 +377,11 @@ TEST_F(PersonalizationAppUtilsTest, IsEligibleForSeaPenTextInputEnglishUsers) {
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, true);
 
   // Set application locale.
-  g_browser_process->SetApplicationLocale("en-GB");
+  application_locale_storage()->Set("en-GB");
 
-  ASSERT_TRUE(IsSystemInSupportedLanguage());
-  ASSERT_TRUE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_TRUE(IsSystemInSupportedLanguage(application_locale_storage()->Get()));
+  ASSERT_TRUE(IsEligibleForSeaPenTextInput(
+      regular_profile, application_locale_storage()->Get()));
 }
 
 TEST_F(PersonalizationAppUtilsTest,
@@ -379,10 +395,12 @@ TEST_F(PersonalizationAppUtilsTest,
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, true);
 
   // Set application locale.
-  g_browser_process->SetApplicationLocale("de");
+  application_locale_storage()->Set("de");
 
-  ASSERT_FALSE(IsSystemInSupportedLanguage());
-  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_FALSE(
+      IsSystemInSupportedLanguage(application_locale_storage()->Get()));
+  ASSERT_FALSE(IsEligibleForSeaPenTextInput(
+      regular_profile, application_locale_storage()->Get()));
 }
 
 TEST_F(PersonalizationAppUtilsTest,
@@ -396,10 +414,11 @@ TEST_F(PersonalizationAppUtilsTest,
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, true);
 
   // Set application locale.
-  g_browser_process->SetApplicationLocale("de");
+  application_locale_storage()->Set("de");
 
-  ASSERT_TRUE(IsSystemInSupportedLanguage());
-  ASSERT_TRUE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_TRUE(IsSystemInSupportedLanguage(application_locale_storage()->Get()));
+  ASSERT_TRUE(IsEligibleForSeaPenTextInput(
+      regular_profile, application_locale_storage()->Get()));
 }
 
 TEST_F(
@@ -414,10 +433,12 @@ TEST_F(
   SetUpIdentityAndCapabilities(regular_profile, kTestAccountId, true);
 
   // Set application locale.
-  g_browser_process->SetApplicationLocale("no");
+  application_locale_storage()->Set("no");
 
-  ASSERT_FALSE(IsSystemInSupportedLanguage());
-  ASSERT_FALSE(IsEligibleForSeaPenTextInput(regular_profile));
+  ASSERT_FALSE(
+      IsSystemInSupportedLanguage(application_locale_storage()->Get()));
+  ASSERT_FALSE(IsEligibleForSeaPenTextInput(
+      regular_profile, application_locale_storage()->Get()));
 }
 
 }  // namespace

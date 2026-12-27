@@ -9,6 +9,7 @@
     Copyright © 2015, 2016 Jan Arne Petersen
     Copyright © 2017, 2018 Red Hat, Inc.
     Copyright © 2018       Purism SPC
+    Copyright © 2025       DorotaC
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -46,7 +47,7 @@
     mechanism is discouraged.
   </description>
 
-  <interface name="xx_input_method_v1" version="1">
+  <interface name="xx_input_method_v1" version="4">
     <description summary="input method">
       An input method object allows for clients to compose text.
 
@@ -66,6 +67,11 @@
       There must be no more than one input method object per seat.
     </description>
 
+    <enum name="error">
+      <entry name="surface_has_role" value="0x0" summary="surface already has a role"/>
+      <entry name="inactive" value="0x1" summary="operation requires the input method to be active"/>
+    </enum>
+
     <event name="activate">
       <description summary="input method has been requested">
         Notification that a text input focused on this seat requested the input
@@ -74,12 +80,11 @@
         This event serves the purpose of providing the compositor with an
         active input method.
 
-        This event resets all state associated with previous enable, disable,
+        This event resets all state associated with previous
         surrounding_text, text_change_cause, and content_type events, as well
         as the state associated with set_preedit_string, commit_string, and
-        delete_surrounding_text requests. In addition, it marks the
-        xx_input_method_v1 object as active, and makes any existing
-        zwp_input_popup_surface_v2 objects visible.
+        delete_surrounding_text requests, and destroys any existing input_popup_surface objects.
+        In addition, it marks the xx_input_method_v1 object as active.
 
         The surrounding_text, and content_type events must follow before the
         next done event if the text input supports the respective
@@ -95,9 +100,13 @@
         Notification that no focused text input currently needs an active 
         input method on this seat.
 
-        This event marks the xx_input_method_v1 object as inactive. The
-        compositor must make all existing zwp_input_popup_surface_v2 objects
-        invisible until the next activate event.
+        This event marks the xx_input_method_v1 object as inactive.
+        compositor must destroy all existing xx_input_popup_surface_v2 objects.
+
+        This event resets all state associated with previous
+        surrounding_text, text_change_cause, and content_type events, as well
+        as the state associated with set_preedit_string, commit_string, and
+        delete_surrounding_text requests.
 
         State set with this event is double-buffered. It will get applied on
         the next xx_input_method_v1.done event, and stay valid until changed.
@@ -159,7 +168,7 @@
 
         The initial value of cause is input_method.
       </description>
-      <arg name="cause" type="uint" enum="zwp_text_input_v3.change_cause"/>
+      <arg name="cause" type="uint" enum="xx_text_input_v3.change_cause"/>
     </event>
 
     <event name="content_type">
@@ -169,14 +178,77 @@
 
         Values set with this event are double-buffered. They will get applied
         on the next xx_input_method_v1.done event.
+        They get reset to initial on the next committed deactivate event.
 
         The initial value for hint is none, and the initial value for purpose
         is normal.
       </description>
-      <arg name="hint" type="uint" enum="zwp_text_input_v3.content_hint"/>
-      <arg name="purpose" type="uint" enum="zwp_text_input_v3.content_purpose"/>
+      <arg name="hint" type="uint" enum="xx_text_input_v3.content_hint"/>
+      <arg name="purpose" type="uint" enum="xx_text_input_v3.content_purpose"/>
+    </event>
+    
+    <event name="set_available_actions" since="3">
+      <description summary="announce the available actions">
+        Announces the actions available for the currently active text input.
+
+        Values set with this event are double-buffered. They will get applied
+        on the next .done event.
+        They get reset to the initial value on the next committed deactivate event.
+
+        The initial value is an empty set: no actions are available.
+
+        Values in the available_actions array come from text-input-v3.action.
+      </description>
+      <arg name="available_actions" type="array" summary="available actions"/>
     </event>
 
+    <event name="announce_supported_features" since="3">
+      <description summary="announce extra supported features">
+        Notifies the input method what the currently active text input client is able to do.
+
+        This event should come within the same .done sequence as .activate. Otherwise, the input method may ignore it.
+        
+        Values set with this event are double-buffered. They will get applied
+        on the next .done event.
+        They get reset to initial on the next committed deactivate event.
+
+        The initial value for features is none.
+      </description>
+      <arg name="features" type="uint" enum="xx_text_input_v3.supported_features"/>
+    </event>
+
+    <enum name="protocol_compat" since="4">
+      <description summary="protocol compatibility value">
+        Tells the input method client what kinds of events the text input client supports.
+      </description>
+      <entry name="text_input_v3" value="0x0" summary="zwp-text-input-v3 semantics"/>
+      <entry name="xx_text_input" value="0x1">
+        <description summary="xx-text-input semantics">
+          Changes the meaning of serial compared to v3.
+          The text input client now applies requested updates on a "best-effort" basis.
+        </description>
+      </entry>
+      <!-- This doesn't need disambiguating. Both protocols are pdated in lockstep, and the compositor should implement both protocols to the current version. By the experimental protocols contract, every version bump is breaking compatibility. -->
+    </enum>
+    
+    <event name="announce_protocol_compat" since="3">
+      <description summary="set text input's compatibility level">
+        Tells the input method client what kinds of events the text input client supports.
+
+        <!-- While text input protocols and input method protocols are updated in lockstep, nobody knows what versions of either will end up on a user's computer. Old input method with new apps? New input method with old apps?
+        To limit the scope for now, let's assume the user always keeps the input method up to date, and uses old apps. -->
+        
+        Values set with this event are double-buffered. They will get applied
+        on the next .done event.
+        They get reset to initial on the next committed deactivate event.
+        
+        The compositor may send this event as part of a .done chain that switches the active state from inactive to active. It must not send this event otherwise.
+
+        The initial value for version is text_input_v3.
+      </description>
+      <arg name="compat_level" type="uint" enum="protocol_compat"/>
+    </event>
+    
     <event name="done">
       <description summary="apply state">
         Atomically applies state changes recently sent to the client.
@@ -199,6 +271,18 @@
       </description>
     </event>
 
+    <request name="perform_action" since="3">
+      <description summary="perform action">
+        Perform an action on this text input.
+
+        Values set with this event are double-buffered. They must be applied
+        and reset to initial on the next commit request.
+
+        The initial value of action is none.
+      </description>
+      <arg name="action" type="uint" enum="xx_text_input_v3.action" summary="action to perform"/>
+    </request>
+
     <request name="commit_string">
       <description summary="commit string">
         Send the commit string text for insertion to the application.
@@ -211,8 +295,8 @@
         a maximum length of wayland messages, so text can not be longer than
         4000 bytes.
 
-        Values set with this event are double-buffered. They must be applied
-        and reset to initial on the next zwp_text_input_v3.commit request.
+        Values set with this request are double-buffered. They must be applied
+        and reset to initial on the next .commit request.
 
         The initial value of text is an empty string.
       </description>
@@ -240,8 +324,9 @@
         indicates the end of the cursor. It may be equal or different than
         cursor_begin.
 
-        Values set with this event are double-buffered. They must be applied on
-        the next xx_input_method_v1.commit event.
+        Values set with this request are double-buffered. They must be applied on
+        the next xx_input_method_v1.commit request.
+        They must be reset to initial on the next committed .deactivate event.
 
         The initial value of text is an empty string. The initial value of
         cursor_begin, and cursor_end are both 0.
@@ -258,12 +343,17 @@
         before_length and after_length are the number of bytes before and after
         the current cursor index (excluding the preedit text) to delete.
 
+        If text is selected, it must be deleted.
+        
+        If indices exceed the available text boundaries, they should be adjusted to fit in boundaries and deletion reattempted.
+        If indices do not lie on byte boundaries, then the text input client should delete at least that many bytes. In this case, the client decides the end point, but a character boundary same as when deleting using the keyboard is recommended.
+        
         If any preedit text is present, it is replaced with the cursor for the
         purpose of this event. In effect before_length is counted from the
         beginning of preedit text, and after_length from its end (see commit
         event sequence).
 
-        Values set with this event are double-buffered. They must be applied
+        Values set with this request are double-buffered. They must be applied
         and reset to initial on the next xx_input_method_v1.commit request.
 
         The initial values of both before_length and after_length are 0.
@@ -272,6 +362,34 @@
       <arg name="after_length" type="uint"/>
     </request>
 
+    <request name="move_cursor" since="3">
+      <description summary="move cursor and change selection">
+        Unselects text, moves the cursor and selects text.
+
+        This is equivalent to dragging the mouse over some text: it deselects whatever might be currently selected and selects a new range of text.
+        
+        The offsets used in arguments are in bytes relative to the current cursor position. Cursor is the new position of the cursor, and anchor is the opposite end of selection. If there's no selection, anchor should be equal to cursor.
+        
+        The offsets do not take preedit contents into account, nor is preedit changed in any way with this request.
+        
+        Both cursor and anchor must fall on code point boundaries, otherwise text input client may ignore the request. It is therefore not recommended for an input method to move any of them beyond the text received in surrounding_text.
+        
+        When surrounding_text is not supported, the offsets must not be interpreted as bytes, but as some human-readable unit at least as big as a code point, for example a grapheme.
+
+        The cursor and anchor arguments can also take the following special values:
+        BEGINNING := 0x8000_0000 = i32::MIN
+        END := 0x7fff_ffff = i32::MAX
+        meaning, respectively, the beginning and the end of of all text in the input field.
+
+        Values set with this event are double-buffered. They must be applied
+        and reset to initial on the next commit request.
+
+        The initial values of both cursor and anchor are 0.
+      </description>
+      <arg name="cursor" type="int"/>
+      <arg name="anchor" type="int"/>
+    </request>
+    
     <request name="commit">
       <description summary="apply state">
         Apply state changes from commit_string, set_preedit_string and
@@ -287,9 +405,19 @@
         1. Replace existing preedit string with the cursor.
         2. Delete requested surrounding text.
         3. Insert commit string with the cursor at its end.
-        4. Calculate surrounding text to send.
-        5. Insert new preedit text in cursor position.
-        6. Place cursor inside preedit text.
+        4. Move the cursor and selection.
+        5. Calculate surrounding text to send.
+        6. Insert new preedit text in cursor position.
+        7. Place cursor inside preedit text.
+        8. Perform the requested action.
+
+        Note that the input method can not receive more than 4000 bytes of selection text, which might be the case for example when the entire document is selected. Nevertheless, the text input must delete the entire selected range before inserting the commit string.
+        
+        Serial handling with protocol_compat == xx_text_input
+        
+        The serial number should be set to 0.
+        
+        Serial handling with protocol_compat == text_input_v3
 
         The serial number reflects the last state of the xx_input_method_v1
         object known to the client. The value of the serial argument must be
@@ -301,6 +429,22 @@
       <arg name="serial" type="uint"/>
     </request>
 
+    <request name="get_input_popup_surface" since="2">
+      <description summary="create popup surface">
+        Creates a new xx_input_popup_surface_v2 object wrapping a given
+        surface.
+
+        The surface gets assigned the "input_popup" role. If the surface
+        already has an assigned role, the compositor must issue a protocol
+        error.
+
+        Issuing this request before receiving a committed .activate causes the "inactive" error.
+      </description>
+      <arg name="id" type="new_id" interface="xx_input_popup_surface_v2"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="positioner" type="object" interface="xx_input_popup_positioner_v1"/>
+    </request>
+    
     <event name="unavailable">
       <description summary="input method unavailable">
         The input method ceased to be available.
@@ -310,7 +454,7 @@
         the time of its creation.
 
         The compositor must issue this request when the object is no longer
-        useable, e.g. due to seat removal.
+        usable, e.g. due to seat removal.
 
         The input method context becomes inert and should be destroyed after
         deactivation is handled. Any further requests and events except for the
@@ -319,14 +463,454 @@
     </event>
 
     <request name="destroy" type="destructor">
-      <description summary="destroy the text input">
-        Destroys the zwp_text_input_v2 object and any associated child
+      <description summary="destroy the input method">
+        Destroys the xx_input_method_v1 object and any associated child
         objects.
       </description>
     </request>
   </interface>
 
-  <interface name="xx_input_method_manager_v2" version="1">
+  <interface name="xx_input_popup_surface_v2" version="1">
+    <description summary="popup surface">
+      An input method popup surface is a short-lived, temporary surface.
+      It is meant as an area to show suggestions, candidates, or for other input-related uses.
+
+      The compositor should anchor it at the active text input cursor area.
+      
+      The client must call wl_surface.commit on the corresponding wl_surface
+      for input_popup_surface state updates to take effect, unless otherwise noted.
+      
+      After the initial wl_surface.commit, the compositor must reply with a configure sequence (see .start_configure) initializing all the compositor-provided state of the popup. That means providing values for:
+
+      - width
+      - height
+      - anchor_x
+      - anchor_y
+      - anchor_width
+      - anchor_height
+      - serial
+      
+      using the appropriate events.
+
+      The popup will only be presented to the user after the client receives the configure sequence and replies with .ack_configure.
+      
+      An example init sequence could look like this:
+
+      1. client (Cl): popup = input_method.get_popup(wl_surface, positioner)
+      2. Cl: wl_surface.commit()
+      3. compositor (Co): popup.start_configure(150, 150, 10, -2, 5, 30)
+      5. Co: input_method.done()
+      6. Cl: ack_configure()
+      7. Cl: wl_surface.commit()
+
+      A newly created input_popup_surface will be stacked on top of all previously created
+      input_popup_surfaces associated with the same text input.
+
+      A typical sequence resulting from the user selecting a new text field and typing some text:
+      
+      1. compositor (Co): input_method.activate()
+      2. Co: input_method.done()
+      3. [init sequence]
+      4. Co: input_method.set_surrounding_text("new text")
+      5. Co: popup.start_configure(150, 150, -60, -2, 55, 30)
+      6. Co: input_method.done()
+      7. client (Cl): ack_configure()
+      8. Cl: wl_surface.commit()
+      
+      When the corresponding input_method receives a committed .deactivate event, the popup gets destroyed and becomes invalid and its surface gets unmapped.
+
+      The client must not destroy the underlying wl_surface while the
+      xx_input_popup_surface_v2 object exists.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_serial" value="0" summary="received acknowledgement for a serial which has already been acknowledged or has never been issued"/>
+    </enum>
+    
+    <event name="start_configure">
+      <description summary="configure the popup surface">
+        The start_configure event updates the popup geometry and marks the start of a configure sequence.
+
+        The anchor_* arguments represent the geometry of the anchor to which the popup was attached, relative to the upper left corner of the
+        popup's surface. Note that this makes anchor_x, anchor_y the reverse of the what they represent in xdg_popup.
+
+        A configure sequence is a set of one or more events configuring the state of the
+        input_popup_surface, starting with this event and ending with input_method.done. After the input_method.done event, the configure sequence is considered submitted.
+        
+        State set by event in a configure sequence is conceptually double-buffered.
+        Every argument overwrites its previous value. The state change should get applied atomically with the input_method.done ending the sequence, and the value of serial should return to the undefined value.
+        
+        Events on the input_popup_surface object received outside a configure sequence (while serial is undefined) must be ignored by the client.
+
+        A configure sequence shall be sent every time the compositor (re)positions the popup, or the shape of the anchor changes, for example after popup creation, or in response to text being typed and the text cursor moving.
+        
+        The client may update the surface in response to input_method.done. Unless the popup is destroyed by the input_method.done, the client must reply with
+        an .ack_configure request with the serial sent in the start_configure event at
+        some point after the sequence ends and before committing the new surface.
+
+        If the client receives multiple configure sequences before it can respond
+        to one, it is free to discard all but the last event it received.
+        
+        <!--
+        This sounds complicated because it is.
+        There are two semi-dependent states: that of the text input and that of the popup surface(s).
+        
+        Alternatives:
+        
+        1. Don't synchronize the state of the popup and the state of the text.
+        
+        Rejected because every¹ time the pre-edit changes shape there are two events: the .configure for the surface and the .done from the input method.
+        
+        ¹Actually only when the pre-edit is committed. In the current design, changing the pre-edit doesn't get reported to input-method and doesn't cause a .done. A .done gets emitted for the cursor shape change (so on every stroke), so the compositor would be able to filter it out by paying attention to state changes. That would leave double-rendering only in the case of committing the text (surrounding-text changes) or text changing without input causing reposition (collaborative editing). Worth it maybe?
+        On the other hand, it's not impossible in the future that some other property gets updated on nearly every text change.
+        
+        2. Complicate some and mandate .done after some .configures
+        
+        Rejected because the different path for syncing (on .configure or on .done) are difficult to explain and sound like a source of bugs. Also, this ended up needing additional events.
+        
+        3. Simplify a lot and remove .configure in favor of relying on .done entirely
+        
+        Rejected because it pulls in .ack_configure after every .done regardless of surface status. Also underspecifed regarding which popup needs to be configured.
+        -->
+      </description>
+      <arg name="width" type="uint" summary="popup width"/>
+      <arg name="height" type="uint" summary="popup height"/>
+      <arg name="anchor_x" type="int"
+	   summary="x position relative to anchor geometry"/>
+      <arg name="anchor_y" type="int"
+	   summary="y position relative to anchor geometry"/>
+      <arg name="anchor_width" type="uint"
+	   summary="width of the anchor area"/>
+      <arg name="anchor_height" type="uint"
+	   summary="height of the anchor area"/>
+      <arg name="serial" type="uint" summary="serial of the configure sequence"/>
+    </event>
+
+    <request name="ack_configure">
+      <description summary="acknowledge a configure sequence">
+        This request notifies the compositor that the client updated its surface in response to a configure sequence.
+
+        The purpose of this request is to synchronize the updates of the surface geometry with the surface contents.
+        For example, when the compositor assigns a size larger than previously, the client must fill the additional space before the popup gets displayed to the user with the new size. When the compositor receives .ack_configure, it can proceed to draw the new size.
+
+        .ack_configure should be sent after every submitted configure sequence, passing along the serial received in it.
+        
+        An .ack_configure request is conceptually double-buffered.
+        Every request overrides the previous one. The request takes effect once the .commit request is sent on the corresponding surface.
+
+        If the client receives multiple configure sequences before it
+        can respond to one, it may acknowledge only the last configure sequence by using its serial in the .ack_configure request.
+
+        Committing an .ack_configure request consumes the serial number sent with
+        the request, as well as serial numbers sent by all configure sequences
+        submitted on this input_popup_surface prior to the configure sequence referenced by
+        the committed serial.
+        
+        Committing this request with a serial that, for this surface, never appeared in a submitted configure sequence, or one that was already committed before, raises an invalid_serial
+        error.
+      </description>
+      <arg name="serial" type="uint" summary="the serial from the configure sequence"/>
+    </request>
+    
+    <request name="reposition">
+      <description summary="recalculate the popup's location">
+        Reposition an already-mapped popup. The popup will be placed given the
+        details in the passed input_popup_positioner object.
+
+        The request is processed immediately, without the need to issue wl_surface.commit, but the actual repositioning takes place later, after .ack_configure.
+
+        The compositor should reply with a configure sequence including:
+        - input_popup_surface.start_configure,
+        - input_popup_surface.repositioned, including the token passed in this request.
+        
+        This will discard any parameters set by the previous positioner.
+
+        If multiple .reposition requests are sent before the .repositioned event is submitted as part of a configure sequence, the compositor may ignore all
+        but the last one.
+        
+        The new popup position will not take
+        effect until the corresponding configure sequence is acknowledged by the
+        client. See input_popup_surface.repositioned for details. 
+        
+        The token itself is opaque, and has no other special meaning.
+      </description>
+      <arg name="positioner" type="object" interface="xx_input_popup_positioner_v1"/>
+      <arg name="token" type="uint" summary="reposition request token"/>
+    </request>
+
+    <event name="repositioned">
+      <description summary="signal the completion of a reposition request">
+        The compositor sends the .repositioned event in response to the .reposition request to notify about its completion.
+
+        The new geometry of the popup can be communicated using additional events within a configure sequence including:
+        - input_popup_surface.start_configure, and
+        - the .anchor_position event to update the relative position to the anchor.
+        
+        When responding to a .reposition request, the token argument is the token passed in the that request.
+
+        This event is sent as part of a configure sequence.
+        State set by this event is conceptually double-buffered.
+        Every argument overwrites its previous value. The state change should get applied atomically with the next input_method.done event.
+        
+        The client should optionally update the content of the popup, but must
+        acknowledge the new popup configuration for the new position to take
+        effect. See input_popup_surface.ack_configure for details.
+      </description>
+      <arg name="token" type="uint" summary="reposition request token"/>
+    </event>
+    
+    <request name="destroy" type="destructor">
+      <description summary="remove the popup">
+        This destroys the popup. Explicitly destroying the input_popup_surface
+        object will also dismiss the popup, and unmap the surface.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="xx_input_popup_positioner_v1" version="1">
+    <description summary="input method popup positioner">
+      The input_popup_positioner provides a collection of rules for the placement of an input method popup surface relative to the cursor.
+      Rules can be defined to ensure
+      the text input area remains within the visible area's borders, and to
+      specify how the popup changes its position, such as sliding along
+      an axis, or flipping around a rectangle. These positioner-created rules are
+      constrained by the requirement that a popup must intersect with or
+      be at least partially adjacent to the surface containing the text input.
+
+      See the various requests for details about possible rules.
+      
+      A newly created positioner has the following state:
+      - 0 surface width
+      - 0 surface height
+      - anchor at the center ("none")
+      - gravity towards the center ("none")
+      - constraints adjustment set to none
+      - offset at x = 0, y = 0
+      - not reactive
+
+      Upon receiving a request taking the positioner as an argument, the compositor makes a copy of the rules
+      specified by the input_popup_positioner. Thus, after the request is complete the
+      input_popup_positioner object can be destroyed or reused; further changes to the
+      object will have no effect on previous usages.
+
+      For an input_popup_positioner object to be considered complete, its state must contain a non-zero width and height. Passing an incomplete input_popup_positioner object when
+      positioning a surface raises an invalid_positioner error.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_input" value="0" summary="invalid input provided"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the input_popup_positioner object">
+        Notify the compositor that the positioner will no longer be used.
+      </description>
+    </request>
+
+    <request name="set_size">
+      <description summary="set the size of the to-be positioned rectangle">
+        Set the size of the surface that is to be positioned with the positioner
+        object. The size is in surface-local coordinates and corresponds to the
+        window geometry. See xdg_surface.set_window_geometry.
+
+        If any dimension is set to zero, the invalid_input error is raised.
+      </description>
+      <arg name="width" type="uint" summary="width of positioned rectangle"/>
+      <arg name="height" type="uint" summary="height of positioned rectangle"/>
+    </request>
+
+    <enum name="anchor">
+      <entry name="none" value="0" summary="no edge, specifies center"/>
+      <entry name="top" value="1"/>
+      <entry name="bottom" value="2"/>
+      <entry name="left" value="3"/>
+      <entry name="right" value="4"/>
+      <entry name="top_left" value="5"/>
+      <entry name="bottom_left" value="6"/>
+      <entry name="top_right" value="7"/>
+      <entry name="bottom_right" value="8"/>
+    </enum>
+
+    <request name="set_anchor">
+      <description summary="set anchor rectangle anchor">
+        Defines the anchor point for the anchor rectangle. The specified anchor
+        is used to derive an anchor point that the popup surface will be
+        positioned relative to. If a corner anchor is set (e.g. 'top_left' or
+        'bottom_right'), the anchor point will be at the specified corner;
+        otherwise, the derived anchor point will be centered on the specified
+        edge, or in the center of the anchor rectangle if no edge is specified.
+      </description>
+      <arg name="anchor" type="uint" enum="anchor"
+	   summary="anchor"/>
+    </request>
+
+    <enum name="gravity">
+      <entry name="none" value="0" summary="center to center"/>
+      <entry name="top" value="1"/>
+      <entry name="bottom" value="2"/>
+      <entry name="left" value="3"/>
+      <entry name="right" value="4"/>
+      <entry name="top_left" value="5"/>
+      <entry name="bottom_left" value="6"/>
+      <entry name="top_right" value="7"/>
+      <entry name="bottom_right" value="8"/>
+    </enum>
+
+    <request name="set_gravity">
+      <description summary="set surface gravity">
+        Defines in what direction the surface should be positioned, relative to
+        the anchor point of the anchor rectangle. If a corner gravity is
+        specified (e.g. 'bottom_right' or 'top_left'), then the surface
+        will be placed towards the specified gravity; otherwise, the child
+        surface will be centered over the anchor point on any axis that had no
+        gravity specified. If the gravity is not in the ‘gravity’ enum, an
+        invalid_input error is raised.
+      </description>
+      <arg name="gravity" type="uint" enum="gravity"
+	   summary="gravity direction"/>
+    </request>
+
+    <enum name="constraint_adjustment" bitfield="true">
+      <description summary="constraint adjustments">
+        The constraint adjustment value define ways the compositor will adjust
+        the position of the surface, if the unadjusted position would result
+        in the surface being partly constrained.
+
+        Whether a surface is considered 'constrained' is left to the compositor
+        to determine. For example, the surface may be partly outside the
+        compositor's defined 'work area', thus necessitating the child surface's
+        position be adjusted until it is entirely inside the work area.
+
+        The adjustments can be combined, according to a defined precedence: 1)
+        Flip, 2) Slide, 3) Resize.
+      </description>
+      <entry name="none" value="0">
+        <description summary="don't move the surface when constrained">
+          Don't alter the surface position even if it is constrained on some
+          axis, for example partially outside the edge of an output.
+        </description>
+      </entry>
+      <entry name="slide_x" value="1">
+        <description summary="move along the x axis until unconstrained">
+          Slide the surface along the x axis until it is no longer constrained.
+
+          First try to slide towards the direction of the gravity on the x axis
+          until either the edge in the opposite direction of the gravity is
+          unconstrained or the edge in the direction of the gravity is
+          constrained.
+
+          Then try to slide towards the opposite direction of the gravity on the
+          x axis until either the edge in the direction of the gravity is
+          unconstrained or the edge in the opposite direction of the gravity is
+          constrained.
+        </description>
+      </entry>
+      <entry name="slide_y" value="2">
+        <description summary="move along the y axis until unconstrained">
+          Slide the surface along the y axis until it is no longer constrained.
+
+          First try to slide towards the direction of the gravity on the y axis
+          until either the edge in the opposite direction of the gravity is
+          unconstrained or the edge in the direction of the gravity is
+          constrained.
+
+          Then try to slide towards the opposite direction of the gravity on the
+          y axis until either the edge in the direction of the gravity is
+          unconstrained or the edge in the opposite direction of the gravity is
+          constrained.
+        </description>
+      </entry>
+      <entry name="flip_x" value="4">
+        <description summary="invert the anchor and gravity on the x axis">
+          Invert the anchor and gravity on the x axis if the surface is
+          constrained on the x axis. For example, if the left edge of the
+          surface is constrained, the gravity is 'left' and the anchor is
+          'left', change the gravity to 'right' and the anchor to 'right'.
+
+          If the adjusted position also ends up being constrained, the resulting
+          position of the flip_x adjustment will be the one before the
+          adjustment.
+        </description>
+      </entry>
+      <entry name="flip_y" value="8">
+        <description summary="invert the anchor and gravity on the y axis">
+          Invert the anchor and gravity on the y axis if the surface is
+          constrained on the y axis. For example, if the bottom edge of the
+          surface is constrained, the gravity is 'bottom' and the anchor is
+          'bottom', change the gravity to 'top' and the anchor to 'top'.
+
+          The adjusted position is calculated given the original anchor
+          rectangle and offset, but with the new flipped anchor and gravity
+          values.
+
+          If the adjusted position also ends up being constrained, the resulting
+          position of the flip_y adjustment will be the one before the
+          adjustment.
+        </description>
+      </entry>
+      <entry name="resize_x" value="16">
+        <description summary="horizontally resize the surface">
+          Resize the surface horizontally so that it is completely
+          unconstrained.
+        </description>
+          </entry>
+          <entry name="resize_y" value="32">
+        <description summary="vertically resize the surface">
+          Resize the surface vertically so that it is completely unconstrained.
+        </description>
+      </entry>
+    </enum>
+
+    <request name="set_constraint_adjustment">
+      <description summary="set the adjustment to be done when constrained">
+        Specify how the popup should be positioned if the originally intended
+        position caused the surface to be constrained, meaning at least
+        partially outside positioning boundaries set by the compositor. The
+        adjustment is set by constructing a bitmask describing the adjustment to
+        be made when the surface is constrained on that axis.
+
+        If no bit for one axis is set, the compositor will assume that the child
+        surface should not change its position on that axis when constrained.
+
+        If more than one bit for one axis is set, the order of how adjustments
+        are applied is specified in the corresponding adjustment descriptions.
+
+        The default adjustment is none.
+      </description>
+      <arg name="constraint_adjustment" type="uint" enum="constraint_adjustment"
+	   summary="bit mask of constraint adjustments"/>
+    </request>
+
+    <request name="set_offset">
+      <description summary="set surface position offset">
+        Specify the surface position offset relative to the position of the
+        anchor on the anchor rectangle and the anchor on the surface. For
+        example if the anchor of the anchor rectangle is at (x, y), the surface
+        has the gravity bottom|right, and the offset is (ox, oy), the calculated
+        surface position will be (x + ox, y + oy). The offset position of the
+        surface is the one used for constraint testing. See
+        set_constraint_adjustment.
+
+        An example use case is placing a popup menu on top of a user interface
+        element, while aligning the user interface element of the parent surface
+        with some user interface element placed somewhere in the popup surface.
+      </description>
+      <arg name="x" type="int" summary="surface position x offset"/>
+      <arg name="y" type="int" summary="surface position y offset"/>
+    </request>
+
+    <request name="set_reactive">
+      <description summary="continuously reconstrain the surface">
+        When set reactive, the surface is reconstrained if the conditions used
+        for constraining changed, e.g. the window containing the text input moved.
+
+        Whenever the conditions change and the popup gets reconstrained, a
+        configure sequence is sent with updated geometry.
+      </description>
+    </request>
+  </interface>
+
+  <interface name="xx_input_method_manager_v2" version="4">
     <description summary="input method manager">
       The input method manager allows the client to become the input method on
       a chosen seat.
@@ -344,9 +928,18 @@
       <arg name="input_method" type="new_id" interface="xx_input_method_v1"/>
     </request>
 
+    <request name="get_positioner">
+      <description summary="create a positioner object">
+        Create a positioner object. A positioner object is used to position
+        surfaces relative to some parent surface. See the interface description
+        and xdg_surface.get_popup for details.
+      </description>
+      <arg name="id" type="new_id" interface="xx_input_popup_positioner_v1"/>
+    </request>
+    
     <request name="destroy" type="destructor">
       <description summary="destroy the input method manager">
-        Destroys the zwp_input_method_manager_v2 object.
+        Destroys the xx_input_method_manager_v2 object.
 
         The xx_input_method_v1 objects originating from it remain valid.
       </description>

@@ -315,7 +315,8 @@ main {
     margin-top: 1.4em;
   }
 
-  pre {
+  pre,
+  code {
     white-space: break-spaces;
     word-break: break-all;
   }
@@ -482,6 +483,21 @@ main {
   }
 }
 
+@media (min-width: ($mobile-nav-breakpoint + 1px)) {
+  // Keep the sidebar visible while scrolling. Top padding keeps its content
+  // off the viewport edge when sticky and adds a little more space below
+  // the nearby header in its initial position.
+  #sidebar-left {
+    align-self: flex-start;
+    box-sizing: border-box;
+    max-height: 100vh;
+    overflow-y: auto;
+    padding-top: 10px;
+    position: sticky;
+    top: 0;
+  }
+}
+
 @media (max-width: $mobile-nav-breakpoint) {
   header {
     flex-wrap: nowrap;
@@ -617,8 +633,59 @@ main {
   }
 
   main {
+    font-size: 1rem;
+    line-height: 1.5;
     margin: 0 5px 5px 5px;
     padding: 16px;
+
+    h1,
+    h2,
+    h3,
+    h4 {
+      line-height: 1.2;
+    }
+
+    h1 {
+      font-size: 1.625rem;
+    }
+
+    h2 {
+      font-size: 1.375rem;
+    }
+
+    h3 {
+      font-size: 1.125rem;
+    }
+
+    h4 {
+      font-size: 1rem;
+    }
+
+    p {
+      margin-bottom: 1rem;
+    }
+
+    .table-of-contents {
+      display: block;
+      font-size: 0.9375rem;
+      margin-left: 0;
+      padding: 12px 16px;
+
+      ol {
+        line-height: 1.4;
+      }
+    }
+
+    // Stack the two content columns vertically at the mobile breakpoint so
+    // each column has enough horizontal space to remain readable.
+    .two-column-container {
+      display: block;
+
+      > div.column {
+        margin-bottom: 20px;
+        padding-right: 0;
+      }
+    }
   }
 }
 

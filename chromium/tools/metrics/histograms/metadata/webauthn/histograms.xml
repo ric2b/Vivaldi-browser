@@ -50,7 +50,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.CredManConditionalRequest"
-    enum="CredManGetRequestEnum" expires_after="2026-09-06">
+    enum="CredManGetRequestEnum" expires_after="2027-09-06">
   <owner>derinel@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>
@@ -70,7 +70,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.CredManModalRequests"
-    enum="CredManGetRequestEnum" expires_after="2026-12-31">
+    enum="CredManGetRequestEnum" expires_after="2027-03-07">
   <owner>derinel@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>
@@ -80,7 +80,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.CredManPrepareRequest"
-    enum="CredManPrepareRequestEnum" expires_after="2026-11-01">
+    enum="CredManPrepareRequestEnum" expires_after="2027-11-01">
   <owner>derinel@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>
@@ -99,7 +99,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.GmsCoreGetCredentialsResult"
-    enum="GmsCoreGetCredentialsResult" expires_after="2026-12-16">
+    enum="GmsCoreGetCredentialsResult" expires_after="2027-02-14">
   <owner>derinel@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -109,7 +109,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.GmsCoreSkippedCacheReason"
-    enum="GmsCoreSkippedCacheReason" expires_after="2026-12-31">
+    enum="GmsCoreSkippedCacheReason" expires_after="2027-03-21">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -121,7 +121,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Android.NonDiscoverableCredentialsFound"
-    enum="Boolean" expires_after="2026-12-31">
+    enum="Boolean" expires_after="2027-03-21">
   <owner>derinel@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>
@@ -132,7 +132,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.AutomaticPasskeyUpgrade.Result"
-    enum="PasskeyUpgradeResult" expires_after="2026-12-06">
+    enum="PasskeyUpgradeResult" expires_after="2027-02-07">
   <owner>martinkr@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -142,7 +142,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CableV2.TunnelEvent{Server}"
-    enum="WebAuthenticationCableV2TunnelEvent" expires_after="2026-12-13">
+    enum="WebAuthenticationCableV2TunnelEvent" expires_after="2027-02-14">
   <owner>agl@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
@@ -158,7 +158,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CableV2.TunnelServerError"
-    enum="CombinedHttpResponseAndNetErrorCode" expires_after="2027-01-17">
+    enum="CombinedHttpResponseAndNetErrorCode" expires_after="2027-03-21">
   <owner>agl@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
@@ -233,7 +233,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.ConditionalUiPasskeyCount" units="passkeys"
-    expires_after="2026-11-01">
+    expires_after="2027-11-01">
   <owner>kenrb@chromium.org</owner>
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -295,7 +295,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CredentialFetchDuration.GmsCore.{Source}"
-    units="ms" expires_after="2026-12-16">
+    units="ms" expires_after="2027-02-14">
   <owner>derinel@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -317,7 +317,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CredentialFetchDuration.{ApiUsed}"
-    units="ms" expires_after="2026-11-29">
+    units="ms" expires_after="2027-02-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -340,7 +340,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CspAllow.Remote" enum="Boolean"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -352,7 +352,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.CspAllow.{RequestType}" enum="Boolean"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -365,6 +365,55 @@ chromium-metrics-reviews@google.com.
     <variant name="Create"/>
     <variant name="Get"/>
   </token>
+</histogram>
+
+<histogram name="WebAuthentication.DeviceAuthorization.FetchResult"
+    enum="DeviceAuthorizationFetchResult" expires_after="2027-05-31">
+  <owner>rgod@google.com</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records the high-level outcome of a device authorization keys fetch request.
+  </summary>
+</histogram>
+
+<histogram name="WebAuthentication.DeviceAuthorization.HttpStatusOrNetError"
+    enum="CombinedHttpResponseAndNetErrorCode" expires_after="2027-05-31">
+  <owner>rgod@google.com</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records the HTTP response code or net error code when fetching device
+    authorization keys.
+  </summary>
+</histogram>
+
+<histogram name="WebAuthentication.Enclave.ActionOutcome.{Action}"
+    enum="EnclaveManagerActionOutcome" expires_after="2027-08-01">
+  <owner>martinkr@google.com</owner>
+  <owner>kenrb@chromium.org</owner>
+  <owner>nsatragno@chromium.org</owner>
+  <owner>ylahodiuk@google.com</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>Records the outcome of the EnclaveManager action {Action}.</summary>
+<!-- LINT.IfChange(EnclaveManagerActionForUMA) -->
+
+  <token key="Action">
+    <variant name="AddDeviceAndPINToAccount"
+        summary="adding a device and PIN to the account"/>
+    <variant name="AddDeviceToAccount"
+        summary="adding a device to the account"/>
+    <variant name="AddICloudRecoveryKey"
+        summary="adding an iCloud recovery key"/>
+    <variant name="ChangePIN" summary="changing the GPM PIN"/>
+    <variant name="ConsiderSecurityDomainState"
+        summary="processing security domain state updates"/>
+    <variant name="RegisterIfNeeded"
+        summary="registering the enclave if needed"/>
+    <variant name="SetPIN" summary="setting a GPM PIN"/>
+    <variant name="SetupWithPIN" summary="setting up an account with PIN"/>
+    <variant name="Unenroll" summary="unenrolling from the enclave"/>
+  </token>
+<!-- LINT.ThenChange(//chrome/browser/webauthn/enclave_manager.h:EnclaveManagerActionForUMA) -->
+
 </histogram>
 
 <histogram name="WebAuthentication.Enclave.ChangePinEventsV2"
@@ -380,7 +429,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Enclave.GetAccessTokenError"
-    enum="GoogleServiceAuthError" expires_after="2026-12-31">
+    enum="GoogleServiceAuthError" expires_after="2027-03-07">
   <owner>ylahodiuk@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -401,7 +450,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Enclave.OpportunisticStoreKeysOutcome"
-    enum="EnclaveManagerActionOutcome" expires_after="2026-12-09">
+    enum="EnclaveManagerActionOutcome" expires_after="2027-02-07">
   <owner>ylahodiuk@google.com</owner>
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -412,7 +461,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Enclave.PinRenewalActionOutcome"
-    enum="EnclaveManagerActionOutcome" expires_after="2026-12-09">
+    enum="EnclaveManagerActionOutcome" expires_after="2027-02-07">
   <owner>agl@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <owner>nsatragno@chromium.org</owner>
@@ -432,7 +481,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.EnclaveEvent"
-    enum="WebAuthenticationEnclaveEvent" expires_after="2026-11-22">
+    enum="WebAuthenticationEnclaveEvent" expires_after="2027-01-24">
   <owner>agl@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -442,7 +491,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.EnclaveLoadDuration" units="ms"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -451,7 +500,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.EnclaveRequestResult.{RequestType}"
-    enum="WebAuthenticationEnclaveRequestResult" expires_after="2026-11-29">
+    enum="WebAuthenticationEnclaveRequestResult" expires_after="2027-02-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -527,7 +576,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="WebAuthentication.GetAssertion.Immediate.RejectionReason"
     enum="WebAuthenticationImmediateMediationRejectionReason"
-    expires_after="2026-12-31">
+    expires_after="2027-03-07">
   <owner>derinel@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -548,14 +597,14 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.GetAssertion.Result"
-    enum="WebAuthenticationCredentialRequestResult" expires_after="2027-01-17">
+    enum="WebAuthenticationCredentialRequestResult" expires_after="2027-03-21">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>Records the result of a get assertion request.</summary>
 </histogram>
 
 <histogram name="WebAuthentication.GetAssertionRequestTransport"
-    enum="WebAuthenticationFidoTransport" expires_after="2026-12-31">
+    enum="WebAuthenticationFidoTransport" expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
@@ -566,7 +615,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.GetAssertionResponseTransport"
-    enum="WebAuthenticationFidoTransport" expires_after="2026-12-16">
+    enum="WebAuthenticationFidoTransport" expires_after="2027-02-14">
   <owner>kenrb@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
@@ -577,7 +626,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="WebAuthentication.GetCredentials.Immediate.CombinedSelectorActions"
-    enum="CombinedSelectorAction" expires_after="2026-12-31">
+    enum="CombinedSelectorAction" expires_after="2027-03-07">
   <owner>derinel@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -601,7 +650,7 @@ chromium-metrics-reviews@google.com.
 <histogram
     name="WebAuthentication.GPM.CachedOpportunisticallyRetrievedKeyEvent"
     enum="WebAuthenticationGPMCachedOpportunisticallyRetrievedKeyEvent"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>ylahodiuk@google.com</owner>
   <owner>izuzic@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -613,7 +662,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.GPM.GetAssertion"
-    enum="GPMGetAssertionEvents" expires_after="2026-11-29">
+    enum="GPMGetAssertionEvents" expires_after="2027-02-07">
   <owner>natiahlyi@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -640,7 +689,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.GPM.MakeCredential"
-    enum="GPMMakeCredentialEvents" expires_after="2026-11-29">
+    enum="GPMMakeCredentialEvents" expires_after="2027-02-07">
   <owner>natiahlyi@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -651,7 +700,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.GPM.RecoveryEvent"
-    enum="WebAuthenticationGPMRecoveryEvent" expires_after="2027-01-03">
+    enum="WebAuthenticationGPMRecoveryEvent" expires_after="2027-03-07">
   <owner>ylahodiuk@google.com</owner>
   <owner>izuzic@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -674,7 +723,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.IOS.ContentAreaEvent"
-    enum="WebAuthenticationIOSContentAreaEvent" expires_after="2027-01-17">
+    enum="WebAuthenticationIOSContentAreaEvent" expires_after="2027-03-21">
   <owner>rgod@google.com</owner>
   <owner>tmartino@chromium.org</owner>
   <owner>bling-transactions@google.com</owner>
@@ -698,7 +747,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.IsUVPlatformAuthenticatorAvailable2"
-    enum="Boolean" expires_after="2027-01-03">
+    enum="Boolean" expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
@@ -749,6 +798,21 @@ chromium-metrics-reviews@google.com.
   <owner>agl@chromium.org</owner>
   <owner>martinkr@google.com</owner>
   <summary>
+    Deprecated. Replaced by
+    WebAuthentication.MacOS.PlatformAuthenticatorActionV2 in M156. Records
+    events from the macOS platform authenticator. Note that &quot;success&quot;
+    events are only recorded for transactions that previously recorded a
+    &quot;start&quot; event.
+  </summary>
+</histogram>
+
+<histogram name="WebAuthentication.MacOS.PlatformAuthenticatorActionV2"
+    enum="WebAuthenticationMacOSPlatformAuthenticatorActionV2"
+    expires_after="2027-03-31">
+  <owner>martinkr@google.com</owner>
+  <owner>nsatragno@chromium.org</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
     Records events from the macOS platform authenticator. Note that
     &quot;success&quot; events are only recorded for transactions that
     previously recorded a &quot;start&quot; event.
@@ -767,7 +831,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.MakeCredential.Result"
-    enum="WebAuthenticationCredentialRequestResult" expires_after="2026-11-29">
+    enum="WebAuthenticationCredentialRequestResult" expires_after="2027-02-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>Records the result of a make credential request.</summary>
@@ -807,7 +871,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.OnboardingEvents" enum="OnboardingEvents"
-    expires_after="2026-11-29">
+    expires_after="2027-01-31">
   <owner>natiahlyi@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -816,7 +880,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.PasskeyCount" units="count"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>izuzic@google.com</owner>
   <owner>ylahodiuk@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -827,7 +891,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.PasskeyReadiness" enum="Boolean"
-    expires_after="2026-12-27">
+    expires_after="2027-02-28">
   <owner>izuzic@google.com</owner>
   <owner>ylahodiuk@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
@@ -854,7 +918,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.PinRenewalEvent"
-    enum="WebAuthenticationPinRenewalEvent" expires_after="2026-11-29">
+    enum="WebAuthenticationPinRenewalEvent" expires_after="2027-01-31">
   <owner>agl@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>Records events related to GPM PIN renewals</summary>
@@ -862,7 +926,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="WebAuthentication.SignalAllAcceptedCredentialsRemovedGPMPasskey"
-    enum="SignalAllAcceptedCredentialsResult" expires_after="2026-11-29">
+    enum="SignalAllAcceptedCredentialsResult" expires_after="2027-02-07">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -906,7 +970,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Windows.FindHelloDialogIterationCount"
-    units="iterations" expires_after="2026-08-30">
+    units="iterations" expires_after="2027-06-30">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -917,7 +981,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Windows.ForegroundedWindowsHelloDialog"
-    enum="WindowsForegroundedHelloDialog" expires_after="2027-01-03">
+    enum="WindowsForegroundedHelloDialog" expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -928,7 +992,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Windows.KeyCredentialCreation"
-    enum="WindowsKeyCredentialCreateResult" expires_after="2026-11-22">
+    enum="WindowsKeyCredentialCreateResult" expires_after="2027-03-07">
   <owner>kenrb@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -936,6 +1000,17 @@ chromium-metrics-reviews@google.com.
     the Windows Runtime API. It is recorded when that method is called, which
     currently only happens following a device registration with the GPM passkey
     enclave service.
+  </summary>
+</histogram>
+
+<histogram name="WebAuthentication.Windows.KeyCredentialCreationFailureStatus"
+    enum="WindowsKeyCredentialStatus" expires_after="2027-03-07">
+  <owner>kenrb@chromium.org</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records the non-success KeyCredentialStatus returned by
+    IKeyCredentialRetrievalResult when creating or opening a KeyCredential via
+    the Windows Runtime API fails with a status error.
   </summary>
 </histogram>
 
@@ -959,6 +1034,17 @@ chromium-metrics-reviews@google.com.
     Windows Runtime API. It is recorded when that method is called, which
     currently only happens when signing a UV passkey request for the GPM passkey
     enclave service.
+  </summary>
+</histogram>
+
+<histogram name="WebAuthentication.Windows.KeyCredentialSignFailureStatus"
+    enum="WindowsKeyCredentialStatus" expires_after="2027-03-07">
+  <owner>kenrb@chromium.org</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records the non-success KeyCredentialStatus returned by
+    IKeyCredentialOperationResult when signing with a KeyCredential via the
+    Windows Runtime API fails with a status error.
   </summary>
 </histogram>
 

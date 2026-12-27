@@ -26,6 +26,7 @@
 #include "mojo/public/cpp/bindings/message.h"
 #include "net/base/net_errors.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
@@ -36,6 +37,9 @@
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_features.h"
 #include "chrome/browser/ui/ash/network/network_portal_signin_controller.h"
+#elif BUILDFLAG(IS_ANDROID)
+#include "components/enterprise/net/content/enterprise_proxy_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
 #endif
 
 using content::BrowserContext;
@@ -169,10 +173,17 @@ void NetErrorTabHelper::SetIsShowingDownloadButtonInErrorPage(
 }
 #endif  // BUILDFLAG(ENABLE_OFFLINE_PAGES)
 
-#if BUILDFLAG(IS_CHROMEOS)
+#if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_ANDROID)
 void NetErrorTabHelper::ShowPortalSignin() {
+#if BUILDFLAG(IS_CHROMEOS)
   ash::NetworkPortalSigninController::Get()->ShowSignin(
       ash::NetworkPortalSigninController::SigninSource::kErrorPage);
+#elif BUILDFLAG(IS_ANDROID)
+  if (auto* helper = enterprise_net::EnterpriseProxyTabHelper::From(
+          tabs::TabInterface::MaybeGetFromContents(web_contents()))) {
+    helper->SignIn();
+  }
+#endif
 }
 #endif
 
@@ -313,7 +324,9 @@ void NetErrorTabHelper::DownloadPageLaterHelper(const GURL& page_url) {
 #endif  // BUILDFLAG(ENABLE_OFFLINE_PAGES)
 
 void NetErrorTabHelper::GetHighScore(GetHighScoreCallback callback) {
-  if (!network_easter_egg_receivers_.CurrentTargetFrame().IsErrorDocument()) {
+  content::RenderFrameHost& target_frame =
+      network_easter_egg_receivers_.CurrentTargetFrame();
+  if (!target_frame.IsErrorDocument()) {
     // IsInMessageDispatch() is checked to avoid calling ReportBadMessage()
     // and crashing when unit tests invoke these methods directly.
     if (mojo::IsInMessageDispatch()) {
@@ -323,12 +336,18 @@ void NetErrorTabHelper::GetHighScore(GetHighScoreCallback callback) {
     std::move(callback).Run(0);
     return;
   }
+  if (!target_frame.IsInPrimaryMainFrame()) {
+    std::move(callback).Run(0);
+    return;
+  }
   std::move(callback).Run(
       static_cast<uint32_t>(easter_egg_high_score_.GetValue()));
 }
 
 void NetErrorTabHelper::UpdateHighScore(uint32_t high_score) {
-  if (!network_easter_egg_receivers_.CurrentTargetFrame().IsErrorDocument()) {
+  content::RenderFrameHost& target_frame =
+      network_easter_egg_receivers_.CurrentTargetFrame();
+  if (!target_frame.IsErrorDocument()) {
     // IsInMessageDispatch() is checked to avoid calling ReportBadMessage()
     // and crashing when unit tests invoke these methods directly.
     if (mojo::IsInMessageDispatch()) {
@@ -337,19 +356,26 @@ void NetErrorTabHelper::UpdateHighScore(uint32_t high_score) {
     }
     return;
   }
-  if (high_score <= static_cast<uint32_t>(easter_egg_high_score_.GetValue()))
+  if (!target_frame.IsInPrimaryMainFrame() ||
+      high_score <= static_cast<uint32_t>(easter_egg_high_score_.GetValue())) {
     return;
+  }
   easter_egg_high_score_.SetValue(static_cast<int>(high_score));
 }
 
 void NetErrorTabHelper::ResetHighScore() {
-  if (!network_easter_egg_receivers_.CurrentTargetFrame().IsErrorDocument()) {
+  content::RenderFrameHost& target_frame =
+      network_easter_egg_receivers_.CurrentTargetFrame();
+  if (!target_frame.IsErrorDocument()) {
     // IsInMessageDispatch() is checked to avoid calling ReportBadMessage()
     // and crashing when unit tests invoke these methods directly.
     if (mojo::IsInMessageDispatch()) {
       network_easter_egg_receivers_.ReportBadMessage(
           "Easter egg high score request from a non-error document");
     }
+    return;
+  }
+  if (!target_frame.IsInPrimaryMainFrame()) {
     return;
   }
   easter_egg_high_score_.SetValue(0);

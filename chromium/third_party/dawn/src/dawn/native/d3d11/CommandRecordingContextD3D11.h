@@ -29,12 +29,14 @@
 #define SRC_DAWN_NATIVE_D3D11_COMMANDRECORDINGCONTEXT_D3D11_H_
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <utility>
 
 #include "absl/container/flat_hash_set.h"
 #include "absl/container/inlined_vector.h"
 #include "src/dawn/common/Constants.h"
+#include "src/dawn/common/Math.h"
 #include "src/dawn/common/MutexProtected.h"
 #include "src/dawn/common/Ref.h"
 #include "src/dawn/common/StackAllocated.h"
@@ -44,6 +46,7 @@
 #include "src/dawn/native/d3d/d3d_platform.h"
 #include "src/dawn/native/d3d11/ImmediatesLayoutD3D11.h"
 #include "src/utils/non_copyable.h"
+#include "src/utils/span.h"
 
 namespace dawn::native::d3d11 {
 
@@ -67,14 +70,9 @@ class CommandRecordingContextGuard : public ::dawn::detail::Guard<Ctx, Traits> {
     CommandRecordingContextGuard() = default;
     CommandRecordingContextGuard(CommandRecordingContextGuard&& rhs) = default;
     CommandRecordingContextGuard& operator=(CommandRecordingContextGuard&& other) = default;
-    CommandRecordingContextGuard(Ctx* ctx,
-                                 typename Traits::MutexType& mutex,
-                                 Defer* defer = nullptr)
-        : Base(ctx, mutex, defer) {}
-    CommandRecordingContextGuard(Ctx* ctx,
-                                 typename Traits::template LockType<Ctx>&& lock,
-                                 Defer* defer = nullptr)
-        : Base(ctx, std::move(lock), defer) {}
+    CommandRecordingContextGuard(Ctx* ctx, typename Traits::MutexType& mutex) : Base(ctx, mutex) {}
+    CommandRecordingContextGuard(Ctx* ctx, typename Traits::template LockType<Ctx>&& lock)
+        : Base(ctx, std::move(lock)) {}
 
     CommandRecordingContextGuard(const CommandRecordingContextGuard& other) = delete;
     CommandRecordingContextGuard& operator=(const CommandRecordingContextGuard& other) = delete;
@@ -92,8 +90,10 @@ class CommandRecordingContext {
     bool IsValid() const;
 
     static ResultOrError<Ref<BufferBase>> CreateInternalUniformBuffer(DeviceBase* device);
-    static constexpr uint32_t kMaxImmediateSizeD3D11 =
-        std::max(sizeof(RenderImmediates), sizeof(ComputeImmediates));
+    // The number of uint32_t elements in the immediate uniform buffer. Align to 16 bytes since
+    // D3D11 UpdateSubresource1 requires 16 bytes alignment for constant buffer.
+    static constexpr uint32_t kMaxImmediateSlotsD3D11 =
+        Align(std::max(sizeof(RenderImmediates), sizeof(ComputeImmediates)), 16) / sizeof(uint32_t);
 
     void ReleaseKeyedMutexes();
 
@@ -116,7 +116,7 @@ class CommandRecordingContext {
 
     // The uniform buffer for built-in variables.
     Ref<GPUUsableBuffer> mUniformBuffer;
-    std::array<uint32_t, kMaxImmediateSizeD3D11> mUniformBufferData{};
+    std::array<uint32_t, kMaxImmediateSlotsD3D11> mUniformBufferData{};
     bool mUniformBufferDirty = true;
 
     absl::flat_hash_set<Ref<d3d::KeyedMutex>> mAcquiredKeyedMutexes;
@@ -163,7 +163,7 @@ class ScopedCommandRecordingContext : NonCopyable {
                                UINT SrcSubresource,
                                const D3D11_BOX* pSrcBox) const;
     void ClearRenderTargetView(ID3D11RenderTargetView* pRenderTargetView,
-                               const FLOAT ColorRGBA[4]) const;
+                               Span<const float, 4> colorRGBA) const;
     void ClearDepthStencilView(ID3D11DepthStencilView* pDepthStencilView,
                                UINT ClearFlags,
                                FLOAT Depth,
@@ -182,7 +182,7 @@ class ScopedCommandRecordingContext : NonCopyable {
     void Flush1(D3D11_CONTEXT_TYPE ContextType, HANDLE hEvent) const;
 
     // Write immediate data to the uniform buffer.
-    void WriteUniformBufferRange(uint32_t offset, const void* data, size_t size) const;
+    void WriteUniformBufferRange(uint32_t offset, Span<const std::byte> data) const;
     MaybeError FlushUniformBuffer() const;
 
     MaybeError AcquireKeyedMutex(Ref<d3d::KeyedMutex> keyedMutex) const;

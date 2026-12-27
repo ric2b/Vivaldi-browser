@@ -24,11 +24,14 @@
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_congestion_control.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_connection_stats.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_datagram_stats.h"
+#include "third_party/blink/renderer/bindings/modules/v8/v8_web_transport_reliability_mode.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_state_observer.h"
+#include "third_party/blink/renderer/core/fetch/headers.h"
 #include "third_party/blink/renderer/modules/modules_export.h"
 #include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_map.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
+#include "third_party/blink/renderer/platform/heap/collection_support/heap_linked_hash_set.h"
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/heap/prefinalizer.h"
@@ -46,11 +49,12 @@ class ExceptionState;
 class IncomingStream;
 class OutgoingStream;
 class ReadableStream;
-class ReadableByteStreamController;
 class ScriptState;
 class WebTransportCloseInfo;
+class WebTransportDatagramsWritable;
 class WebTransportOptions;
 class WebTransportSendGroup;
+class WebTransportSendOptions;
 class WebTransportSendStreamOptions;
 class WritableStream;
 
@@ -88,15 +92,21 @@ class MODULES_EXPORT WebTransport final
   ReadableStream* incomingBidirectionalStreams();
 
   DatagramDuplexStream* datagrams();
+  WebTransportDatagramsWritable* CreateDatagramsWritable(
+      ScriptState*,
+      WebTransportSendOptions*,
+      ExceptionState&);
   WritableStream* datagramWritable();
   ReadableStream* datagramReadable();
   void close(WebTransportCloseInfo*);
   ScriptPromise<IDLUndefined> ready(ScriptState*);
   ScriptPromise<WebTransportCloseInfo> closed(ScriptState*);
+  ScriptPromise<IDLUndefined> draining(ScriptState*);
   void setDatagramWritableQueueExpirationDuration(double ms);
   ScriptPromise<WebTransportConnectionStats> getStats(ScriptState*);
   const String& protocol();
   WebTransportSendGroup* createSendGroup(ExceptionState&);
+  V8WebTransportReliabilityMode reliability() const;
   V8WebTransportCongestionControl congestionControl() const;
   std::optional<uint16_t> anticipatedConcurrentIncomingUnidirectionalStreams()
       const;
@@ -106,8 +116,11 @@ class MODULES_EXPORT WebTransport final
       const;
   void setAnticipatedConcurrentIncomingBidirectionalStreams(
       std::optional<uint16_t> value);
+  Headers* responseHeaders() const;
+  static bool supportsReliableOnly();
 
   void SetNextSendGroupIdForTesting(uint32_t id) { next_send_group_id_ = id; }
+  wtf_size_t DatagramSinksWithPendingWritesSizeForTesting() const;
 
   // Flushes the connector_ Mojo remote so a pending Connect() call is
   // delivered to the bound receiver. Used by tests that inspect Connect args.
@@ -120,20 +133,25 @@ class MODULES_EXPORT WebTransport final
       mojo::PendingReceiver<network::mojom::blink::WebTransportClient>,
       const scoped_refptr<net::HttpResponseHeaders>& response_headers,
       const String& selected_application_protocol,
-      network::mojom::blink::WebTransportStatsPtr initial_stats) override;
+      network::mojom::blink::WebTransportStatsPtr initial_stats,
+      std::optional<uint32_t> max_datagram_size) override;
   void OnHandshakeFailed(network::mojom::blink::WebTransportErrorPtr) override;
 
   // WebTransportClient implementation
   void OnDatagramReceived(base::span<const uint8_t> data) override;
-  void OnIncomingStreamClosed(uint32_t stream_id, bool fin_received) override;
+  void OnIncomingStreamClosed(uint32_t stream_id,
+                              bool fin_received,
+                              uint64_t bytes_received) override;
   void OnOutgoingStreamClosed(uint32_t stream_id) override;
   void OnReceivedResetStream(uint32_t stream_id,
-                             uint32_t stream_error_code) override;
+                             uint32_t stream_error_code,
+                             uint64_t bytes_received) override;
   void OnReceivedStopSending(uint32_t stream_id,
                              uint32_t stream_error_code) override;
   void OnClosed(
       network::mojom::blink::WebTransportCloseInfoPtr close_info,
       network::mojom::blink::WebTransportStatsPtr final_stats) override;
+  void OnDraining() override;
 
   // Implementation of ExecutionContextLifecycleStateObserver
   void ContextDestroyed() final;
@@ -151,12 +169,25 @@ class MODULES_EXPORT WebTransport final
   // Forwards a StopSending() message to the mojo interface.
   void StopSending(uint32_t stream_id, uint32_t code);
 
+  // Forwards a SetStreamPriority() message to the mojo interface. Used by
+  // WebTransportSendStream when its sendGroup or sendOrder is changed.
+  void SetStreamPriority(
+      uint32_t stream_id,
+      network::mojom::blink::WebTransportStreamPriorityPtr priority);
+
   // Removes the reference to a stream. |has_received_close| indicates whether
   // OnIncomingStreamClosed() was called for this stream before it was
   // forgotten.
   void ForgetIncomingStream(uint32_t stream_id, bool has_received_close);
   // Removes the reference to a stream.
   void ForgetOutgoingStream(uint32_t stream_id);
+
+  // Requests receive stream stats from the network service via Mojo.
+  using ReceiveStreamStatsCallback = base::OnceCallback<void(
+      network::mojom::blink::WebTransportReceiveStreamStatsPtr)>;
+  void GetReceiveStreamStats(uint32_t stream_id,
+                             ReceiveStreamStatsCallback callback);
+  void MaybeGetReceiveStreamStats(uint32_t stream_id);
 
   // Returns true if `OnIncomingStreamClosed()` arrived for a stream that hasn't
   // been created yet. Tests use this to verify that entries in
@@ -167,6 +198,14 @@ class MODULES_EXPORT WebTransport final
   void Trace(Visitor* visitor) const override;
 
  private:
+  struct PendingIncomingStreamClose {
+    bool fin_received = false;
+    uint64_t bytes_received = 0;
+  };
+
+  void ProcessPendingIncomingStreamClose(uint32_t stream_id,
+                                         IncomingStream* stream);
+
   // Nested class to track recently forgotten stream IDs with FIFO eviction.
   // Used to ignore duplicate OnIncomingStreamClosed() calls for streams
   // that were forgotten before the close notification arrived.
@@ -188,10 +227,14 @@ class MODULES_EXPORT WebTransport final
   };
 
   class DatagramUnderlyingSink;
+  class DatagramQueue;
+  class DatagramSource;
   class DatagramUnderlyingSource;
+  class DatagramUnderlyingByteSource;
   class StreamVendingUnderlyingSource;
   class ReceiveStreamVendor;
   class BidirectionalStreamVendor;
+  class PendingStreamCreation;
 
   WebTransport(ScriptState*, const String& url, ExecutionContext* context);
 
@@ -204,8 +247,17 @@ class MODULES_EXPORT WebTransport final
                v8::Local<v8::Value> error,
                bool abruptly);
   void OnConnectionError();
+  void StartPendingStreamCreations();
+  void RejectPendingStreamCreations(v8::Local<v8::Value> error);
   void RejectPendingStreamResolvers(v8::Local<v8::Value> error);
   void HandlePendingGetStatsResolvers(v8::Local<v8::Value> error);
+  void RunPendingReceiveStreamStatsCallbacks();
+  void OnReceiveStreamStatsResponse(
+      uint64_t request_id,
+      network::mojom::blink::WebTransportReceiveStreamStatsPtr stats);
+  void ForgetDatagramUnderlyingSink(DatagramUnderlyingSink*);
+  void RetainDatagramUnderlyingSinkWithPendingWrites(DatagramUnderlyingSink*);
+  void ReleaseDatagramUnderlyingSinkWithPendingWrites(DatagramUnderlyingSink*);
 
   // Result type for ExtractSendStreamOptions().
   struct SendStreamOptions {
@@ -253,12 +305,21 @@ class MODULES_EXPORT WebTransport final
   Member<DatagramDuplexStream> datagrams_;
 
   Member<ReadableStream> received_datagrams_;
-  Member<ReadableByteStreamController> received_datagrams_controller_;
-  Member<DatagramUnderlyingSource> datagram_underlying_source_;
+  Member<DatagramQueue> datagram_queue_;
+  Member<DatagramSource> datagram_source_;
 
   // This corresponds to the [[SentDatagrams]] internal slot in the standard.
   Member<WritableStream> outgoing_datagrams_;
-  Member<DatagramUnderlyingSink> datagram_underlying_sink_;
+  // Tracks the legacy sink and each createWritable() sink without keeping
+  // abandoned streams alive. Sinks unregister on abort (and the legacy sink
+  // also unregisters on close), while Cleanup() takes a strong snapshot before
+  // invoking script.
+  HeapLinkedHashSet<WeakMember<DatagramUnderlyingSink>>
+      datagram_underlying_sinks_;
+  // Keeps createWritable() sinks alive while sends are pending. Entries are
+  // released after the last send callback or during cleanup.
+  HeapHashSet<Member<DatagramUnderlyingSink>>
+      datagram_underlying_sinks_with_pending_writes_;
 
   base::TimeDelta outgoing_datagram_expiration_duration_;
 
@@ -267,9 +328,12 @@ class MODULES_EXPORT WebTransport final
   const KURL url_;
 
   String selected_application_protocol_ = "";
+  Member<Headers> response_headers_;
 
   V8WebTransportCongestionControl congestion_control_{
       V8WebTransportCongestionControl::Enum::kDefault};
+  V8WebTransportReliabilityMode reliability_{
+      V8WebTransportReliabilityMode::Enum::kPending};
 
   std::optional<uint16_t>
       anticipated_concurrent_incoming_unidirectional_streams_;
@@ -301,10 +365,11 @@ class MODULES_EXPORT WebTransport final
               IntWithZeroKeyHashTraits<uint32_t>>
       outgoing_stream_map_;
 
-  // A map from stream id to whether the fin signal was received. When
-  // OnIncomingStreamClosed is called with a stream ID which doesn't have its
-  // corresponding incoming stream, the event is recorded here.
-  HashMap<uint32_t, bool, IntWithZeroKeyHashTraits<uint32_t>>
+  // Final close information for streams whose close notification arrived
+  // before the corresponding renderer stream was created.
+  HashMap<uint32_t,
+          PendingIncomingStreamClose,
+          IntWithZeroKeyHashTraits<uint32_t>>
       closed_potentially_pending_streams_;
 
   HeapMojoRemote<mojom::blink::WebTransportConnector> connector_;
@@ -317,6 +382,8 @@ class MODULES_EXPORT WebTransport final
   using ReadyProperty = ScriptPromiseProperty<IDLUndefined, IDLAny>;
   Member<ReadyProperty> ready_;
   Member<ScriptPromiseProperty<WebTransportCloseInfo, IDLAny>> closed_;
+  using DrainingProperty = ScriptPromiseProperty<IDLUndefined, IDLAny>;
+  Member<DrainingProperty> draining_;
   // True if [[State]] is "connecting".
   bool connection_pending_ = true;
 
@@ -326,10 +393,21 @@ class MODULES_EXPORT WebTransport final
   // Tracks resolvers for in-progress getStats() calls.
   HeapVector<Member<ScriptPromiseResolver<WebTransportConnectionStats>>>
       pending_get_stats_resolvers_;
+  // Tracks receive-stream stats callbacks so they can complete if the
+  // WebTransport Mojo remote disconnects.
+  HashMap<uint64_t,
+          ReceiveStreamStatsCallback,
+          IntWithZeroKeyHashTraits<uint64_t>>
+      pending_receive_stream_stats_callbacks_;
+  uint64_t next_receive_stream_stats_request_id_ = 0;
+  bool cleanup_started_ = false;
 
   // Tracks resolvers for in-progress createSendStream() and
   // createBidirectionalStream() operations so they can be rejected.
   HeapHashSet<Member<ScriptPromiseResolverBase>> create_stream_resolvers_;
+
+  // Stream creation is allowed while the connection is being established.
+  HeapVector<Member<PendingStreamCreation>> pending_stream_creations_;
 
   // The [[ReceivedStreams]] slot.
   // https://w3c.github.io/webtransport/#webtransport-receivedstreams

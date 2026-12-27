@@ -270,13 +270,11 @@ Element* HighestAncestorToWrapMarkup(
       // Retain MathML structure by including ancestor <math> elements.
       // This ensures that when copying MathML content, the semantic context
       // is preserved even for partial selections within math expressions.
-      if (RuntimeEnabledFeatures::MathMLSerializationOnCopyEnabled()) {
-        if (auto* highest_math_element =
-                To<MathMLElement>(HighestEnclosingNodeOfType(
-                    first_node_position, IsMathmlMathElement,
-                    kCanCrossEditingBoundary))) {
-          special_common_ancestor = highest_math_element;
-        }
+      if (auto* highest_math_element =
+              To<MathMLElement>(HighestEnclosingNodeOfType(
+                  first_node_position, IsMathmlMathElement,
+                  kCanCrossEditingBoundary))) {
+        special_common_ancestor = highest_math_element;
       }
     }
   }
@@ -471,8 +469,8 @@ static void TrimFragment(DocumentFragment* fragment,
 DocumentFragment* CreateFragmentFromMarkupWithContext(
     Document& document,
     const String& markup,
-    unsigned fragment_start,
-    unsigned fragment_end,
+    wtf_size_t fragment_start,
+    wtf_size_t fragment_end,
     const String& base_url,
     ParserContentPolicy parser_content_policy) {
   // FIXME: Need to handle the case where the markup already contains these
@@ -727,6 +725,11 @@ void ReplaceChildrenWithFragment(ContainerNode* container,
       RuntimeCallStats::CounterId::kReplaceChildrenWithFragment);
   ContainerNode* container_node(container);
 
+  if (RuntimeEnabledFeatures::ReplaceChildrenWithFragmentFastPathEnabled() &&
+      !fragment->firstChild() && !container_node->hasChildren()) {
+    return;
+  }
+
   ChildListMutationScope mutation(*container_node);
 
   if (!fragment->firstChild()) {
@@ -742,7 +745,10 @@ void ReplaceChildrenWithFragment(ContainerNode* container,
     return;
   }
 
-  container_node->RemoveChildren();
+  if (!RuntimeEnabledFeatures::ReplaceChildrenWithFragmentFastPathEnabled() ||
+      container_node->hasChildren()) {
+    container_node->RemoveChildren();
+  }
   container_node->AppendChild(fragment, exception_state);
 }
 
@@ -812,8 +818,10 @@ static Document* CreateStagingDocumentForMarkupSanitization(
       MakeGarbageCollected<LocalFrameView>(*frame, gfx::Size(800, 600));
   frame->SetView(frame_view);
   // TODO(https://crbug.com/1355751) Initialize `storage_key`.
-  frame->Init(/*opener=*/nullptr, DocumentToken(), /*policy_container=*/nullptr,
-              StorageKey(), /*document_ukm_source_id=*/ukm::kInvalidSourceId,
+  frame->Init(/*opener=*/nullptr, DocumentToken(),
+              /*initiator_state_token=*/InitiatorStateToken(),
+              /*policy_container=*/nullptr, StorageKey(),
+              /*document_ukm_source_id=*/ukm::kInvalidSourceId,
               /*creator_base_url=*/NullUrl());
 
   Document* document = frame->GetDocument();
@@ -856,15 +864,15 @@ static bool StripSvgUseNonLocalHrefs(Node& node) {
 
 namespace {
 
-constexpr unsigned kMaxSanitizationIterations = 16;
+constexpr wtf_size_t kMaxSanitizationIterations = 16;
 
 }  // namespace
 
 String CreateStrictlyProcessedMarkupWithContext(
     Document& document,
     const String& raw_markup,
-    unsigned fragment_start,
-    unsigned fragment_end,
+    wtf_size_t fragment_start,
+    wtf_size_t fragment_end,
     const String& base_url,
     ChildrenOnly children_only,
     ResolveUrls should_resolve_urls,
@@ -879,7 +887,7 @@ String CreateStrictlyProcessedMarkupWithContext(
   // stable, or if we have exceeded the maximum allowed number of iterations.
   String last_markup;
   String markup = raw_markup;
-  for (unsigned iteration = 0;
+  for (wtf_size_t iteration = 0;
        iteration < kMaxSanitizationIterations && last_markup != markup;
        ++iteration) {
     last_markup = markup;
@@ -937,8 +945,8 @@ String CreateStrictlyProcessedMarkupWithContext(
 DocumentFragment* CreateStrictlyProcessedFragmentFromMarkupWithContext(
     Document& document,
     const String& raw_markup,
-    unsigned fragment_start,
-    unsigned fragment_end,
+    wtf_size_t fragment_start,
+    wtf_size_t fragment_end,
     const String& base_url) {
   String sanitized_markup = CreateStrictlyProcessedMarkupWithContext(
       document, raw_markup, fragment_start, fragment_end, NullUrl());

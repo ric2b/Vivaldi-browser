@@ -52,6 +52,8 @@ class MockToolbarUIObserver : public toolbar_ui_api::mojom::ToolbarUIObserver {
               (toolbar_ui_api::mojom::FocusRequestTarget target),
               (override));
 
+  MOCK_METHOD(void, ShowSplitTabsContextMenu, (), (override));
+
  private:
   mojo::Receiver<toolbar_ui_api::mojom::ToolbarUIObserver> receiver_{this};
 };
@@ -67,13 +69,31 @@ class MockToolbarUIServiceDelegate
               HandleContextMenu,
               (toolbar_ui_api::mojom::ContextMenuType,
                const gfx::RectF&,
-               ui::mojom::MenuSourceType),
+               ui::mojom::MenuSourceType,
+               std::optional<uint32_t>),
               (override));
+  MOCK_METHOD(
+      void,
+      ShowOverflowMenu,
+      (std::vector<toolbar_ui_api::mojom::OverflowMenuItemPtr>,
+       const gfx::RectF&,
+       ui::mojom::MenuSourceType,
+       toolbar_ui_api::mojom::ToolbarUIService::ShowOverflowMenuCallback),
+      (override));
   MOCK_METHOD(void,
               ShowContentSettingsBubble,
               (::toolbar_ui_api::mojom::ContentSettingImageType type,
+               bool is_pointer_interaction,
                ::toolbar_ui_api::mojom::ToolbarUIService::
                    ShowContentSettingsBubbleCallback callback),
+              (override));
+  MOCK_METHOD(void,
+              OnContentSettingImagePointerDown,
+              (::toolbar_ui_api::mojom::ContentSettingImageType type),
+              (override));
+  MOCK_METHOD(void,
+              OnPageActionPointerDown,
+              (::toolbar_ui_api::mojom::PageActionId action_id),
               (override));
   MOCK_METHOD(
       void,
@@ -86,6 +106,7 @@ class MockToolbarUIServiceDelegate
   MOCK_METHOD(void,
               OnPageActionChipShowingChanged,
               (::toolbar_ui_api::mojom::PageActionId action_id,
+               bool is_showing,
                ::toolbar_ui_api::mojom::ToolbarUIService::
                    OnPageActionChipShowingChangedCallback callback),
               (override));
@@ -115,11 +136,11 @@ class MockToolbarUIServiceDelegate
               (override));
   MOCK_METHOD(void,
               OnLhsChipMousePressed,
-              (toolbar_ui_api::mojom::LhsChipIdentifier),
+              (toolbar_ui_api::mojom::LhsChipIdentifier, bool),
               (override));
   MOCK_METHOD(void,
               OnLhsChipClicked,
-              (toolbar_ui_api::mojom::LhsChipIdentifier, bool),
+              (toolbar_ui_api::mojom::LhsChipIdentifier, bool, uint32_t),
               (override));
   MOCK_METHOD(void,
               OnLhsChipPointerEntered,
@@ -144,18 +165,27 @@ class MockToolbarUIServiceDelegate
               (override));
   MOCK_METHOD(void, OnHomeButtonDropUrl, (const GURL&), (override));
   MOCK_METHOD(void, OnHomeButtonDropFile, (const gfx::PointF&), (override));
+  MOCK_METHOD(void, OnHomeButtonDropText, (const std::string&), (override));
   MOCK_METHOD(void, OnToolbarDropFile, (const gfx::PointF&), (override));
 
   MOCK_METHOD((base::expected<std::monostate, mojo_base::mojom::ErrorPtr>),
               OnOmniboxAction,
               (toolbar_ui_api::mojom::OmniboxActionPtr action_ptr),
               (override));
-  MOCK_METHOD(void, ShowAvatarMenu, (), (override));
+  MOCK_METHOD(void, ShowAvatarMenu, (bool), (override));
+  MOCK_METHOD(void, OnAvatarButtonMousePressed, (), (override));
   MOCK_METHOD(void, SetAvatarButtonHovered, (bool), (override));
   MOCK_METHOD(void, SetAvatarButtonFocused, (bool), (override));
   MOCK_METHOD(void, SetAvatarButtonIPHPromoShowing, (bool), (override));
   MOCK_METHOD(void, OnAppMenuFocusChanged, (bool), (override));
-  MOCK_METHOD(void, ExecuteExtensionAction, (const std::string&), (override));
+  MOCK_METHOD(void,
+              ExecuteExtensionAction,
+              (const std::string&, bool),
+              (override));
+  MOCK_METHOD(void,
+              OnExtensionActionPointerDown,
+              (const std::string&),
+              (override));
   MOCK_METHOD(void,
               ShowExtensionContextMenu,
               (const std::string&, ui::mojom::MenuSourceType),
@@ -166,6 +196,20 @@ class MockToolbarUIServiceDelegate
       AdjustOmniboxTextForCopy,
       (const std::u16string&, int32_t),
       (override));
+  MOCK_METHOD(void,
+              OnPerformanceInterventionButtonClicked,
+              (bool is_mouse_interaction),
+              (override));
+  MOCK_METHOD(void,
+              OnPerformanceInterventionButtonMousePressed,
+              (),
+              (override));
+  MOCK_METHOD(void,
+              OnMediaButtonClicked,
+              (bool is_mouse_interaction),
+              (override));
+  MOCK_METHOD(void, OnMediaButtonMousePressed, (), (override));
+  MOCK_METHOD(void, OnGlicButtonClicked, (), (override));
 };
 
 class MockBrowserControlsServiceDelegate
@@ -191,19 +235,6 @@ class MockCommandUpdater : public CommandUpdater {
 
   MOCK_METHOD(bool, SupportsCommand, (int id), (const, override));
   MOCK_METHOD(bool, IsCommandEnabled, (int id), (const, override));
-  MOCK_METHOD(bool,
-              ExecuteCommandImpl,
-              (int id,
-               base::TimeTicks time_stamp,
-               std::optional<actions::ActionInvocationContext> context),
-              (override));
-  MOCK_METHOD(bool,
-              ExecuteCommandWithDispositionImpl,
-              (int id,
-               WindowOpenDisposition disposition,
-               base::TimeTicks time_stamp,
-               std::optional<actions::ActionInvocationContext> context),
-              (override));
   MOCK_METHOD(void,
               AddCommandObserver,
               (int id, CommandObserver* observer),
@@ -219,6 +250,15 @@ class MockCommandUpdater : public CommandUpdater {
   MOCK_METHOD(bool, UpdateCommandEnabled, (int id, bool state), (override));
   MOCK_METHOD(void, DisableAllCommands, (), (override));
   MOCK_METHOD(std::vector<int>, GetAllIds, (), (const, override));
+
+ private:
+  MOCK_METHOD(bool,
+              ExecuteCommandWithDispositionAndContext,
+              (int id,
+               WindowOpenDisposition disposition,
+               std::optional<actions::ActionInvocationContext> context,
+               base::TimeTicks time_stamp),
+              (override));
 };
 
 MATCHER_P(MatchesIconUpdate, expected, "") {

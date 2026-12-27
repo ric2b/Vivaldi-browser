@@ -5,18 +5,23 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_contents_user_data.h"
 
 #include "base/test/scoped_feature_list.h"
+#include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_cookie_synchronizer.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_delegate.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/signin/chrome_signin_client_factory.h"
 #include "chrome/browser/signin/identity_test_environment_profile_adaptor.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/contextual_search/mock_contextual_search_session_handle.h"
+#include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/signin/public/base/test_signin_client.h"
 #include "content/public/test/browser_task_environment.h"
 #include "content/public/test/test_web_contents_factory.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "third_party/omnibox_proto/searchbox_config.pb.h"
 
 namespace contextual_tasks {
 
@@ -89,7 +94,7 @@ TEST_F(ContextualTasksWebContentsUserDataTest, SetAndGetModel) {
       std::make_shared<contextual_search::MockContextualSearchSessionHandle>();
   omnibox::SearchboxConfig config;
   auto input_state_model = std::make_unique<contextual_search::InputStateModel>(
-      *mock_handle, config, GURL(), false, false);
+      *mock_handle, config, GURL(), false, false, false);
 
   auto weak_ptr = input_state_model->AsWeakPtr();
 
@@ -149,7 +154,7 @@ TEST_F(ContextualTasksWebContentsUserDataTest,
       identity_test_env_adaptor_->identity_test_env()->MakePrimaryAccountAvailable(
           "primary@example.com", signin::ConsentLevel::kSignin);
   identity_test_env_adaptor_->identity_test_env()->SetCookieAccounts(
-      {{account_info.email, account_info.gaia}});
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId()}});
 
   ContextualTasksWebContentsUserData::CreateForWebContents(web_contents_);
   auto* user_data =
@@ -162,6 +167,7 @@ TEST_F(ContextualTasksWebContentsUserDataTest,
   ASSERT_TRUE(model_weak);
   EXPECT_TRUE(model_weak->browser_identity_matches_aim_identity_for_testing());
 
+  // Reset testing factory to prevent dangling references to stack variables.
   ContextualTasksUiServiceFactory::GetInstance()->SetTestingFactory(
       profile_.get(), base::NullCallback());
 }
@@ -182,7 +188,7 @@ TEST_F(ContextualTasksWebContentsUserDataTest,
       identity_test_env_adaptor_->identity_test_env()->MakePrimaryAccountAvailable(
           "primary@example.com", signin::ConsentLevel::kSignin);
   identity_test_env_adaptor_->identity_test_env()->SetCookieAccounts(
-      {{account_info.email, account_info.gaia}});
+      {{std::string(account_info.GetEmail()), account_info.GetGaiaId()}});
 
   ContextualTasksWebContentsUserData::CreateForWebContents(web_contents_);
   auto* user_data =
@@ -195,6 +201,7 @@ TEST_F(ContextualTasksWebContentsUserDataTest,
   ASSERT_TRUE(model_weak);
   EXPECT_FALSE(model_weak->browser_identity_matches_aim_identity_for_testing());
 
+  // Reset testing factory to prevent dangling references to stack variables.
   ContextualTasksUiServiceFactory::GetInstance()->SetTestingFactory(
       profile_.get(), base::NullCallback());
 }
@@ -234,6 +241,122 @@ TEST_F(ContextualTasksWebContentsUserDataTest,
 
   // Model A weak pointer should now be null (deleted from map).
   EXPECT_FALSE(model_a_weak);
+}
+
+TEST_F(
+    ContextualTasksWebContentsUserDataTest,
+    GetOrCreateInputStateModel_UpdatesStaleEmptyConfigWhenValidConfigAvailable) {
+  // Prepare a valid searchbox config containing active tool definitions.
+  omnibox::SearchboxConfig valid_config;
+  valid_config.mutable_rule_set();
+  auto* tool = valid_config.add_tool_configs();
+  tool->set_tool(omnibox::TOOL_MODE_DEEP_SEARCH);
+  // Set up MockAimEligibilityService to dynamically return `current_config`.
+  const omnibox::SearchboxConfig* current_config = nullptr;
+  AimEligibilityServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(),
+      base::BindRepeating(
+          [](const omnibox::SearchboxConfig** config_ptr,
+             content::BrowserContext* context)
+              -> std::unique_ptr<KeyedService> {
+            auto mock =
+                std::make_unique<testing::NiceMock<MockAimEligibilityService>>(
+                    *Profile::FromBrowserContext(context)->GetPrefs(),
+                    /*template_url_service=*/nullptr,
+                    /*url_loader_factory=*/nullptr,
+                    /*identity_manager=*/nullptr);
+            ON_CALL(*mock, GetSearchboxConfig()).WillByDefault([config_ptr]() {
+              return *config_ptr;
+            });
+            return mock;
+          },
+          &current_config));
+  // Initialize WebContents user data and create a mock session handle.
+  ContextualTasksWebContentsUserData::CreateForWebContents(web_contents_);
+  auto* user_data =
+      ContextualTasksWebContentsUserData::FromWebContents(web_contents_);
+  auto mock_handle =
+      std::make_shared<contextual_search::MockContextualSearchSessionHandle>();
+
+  // Initial creation with empty/null config: model has has_valid_config() ==
+  // false.
+  auto model_initial = user_data->GetOrCreateInputStateModel(*mock_handle);
+  ASSERT_TRUE(model_initial);
+  EXPECT_FALSE(model_initial->has_valid_config());
+  // A non-empty searchbox configuration becomes available.
+  current_config = &valid_config;
+
+  // Calling `GetOrCreateInputStateModel` again should update the existing
+  // cached model in-place rather than invalidating it, preserving
+  // subscriptions.
+  auto model_updated = user_data->GetOrCreateInputStateModel(*mock_handle);
+  ASSERT_TRUE(model_updated);
+  EXPECT_TRUE(model_updated->has_valid_config());
+  // The existing instance is updated in-place without destroying weak pointers.
+  EXPECT_TRUE(model_initial);
+  EXPECT_EQ(model_initial.get(), model_updated.get());
+
+  // Reset testing factory to prevent dangling references to stack variables.
+  AimEligibilityServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), base::NullCallback());
+}
+
+TEST_F(ContextualTasksWebContentsUserDataTest,
+       GetOrCreateInputStateModel_UpdatesIdentityStateOnCacheHit) {
+  class ConfigurableUiService : public FakeUiService {
+   public:
+    ConfigurableUiService(Profile* profile, bool* signed_in, bool* url_match)
+        : FakeUiService(profile),
+          signed_in_(signed_in),
+          url_match_(url_match) {}
+    bool IsSignedInToBrowserWithValidCredentials() override {
+      return *signed_in_;
+    }
+    bool IsUrlForPrimaryAccount(const GURL& url) override {
+      return *url_match_;
+    }
+
+   private:
+    raw_ptr<bool> signed_in_;
+    raw_ptr<bool> url_match_;
+  };
+
+  bool is_signed_in = true;
+  bool is_url_for_primary = true;
+  ContextualTasksUiServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(),
+      base::BindRepeating(
+          [](bool* signed_in, bool* url_match, content::BrowserContext* context)
+              -> std::unique_ptr<KeyedService> {
+            return std::make_unique<ConfigurableUiService>(
+                Profile::FromBrowserContext(context), signed_in, url_match);
+          },
+          &is_signed_in, &is_url_for_primary));
+
+  ContextualTasksWebContentsUserData::CreateForWebContents(web_contents_);
+  auto* user_data =
+      ContextualTasksWebContentsUserData::FromWebContents(web_contents_);
+  auto mock_handle =
+      std::make_shared<contextual_search::MockContextualSearchSessionHandle>();
+
+  auto model_initial = user_data->GetOrCreateInputStateModel(*mock_handle);
+  ASSERT_TRUE(model_initial);
+  EXPECT_TRUE(model_initial->is_signed_in_for_testing());
+  EXPECT_TRUE(
+      model_initial->browser_identity_matches_aim_identity_for_testing());
+
+  // Simulate signing out and retrieving the cached InputStateModel again.
+  is_signed_in = false;
+  is_url_for_primary = false;
+  auto model_updated = user_data->GetOrCreateInputStateModel(*mock_handle);
+  ASSERT_TRUE(model_updated);
+  EXPECT_EQ(model_initial.get(), model_updated.get());
+  EXPECT_FALSE(model_updated->is_signed_in_for_testing());
+  EXPECT_FALSE(
+      model_updated->browser_identity_matches_aim_identity_for_testing());
+
+  ContextualTasksUiServiceFactory::GetInstance()->SetTestingFactory(
+      profile_.get(), base::NullCallback());
 }
 
 }  // namespace contextual_tasks

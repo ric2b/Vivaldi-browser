@@ -1,7 +1,7 @@
 Name: Benchmark - Common
 Short Name: benchmark-common
-URL: https://androidx.dev/snapshots/builds/15935957/artifacts/repository/androidx/benchmark/benchmark-common/1.5.0-SNAPSHOT/benchmark-common-1.5.0-20260724.131734-1.aar
-Version: 1.5.0-SNAPSHOT
+URL: https://androidx.dev/snapshots/builds/16459101/artifacts/repository/androidx/benchmark/benchmark-common/1.6.0-SNAPSHOT/benchmark-common-1.6.0-20260928.125204-1.aar
+Version: 1.6.0-SNAPSHOT
 Update Mechanism: Autoroll
 License: Apache-2.0
 License File: LICENSE
@@ -13,7 +13,7 @@ License Android Compatible: yes
 Description:
 Android Benchmark - Common
 
-See also: https://developer.android.com/jetpack/androidx/releases/benchmark#1.5.0-SNAPSHOT
+See also: https://developer.android.com/jetpack/androidx/releases/benchmark#1.6.0-SNAPSHOT
 
 
 Local Modifications:

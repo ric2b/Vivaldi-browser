@@ -8,9 +8,16 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/test/metrics/histogram_tester.h"
+#include "base/test/scoped_feature_list.h"
+#include "base/time/time.h"
 #include "components/cbor/cbor_buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(USE_CBOR_RUST)
+#include "components/cbor/rust/cbor_rust.h"
+#endif
 
 /* Leveraging RFC 7049 examples from
    https://github.com/cbor/test-vectors/blob/master/appendix_a.json. */
@@ -285,6 +292,8 @@ TEST_P(CBORReaderTest, TestReadString) {
       {"\xc3\xbc", {0x62, 0xc3, 0xbc}},
       {"\xe6\xb0\xb4", {0x63, 0xe6, 0xb0, 0xb4}},
       {"\xf0\x90\x85\x91", {0x64, 0xf0, 0x90, 0x85, 0x91}},
+      {"\xef\xbf\xbe", {0x63, 0xef, 0xbf, 0xbe}},
+      {"\xef\xbf\xbf", {0x63, 0xef, 0xbf, 0xbf}},
   };
 
   for (const StringTestCase& test_case : kStringTestCases) {
@@ -920,105 +929,6 @@ TEST_P(CBORReaderTest, TestReadSimpleValue) {
   }
 }
 
-TEST_P(CBORReaderTest, TestReadFloatingPointNumbers) {
-  static const struct {
-    const double value;
-    const std::vector<uint8_t> cbor_data;
-  } kFloatingPointTestCases[] = {
-      // 16 bit floating point values.
-      {0.5, {0xf9, 0x38, 0x00}},
-      {3.140625, {0xf9, 0x42, 0x48}},
-      {0.0, {0xf9, 0x00, 0x00}},
-      {-0.0, {0xf9, 0x80, 0x00}},
-      {std::numeric_limits<double>::infinity(), {0xf9, 0x7c, 0x00}},
-      {-std::numeric_limits<double>::infinity(), {0xf9, 0xfc, 0x00}},
-      {std::numeric_limits<double>::quiet_NaN(), {0xf9, 0x7e, 0x00}},
-      {std::scalbn(1023.0, -24), {0xf9, 0x03, 0xFF}},
-      {65504, {0xf9, 0x7b, 0xff}},
-      // 32 bit floating point value.
-      {3.1415927410125732, {0xfa, 0x40, 0x49, 0x0f, 0xdb}},
-      {2049.0, {0xfa, 0x45, 0x00, 0x10, 0x00}},
-      // 64 bit floating point value.
-      {3.141592653589793,
-       {0xfb, 0x40, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x18}},
-      {268435455.0, {0xfb, 0x41, 0xaf, 0xff, 0xff, 0xfe, 0x00, 0x00, 0x00}},
-  };
-
-  for (const auto& test_case : kFloatingPointTestCases) {
-    SCOPED_TRACE(testing::Message() << "testing float: " << test_case.value);
-
-    Reader::DecoderError error_code;
-    size_t num_bytes_consumed;
-    Reader::Config config;
-    config.allow_floating_point = true;
-
-    std::optional<Value> cbor = DoRead(test_case.cbor_data, config);
-    ASSERT_TRUE(cbor.has_value());
-    ASSERT_EQ(cbor.value().type(), Value::Type::FLOAT_VALUE);
-    if (std::isnan(test_case.value)) {
-      EXPECT_TRUE(std::isnan(cbor.value().GetDouble()));
-    } else {
-      EXPECT_EQ(cbor.value().GetDouble(), test_case.value);
-    }
-
-    config.error_code_out = &error_code;
-    auto cbor_data_with_extra_byte = WithExtraneousData(test_case.cbor_data);
-
-    cbor = DoRead(cbor_data_with_extra_byte, config);
-    EXPECT_FALSE(cbor.has_value());
-    EXPECT_EQ(error_code, Reader::DecoderError::EXTRANEOUS_DATA);
-
-    config.num_bytes_consumed = &num_bytes_consumed;
-    cbor = DoRead(cbor_data_with_extra_byte, config);
-    ASSERT_TRUE(cbor.has_value());
-    ASSERT_EQ(cbor.value().type(), Value::Type::FLOAT_VALUE);
-    if (std::isnan(test_case.value)) {
-      EXPECT_TRUE(std::isnan(cbor.value().GetDouble()));
-    } else {
-      EXPECT_EQ(cbor.value().GetDouble(), test_case.value);
-    }
-    EXPECT_EQ(error_code, Reader::DecoderError::CBOR_NO_ERROR);
-    EXPECT_EQ(num_bytes_consumed, test_case.cbor_data.size());
-  }
-}
-
-TEST_P(CBORReaderTest, TestReadNonMinimalFloatingPointNumbers) {
-  static const std::vector<uint8_t> test_case_inputs[] = {
-      // 32 bit floats.
-      {0xfa, 0x00, 0x00, 0x00, 0x00},  // 0 as 32 bit float.
-      {0xfa, 0x7f, 0x80, 0x00, 0x00},  // infinity as 32 bit float.
-      {0xfa, 0xff, 0x80, 0x00, 0x00},  // -infinity as 32 bit float.
-      {0xfa, 0x7f, 0xc0, 0x00, 0x00},  // NaN as 32 bit float.
-      {0xfa, 0xff, 0xc0, 0x00, 0x00},  // -NaN as 32 bit float.
-
-      // 64 bit floats.
-      {0xfb, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-       0x00},  // 0 as 64 bit double.
-      {0xfb, 0x7f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00,
-       0x00},  // infinity as 64 bit double.
-      {0xfb, 0xff, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00,
-       0x00},  // -infinity as 64 bit double.
-      {0xfb, 0x7f, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00,
-       0x00},  // NaN as 64 bit double.
-      {0xfb, 0xff, 0xf8, 0x00, 0x00, 0x00, 0x00, 0x00,
-       0x00},  // -NaN as 64 bit double.
-      // 3.1415927410125732 as 64 bit double (fits in 32 bits).
-      {0xfb, 0x40, 0x09, 0x21, 0xfb, 0x60, 0x00, 0x00, 0x00},
-  };
-  for (const auto& input : test_case_inputs) {
-    SCOPED_TRACE(testing::Message() << "Testing non-minimal floating point : "
-                                    << testing::PrintToString(input));
-    Reader::DecoderError error_code;
-    Reader::Config config;
-    config.error_code_out = &error_code;
-    config.allow_floating_point = true;
-
-    std::optional<Value> cbor = DoRead(input, config);
-    EXPECT_FALSE(cbor.has_value());
-    EXPECT_EQ(error_code, Reader::DecoderError::NON_MINIMAL_CBOR_ENCODING);
-  }
-}
-
 TEST_P(CBORReaderTest, TestReadUnsupportedFloatingPointNumbers) {
   static const std::vector<uint8_t> floating_point_cbors[] = {
       // 16 bit floating point value.
@@ -1564,6 +1474,96 @@ TEST_P(CBORReaderTest, TestDefaultMaxNestingLevelBoundary) {
 }
 
 #if BUILDFLAG(USE_CBOR_RUST)
+
+namespace {
+
+// `CBOR.Read.Duration` is only emitted on clients whose clock can measure it.
+int ExpectedDurationCount() {
+  return base::TimeTicks::IsHighResolution() ? 1 : 0;
+}
+
+}  // namespace
+
+TEST_P(CBORReaderTest, MetricsRecordedOnSuccess) {
+  // Only parses that leave the parser choice to `kUseRustCborParser` are
+  // recorded, so drive the parser through the feature rather than through
+  // `Config::use_rust`.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatureState(kUseRustCborParser, GetParam());
+
+  base::HistogramTester histograms;
+  const std::vector<uint8_t> valid_cbor = {0x01};  // Integer 1
+
+  Reader::Config config;
+  ASSERT_TRUE(Reader::Read(valid_cbor, config).has_value());
+
+  histograms.ExpectUniqueSample("CBOR.Read.Result",
+                                Reader::DecoderError::CBOR_NO_ERROR, 1);
+  histograms.ExpectTotalCount("CBOR.Read.Duration", ExpectedDurationCount());
+  histograms.ExpectUniqueSample("CBOR.Read.Size", valid_cbor.size(), 1);
+}
+
+TEST_P(CBORReaderTest, MetricsRecordedOnError) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatureState(kUseRustCborParser, GetParam());
+
+  base::HistogramTester histograms;
+  const std::vector<uint8_t> invalid_cbor = {0x18};  // Incomplete 1-byte int
+
+  Reader::DecoderError error = Reader::DecoderError::CBOR_NO_ERROR;
+  Reader::Config config;
+  config.error_code_out = &error;
+  EXPECT_FALSE(Reader::Read(invalid_cbor, config).has_value());
+  EXPECT_EQ(Reader::DecoderError::INCOMPLETE_CBOR_DATA, error);
+
+  histograms.ExpectUniqueSample("CBOR.Read.Result",
+                                Reader::DecoderError::INCOMPLETE_CBOR_DATA, 1);
+  histograms.ExpectTotalCount("CBOR.Read.Duration", ExpectedDurationCount());
+  histograms.ExpectUniqueSample("CBOR.Read.Size", invalid_cbor.size(), 1);
+}
+
+TEST_P(CBORReaderTest, MetricsNotRecordedWhenParserIsSelectedExplicitly) {
+  // Selecting a parser opts out of the experiment, so nothing is recorded even
+  // when the selection agrees with the feature. Were it recorded, the samples
+  // would be present in whichever arm happened to agree and absent from the
+  // other, skewing the population being compared.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitWithFeatureState(kUseRustCborParser, GetParam());
+
+  base::HistogramTester histograms;
+  const std::vector<uint8_t> valid_cbor = {0x01};  // Integer 1
+
+  // `DoRead()` always sets `Config::use_rust`.
+  ASSERT_TRUE(DoRead(valid_cbor).has_value());
+
+  histograms.ExpectTotalCount("CBOR.Read.Result", 0);
+  histograms.ExpectTotalCount("CBOR.Read.Duration", 0);
+  histograms.ExpectTotalCount("CBOR.Read.Size", 0);
+}
+
+#else
+
+TEST_P(CBORReaderTest, MetricsNotRecordedWithoutRustParser) {
+  // Builds without the Rust parser never query `kUseRustCborParser`, so they
+  // take part in neither arm of the experiment and report nothing at all, even
+  // for a parse that leaves the parser choice to the feature.
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(kUseRustCborParser);
+
+  base::HistogramTester histograms;
+  const std::vector<uint8_t> valid_cbor = {0x01};  // Integer 1
+
+  Reader::Config config;
+  ASSERT_TRUE(Reader::Read(valid_cbor, config).has_value());
+
+  histograms.ExpectTotalCount("CBOR.Read.Result", 0);
+  histograms.ExpectTotalCount("CBOR.Read.Duration", 0);
+  histograms.ExpectTotalCount("CBOR.Read.Size", 0);
+}
+
+#endif  // BUILDFLAG(USE_CBOR_RUST)
+
+#if BUILDFLAG(USE_CBOR_RUST)
 INSTANTIATE_TEST_SUITE_P(,
                          CBORReaderTest,
                          testing::Bool(),
@@ -1576,4 +1576,73 @@ INSTANTIATE_TEST_SUITE_P(,
                          testing::Values(false),
                          [](const auto&) { return "Cpp"; });
 #endif
+
+#if BUILDFLAG(USE_CBOR_RUST)
+
+TEST(CBORReaderRustTest, FfiStreamingDecoderSubmitsChunks) {
+  auto decoder = cbor::rust::Decoder::new_();
+
+  // Test providing a CBOR text string:
+  // 0x62 (Text string of length 2), 'b', 'b'
+  std::vector<uint8_t> data = {0x62, 'b', 'b'};
+  rs_std::SliceRef<const uint8_t> slice(data);
+  auto res = decoder.next_event(slice);
+  ASSERT_TRUE(res.has_value());
+  ASSERT_EQ(res.value().tag, cbor::rust::CborEvent::Tag::String);
+  ASSERT_EQ(res.value().String.__field0, "bb");
+
+  // Test streaming bytestrings (e.g. large response bodies):
+  // 0x44 (Byte string of length 4), 0x01, 0x02, 0x03, 0x04
+  auto decoder2 = cbor::rust::Decoder::new_();
+  std::vector<uint8_t> bytes_data = {0x44, 0x01, 0x02, 0x03, 0x04};
+  rs_std::SliceRef<const uint8_t> bytes_slice(bytes_data);
+  auto res_b1 = decoder2.next_event(bytes_slice);
+  ASSERT_TRUE(res_b1.has_value());
+  ASSERT_EQ(res_b1.value().tag, cbor::rust::CborEvent::Tag::BytesStart);
+  ASSERT_EQ(res_b1.value().BytesStart.__field0, 4);
+
+  auto res_b2 = decoder2.next_event(bytes_slice);
+  ASSERT_TRUE(res_b2.has_value());
+  ASSERT_EQ(res_b2.value().tag, cbor::rust::CborEvent::Tag::BytesChunk);
+  ASSERT_EQ(res_b2.value().BytesChunk.__field0.size(), 4);
+
+  auto res_b3 = decoder2.next_event(bytes_slice);
+  ASSERT_TRUE(res_b3.has_value());
+  ASSERT_EQ(res_b3.value().tag, cbor::rust::CborEvent::Tag::BytesEnd);
+  ASSERT_TRUE(decoder2.is_complete());
+}
+
+TEST(CBORReaderRustTest, FfiStreamingDecoderIncompleteCborDataRollback) {
+  auto decoder = cbor::rust::Decoder::new_();
+
+  // Text string 0x64 ('t', 'e', 's', 't'):
+  std::vector<uint8_t> str_partial = {0x64, 't', 'e'};
+
+  // When incomplete, next_event returns IncompleteCborData without consuming
+  // data:
+  rs_std::SliceRef<const uint8_t> partial_slice(str_partial);
+  auto res = decoder.next_event(partial_slice);
+  ASSERT_TRUE(res.has_value());
+  EXPECT_EQ(res.value().tag, cbor::rust::CborEvent::Tag::NeedsMoreData);
+  EXPECT_EQ(res.value().NeedsMoreData.__field0, 5u);  // 't' 'e' 's' 't' + 1 = 5
+  EXPECT_EQ(partial_slice.size(), 3u);  // Slice was not partially consumed!
+}
+
+TEST(CBORReaderRustTest, FfiStreamingDecoderAllowInvalidUtf8) {
+  cbor::rust::Config config;
+  config.allow_invalid_utf8 = true;
+  config.max_nesting_level = 16;
+  auto decoder = cbor::rust::Decoder::with_config(config);
+
+  std::vector<uint8_t> data = {0x61, 0xFF};
+  rs_std::SliceRef<const uint8_t> slice(data);
+  auto res = decoder.next_event(slice);
+  ASSERT_TRUE(res.has_value());
+  ASSERT_EQ(res.value().tag, cbor::rust::CborEvent::Tag::InvalidUtf8);
+  ASSERT_EQ(res.value().InvalidUtf8.__field0.size(), 1u);
+  EXPECT_EQ(res.value().InvalidUtf8.__field0.to_span()[0], 0xFF);
+}
+
+#endif
+
 }  // namespace cbor

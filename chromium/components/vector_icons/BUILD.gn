@@ -8,6 +8,7 @@ _icons_gen_dir = "$root_build_dir/gen/components/vector_icons"
 
 if (current_toolchain == default_toolchain) {
   import("//build/util/branding.gni")
+
   aggregate_vector_icons("components_vector_icons") {
     icon_directory = "."
 
@@ -27,7 +28,7 @@ if (current_toolchain == default_toolchain) {
       "add_link.icon",
       "add_link_old.icon",
       "add_old.icon",
-      "add_weight500.icon",
+      "add_weight500_custom.icon",
       "ads_chrome_refresh_old.icon",
       "ads_click.icon",
       "ads_click_old.icon",
@@ -280,6 +281,7 @@ if (current_toolchain == default_toolchain) {
       "loyalty_old.icon",
       "magic_button_old.icon",
       "mail.icon",
+      "mail_asterisk.icon",
       "mail_filled.icon",
       "mark_email_read.icon",
       "mark_email_read_old.icon",
@@ -416,6 +418,7 @@ if (current_toolchain == default_toolchain) {
       "settings_old.icon",
       "settings_outline_old.icon",
       "shield.icon",
+      "shield_question.icon",
       "shopping_bag.icon",
       "shopping_bag_old.icon",
       "shopping_bag_refresh_old.icon",
@@ -455,8 +458,10 @@ if (current_toolchain == default_toolchain) {
       "sync_saved_locally_off.icon",
       "sync_saved_locally_off_old.icon",
       "sync_saved_locally_old.icon",
+      "table_chart.icon",
       "tenancy_filled.icon",
       "tenancy_old.icon",
+      "text_select_end.icon",
       "thumb_down.icon",
       "thumb_down_filled.icon",
       "thumb_down_filled_old.icon",
@@ -518,6 +523,7 @@ if (current_toolchain == default_toolchain) {
       "warning_off.icon",
       "warning_old.icon",
       "warning_outline_old.icon",
+      "wb_incandescent.icon",
       "work.icon",
       "work_old.icon",
     ]
@@ -539,7 +545,8 @@ if (current_toolchain == default_toolchain) {
         "google_chrome/google_drive_monochrome.icon",
         "google_chrome/google_g_logo.icon",
         "google_chrome/google_g_logo_monochrome.icon",
-        "google_chrome/google_gmail.icon",
+        "google_chrome/google_gmail.icon",  # Monochrome outline.
+        "google_chrome/google_gmail_logo.icon",  # 4-color logo.
         "google_chrome/google_keep_note.icon",
         "google_chrome/google_lens_full_logo.icon",
         "google_chrome/google_lens_full_logo_dark.icon",
@@ -557,6 +564,7 @@ if (current_toolchain == default_toolchain) {
         "google_chrome/google_wallet.icon",
         "google_chrome/google_wallet_monochrome.icon",
         "google_chrome/gshield.icon",
+        "google_chrome/mic_detect_auto.icon",
         "google_chrome/page_insights.icon",
         "google_chrome/page_insights_color.icon",
         "google_chrome/pen_spark.icon",

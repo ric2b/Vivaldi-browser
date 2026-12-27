@@ -16,6 +16,7 @@
 #define EIGEN_RUNTIME_NO_MALLOC
 
 #include "main.h"
+#include "fp_control.h"
 #include "tridiag_test_matrices.h"
 #include <Eigen/SVD>
 #include <cstdlib>
@@ -70,7 +71,6 @@ void compare_bdc_jacobi_instance(bool structure_as_m, int algoswap = 16) {
 template <typename MatrixType>
 void bdcsvd_thin_full_options(const MatrixType& input = MatrixType()) {
   svd_thin_full_option_checks<MatrixType, 0>(input);
-  svd_verify_constructor_options_assert<BDCSVD<MatrixType>>(input);
 }
 
 template <typename MatrixType>
@@ -79,7 +79,6 @@ void bdcsvd_asserts(const MatrixType& input = MatrixType()) {
   svd_fill_random(m);
 
   svd_verify_assert<MatrixType>(m);
-  svd_verify_constructor_options_assert<BDCSVD<MatrixType>>(m);
 }
 
 template <typename MatrixType>
@@ -257,12 +256,174 @@ void bdcsvd_fast_math_regression_1588() {
 
   MatrixXd reconstruction = svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().transpose();
   const double relative_error = (reconstruction - matrix).norm() / matrix.norm();
-  VERIFY(relative_error < 1e-10);
+  // Deterministic input (fixed seed); the reconstruction is backward stable, so the relative error stays near eps.
+  VERIFY(relative_error < 64 * NumTraits<double>::epsilon());
 }
 #endif
 
+// An all-subnormal matrix, which a SIMD unit that flushes subnormal inputs (ARMv7 NEON, Arm FZ, DAZ) reads as zero in
+// the maxCoeff() selecting the scale: recovering the maximum from the representation and scaling through integer
+// significands keeps the decomposition, and the singular values come back through the subnormal range exactly. The
+// switch size below the dimensions keeps the divide-and-conquer path rather than the JacobiSVD fallback.
+template <typename MatrixType>
+void bdcsvd_flushed_subnormal_matrix(Index rows, Index cols) {
+  using RealScalar = typename MatrixType::RealScalar;
+  const MatrixType m = svd_subnormal_fixture<MatrixType>(rows, cols);
+  const int k = 60;
+  const MatrixType ms = m.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  BDCSVD<MatrixType, ComputeFullU | ComputeFullV> scaled;
+  scaled.setSwitchSize(8);
+  scaled.compute(ms);
+  forEachFlushToZeroMode([&](FlushToZeroMode) {
+    BDCSVD<MatrixType, ComputeFullU | ComputeFullV> svd;
+    svd.setSwitchSize(8);
+    svd.compute(m);
+    svd_check_flushed_subnormal(svd, scaled, m, k);
+  });
+}
+
+// The bidiagonal entry point, on both sides of the switch size: divide and conquer above it, JacobiSVD below.
+template <typename RealScalar>
+void bdcsvd_flushed_subnormal_bidiagonal(Index n, int switchSize) {
+  using Vec = Matrix<RealScalar, Dynamic, 1>;
+  using Mat = Matrix<RealScalar, Dynamic, Dynamic>;
+  const Vec diagonal = svd_subnormal_fixture<Vec>(n, 1), superdiagonal = svd_subnormal_fixture<Vec>(n - 1, 1);
+  const int k = 60;
+  const Vec ds = diagonal.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  const Vec ss = superdiagonal.unaryExpr(internal::scale_by_exponent_op<RealScalar>(k));
+  Mat B = Mat::Zero(n, n);
+  B.diagonal() = diagonal;
+  B.diagonal(1) = superdiagonal;
+  BDCSVD<Mat, ComputeFullU | ComputeFullV> scaled;
+  scaled.setSwitchSize(switchSize);
+  scaled.compute(ds, ss);
+  forEachFlushToZeroMode([&](FlushToZeroMode) {
+    BDCSVD<Mat, ComputeFullU | ComputeFullV> svd;
+    svd.setSwitchSize(switchSize);
+    svd.compute(diagonal, superdiagonal);
+    svd_check_flushed_subnormal(svd, scaled, B, k);
+  });
+}
+
+void bdcsvd_power_of_two_scaling() {
+  // Reciprocal scaling rounds the smaller singular value down by one ULP in both entry paths.
+  const Index size = 20;
+  VectorXf diagonal = VectorXf::Zero(size);
+  diagonal(0) = numext::bit_cast<float>(numext::uint32_t(0x13afd4a1));
+  diagonal(1) = numext::bit_cast<float>(numext::uint32_t(0x11525720));
+
+  MatrixXf matrix = MatrixXf::Zero(size, size + 1);
+  matrix.leftCols(size).diagonal() = diagonal;
+  BDCSVD<MatrixXf> denseSvd;
+  denseSvd.setSwitchSize(8);
+  denseSvd.compute(matrix);
+  VERIFY_IS_EQUAL(denseSvd.singularValues()(0), diagonal(0));
+  VERIFY_IS_EQUAL(denseSvd.singularValues()(1), diagonal(1));
+
+  BDCSVD<MatrixXf> bidiagonalSvd;
+  bidiagonalSvd.setSwitchSize(8);
+  bidiagonalSvd.compute(diagonal, VectorXf::Zero(size - 1));
+  VERIFY_IS_EQUAL(bidiagonalSvd.singularValues()(0), diagonal(0));
+  VERIFY_IS_EQUAL(bidiagonalSvd.singularValues()(1), diagonal(1));
+
+  // A subnormal coupling remains significant relative to a uniformly tiny bidiagonal matrix. Scale it without first
+  // feeding the subnormal operand to packet arithmetic, which flushes it on ARMv7 NEON.
+  const auto checkSubnormalCoupling = [&]() {
+    volatile float normalMin = (std::numeric_limits<float>::min)();
+    const float largest = 256.0f * normalMin;
+    // Construct min_normal / 2 without arithmetic that FTZ would flush before it reaches the solver.
+    const float coupling = numext::bit_cast<float>(numext::uint32_t(0x00400000));
+    diagonal.setZero();
+    diagonal(0) = largest;
+    VectorXf superdiagonal = VectorXf::Zero(size - 1);
+    superdiagonal(0) = coupling;
+    VERIFY_IS_EQUAL(numext::bit_cast<numext::uint32_t>(superdiagonal(0)), numext::uint32_t(0x00400000));
+    const float expectedRatio = numext::sqrt(1.0f + 1.0f / (512.0f * 512.0f));
+    for (int switchSize : {8, 32}) {
+      bidiagonalSvd.setSwitchSize(switchSize);
+      bidiagonalSvd.compute(diagonal, superdiagonal);
+      VERIFY(numext::abs(bidiagonalSvd.singularValues()(0) / largest - expectedRatio) <=
+             2.0f * NumTraits<float>::epsilon());
+    }
+  };
+  checkSubnormalCoupling();
+  ScopedFlushToZero ftz;
+  checkSubnormalCoupling();
+}
+
+template <typename RealScalar>
+void bdcsvd_secular_extrapolation() {
+  using Mat = Matrix<RealScalar, Dynamic, Dynamic>;
+  using Vec = Matrix<RealScalar, Dynamic, 1>;
+  for (Index n : {31, 32, 33, 63, 64, 65, 127, 128, 129}) {
+    Mat bidiagonal = Mat::Zero(n, n);
+    Vec diagonal = Vec::Random(n), superdiagonal = Vec::Random(n - 1);
+    for (int kind = 0; kind < 3; ++kind) {
+      if (kind == 1) {
+        diagonal.setOnes();
+        superdiagonal *= numext::sqrt(NumTraits<RealScalar>::epsilon());
+      } else if (kind == 2) {
+        diagonal = Vec::LinSpaced(n, RealScalar(0), RealScalar(1));
+        superdiagonal.setRandom();
+        for (Index i = 0; i + 1 < n; i += 7) superdiagonal(i) = RealScalar(0);
+      }
+      bidiagonal.diagonal() = diagonal;
+      bidiagonal.template diagonal<1>() = superdiagonal;
+      BDCSVD<Mat, ComputeFullU | ComputeFullV> svd(diagonal, superdiagonal);
+      VERIFY_IS_EQUAL(svd.info(), Success);
+      // Reconstruction and orthogonality each accumulate O(n * epsilon) rounding.
+      const RealScalar bound = RealScalar(64 * n) * NumTraits<RealScalar>::epsilon();
+      VERIFY((bidiagonal - svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().transpose()).norm() <=
+             bound * bidiagonal.norm());
+      const Mat identity = Mat::Identity(n, n);
+      VERIFY((svd.matrixU().transpose() * svd.matrixU() - identity).norm() <= bound);
+      VERIFY((svd.matrixV().transpose() * svd.matrixV() - identity).norm() <= bound);
+      JacobiSVD<Mat> reference(bidiagonal);
+      VERIFY((svd.singularValues() - reference.singularValues()).norm() <= bound * bidiagonal.norm());
+      BDCSVD<Mat> valuesOnly(diagonal, superdiagonal);
+      VERIFY_IS_EQUAL(valuesOnly.info(), Success);
+      VERIFY((valuesOnly.singularValues() - reference.singularValues()).norm() <= bound * bidiagonal.norm());
+    }
+  }
+}
+
+template <typename Scalar, int StorageOrder>
+void bdcsvd_qr_crossover() {
+  using RealScalar = typename NumTraits<Scalar>::Real;
+  using Mat = Matrix<Scalar, Dynamic, Dynamic, StorageOrder>;
+  constexpr int options = ComputeThinU | ComputeThinV;
+  for (Index n : {16, 31}) {
+    for (Index rows : {4 * n - 1, 4 * n, 4 * n + 3, 4 * n + 4}) {
+      Mat tall = Mat::Random(rows, n);
+      tall.col(1) = tall.col(0);
+      for (bool transpose : {false, true}) {
+        Mat a;
+        if (transpose)
+          a = tall.adjoint();
+        else
+          a = tall;
+        BDCSVD<Mat, options> svd(a);
+        BDCSVD<Mat, options | int(DisableQRDecomposition)> direct(a);
+        VERIFY_IS_EQUAL(svd.info(), Success);
+        VERIFY_IS_EQUAL(direct.info(), Success);
+        const RealScalar bound = RealScalar(64 * rows) * NumTraits<RealScalar>::epsilon();
+        VERIFY((a - svd.matrixU() * svd.singularValues().asDiagonal() * svd.matrixV().adjoint()).norm() <=
+               bound * a.norm());
+        const Mat identity = Mat::Identity(n, n);
+        VERIFY((svd.matrixU().adjoint() * svd.matrixU() - identity).norm() <= bound);
+        VERIFY((svd.matrixV().adjoint() * svd.matrixV() - identity).norm() <= bound);
+        VERIFY((svd.singularValues() - direct.singularValues()).norm() <= bound * a.norm());
+      }
+    }
+  }
+}
+
 EIGEN_DECLARE_TEST(bdcsvd) {
-  CALL_SUBTEST_1((bdcsvd_asserts<Matrix3f>()));
+  CALL_SUBTEST_60((svd_normal_equation_roundoff<float, ColMajor>()));
+  CALL_SUBTEST_60((svd_normal_equation_roundoff<double, RowMajor>()));
+  CALL_SUBTEST_61((svd_normal_equation_roundoff<std::complex<float>, RowMajor>()));
+  CALL_SUBTEST_61((svd_normal_equation_roundoff<std::complex<double>, ColMajor>()));
+
   CALL_SUBTEST_2((bdcsvd_asserts<Matrix4d>()));
   CALL_SUBTEST_3((bdcsvd_asserts<Matrix<float, 10, 7>>()));
   CALL_SUBTEST_4((bdcsvd_asserts<Matrix<float, 7, 10>>()));
@@ -317,14 +478,15 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_42((bdcsvd_method<Matrix2cd>()));
   CALL_SUBTEST_43((bdcsvd_method<Matrix3f>()));
 
-  // Test problem size constructors
-  CALL_SUBTEST_44(BDCSVD<MatrixXf>(10, 10));
-
   // Check that preallocation avoids subsequent mallocs
   // Disabled because not supported by BDCSVD
   // CALL_SUBTEST_9( svd_preallocate<void>() );
 
   CALL_SUBTEST_45(svd_underoverflow<void>());
+  CALL_SUBTEST_45(bdcsvd_power_of_two_scaling());
+  CALL_SUBTEST_45((svd_zero_matrix_solvers<Matrix3d>(3, 3)));
+  CALL_SUBTEST_45((svd_zero_matrix_solvers<Matrix<float, 2, 5>>(2, 5)));
+  CALL_SUBTEST_45((svd_zero_matrix_solvers<MatrixXcf>(5, 3)));
 
   // Without total deflation issues.
   CALL_SUBTEST_46((compare_bdc_jacobi_instance(true)));
@@ -342,4 +504,15 @@ EIGEN_DECLARE_TEST(bdcsvd) {
   CALL_SUBTEST_52((bdcsvd_bidiagonal_hard_cases<double>()));
   CALL_SUBTEST_53((bdcsvd_extreme_scale_regressions()));
   CALL_SUBTEST_54((bdcsvd_fast_math_regression_1588()));
+  CALL_SUBTEST_55((bdcsvd_secular_extrapolation<float>()));
+  CALL_SUBTEST_56((bdcsvd_secular_extrapolation<double>()));
+  CALL_SUBTEST_57((bdcsvd_qr_crossover<float, ColMajor>()));
+  CALL_SUBTEST_58((bdcsvd_qr_crossover<double, RowMajor>()));
+  CALL_SUBTEST_59((bdcsvd_qr_crossover<std::complex<double>, ColMajor>()));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXf>(12, 10)));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXd>(10, 12)));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_matrix<MatrixXcd>(10, 10)));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<float>(12, 8)));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(16, 8)));
+  CALL_SUBTEST_60((bdcsvd_flushed_subnormal_bidiagonal<double>(6, 8)));
 }

@@ -17,15 +17,16 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
-#include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
 #include "components/sessions/content/content_test_helper.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
@@ -58,7 +59,8 @@ class SessionRestoreInteractiveTest : public InProcessBrowserTest {
     return InProcessBrowserTest::SetUpUserDataDirectory();
   }
 
-  BrowserWindowInterface* QuitBrowserAndRestore(Browser* browser) {
+  BrowserWindowInterface* QuitBrowserAndRestore(
+      BrowserWindowInterface* browser) {
     Profile* profile = browser->GetProfile();
 
     // Close the browser.
@@ -242,8 +244,6 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreInteractiveTest,
 class SessionRestoreVerticalTabsInteractiveTest
     : public SessionRestoreInteractiveTest {
  protected:
-  base::test::ScopedFeatureList scoped_feature_list_{tabs::kVerticalTabs};
-
   const bool kIsCollapsed = true;
   const int kUncollapsedWidth = 200;
 };
@@ -296,14 +296,14 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreAshInteractiveTest, MultiWindowTabLoad) {
   const gfx::Rect bounds(0, 0, 600, 400);
 
   // Creates 2 browser windows with one fully occludes the other.
-  Browser* browser1 = browser();
+  BrowserWindowInterface* browser1 = browser();
   const GURL kUrlWindow1("data:,window 1");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser1, kUrlWindow1));
   browser1->GetWindow()->SetBounds(bounds);
 
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   chrome::NewWindow(browser1);
-  Browser* browser2 = browser_created_observer.Wait();
+  BrowserWindowInterface* browser2 = browser_created_observer.Wait();
   browser2->GetWindow()->SetBounds(bounds);
 
   ui_test_utils::WaitUntilBrowserBecomeActive(browser2);
@@ -312,10 +312,10 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreAshInteractiveTest, MultiWindowTabLoad) {
 
   EXPECT_EQ(
       content::Visibility::OCCLUDED,
-      browser1->tab_strip_model()->GetActiveWebContents()->GetVisibility());
+      browser1->GetTabStripModel()->GetActiveWebContents()->GetVisibility());
   EXPECT_EQ(
       content::Visibility::VISIBLE,
-      browser2->tab_strip_model()->GetActiveWebContents()->GetVisibility());
+      browser2->GetTabStripModel()->GetActiveWebContents()->GetVisibility());
 
   // Quit and restore.
   QuitMultiWindowBrowserAndRestore(profile, /*wait_for_tab_loading=*/false);

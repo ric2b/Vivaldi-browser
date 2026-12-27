@@ -17,8 +17,16 @@ void TemplateURLHelper::ParseParameters(
   constexpr bool is_mobile = false;
 #endif
 
+  // VB-132201: NEVER! remove a replacement parameter handled here. Custom engines
+  // forked from old prepopulated data, and engines synced from old clients,
+  // keep the raw placeholder forever. Map legacy placeholders to the current
+  // referral string. Only remove one when the partner has no referral at all.
   if (parameter == "ddg:Referral") {
     url->insert(start, is_mobile ? "t=vivaldim" : "t=vivaldi");
+  } else if (parameter.starts_with("ecosia:Referral_")) {
+    // NOTE(konrad@vivaldi.com): VB-132201 - handle the legacy replacement,
+    // with the current referral string.
+    url->insert(start, "tt=vivaldi");
   } else if (parameter == "yandex:vivaldiReferralID") {
     url->insert(start, is_mobile ? "clid=2358106" : "clid=2207714");
   } else if (parameter == "vivaldi:kagiToken") {

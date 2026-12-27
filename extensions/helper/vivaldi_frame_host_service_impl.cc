@@ -6,7 +6,9 @@
 #include "content/browser/renderer_host/page_impl.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 
-#include "extensions/schema/pip_private.h"
+#if !BUILDFLAG(IS_ANDROID)
+#include "extensions/schema/pip_private.h"  // VAB-13437
+#endif
 #include "extensions/tools/vivaldi_tools.h"
 #include "ui/content/vivaldi_tab_check.h"
 
@@ -42,6 +44,9 @@ void VivaldiFrameHostServiceImpl::BindHandler(
   service->receiver_.Bind(std::move(receiver));
 }
 
+// Vivaldi VAB-12623: these mojom methods are [EnableIfNot=is_android]; the
+// interface omits them on Android, so guard the implementations to match.
+#if !BUILDFLAG(IS_ANDROID)
 void VivaldiFrameHostServiceImpl::NotifyMediaElementAdded() {
   // TODO(igor@vivaldi.com): Consider broadcasting events originating in web
   // panels, not only tabs.
@@ -74,3 +79,4 @@ void VivaldiFrameHostServiceImpl::DidChangeLoadProgressExtended(
   page.vivaldi_update_load_counters(loaded_bytes_delta, loaded_resource_delta,
                                     started_resource_delta);
 }
+#endif  // !BUILDFLAG(IS_ANDROID)

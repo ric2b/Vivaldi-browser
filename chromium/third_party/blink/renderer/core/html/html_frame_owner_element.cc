@@ -42,7 +42,6 @@
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/events/current_input_event.h"
 #include "third_party/blink/renderer/core/execution_context/execution_context.h"
-#include "third_party/blink/renderer/core/exported/web_plugin_container_impl.h"
 #include "third_party/blink/renderer/core/fetch/fetch_later_util.h"
 #include "third_party/blink/renderer/core/frame/csp/content_security_policy.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
@@ -89,14 +88,6 @@
 namespace blink {
 
 namespace {
-
-using PluginSet = HeapHashSet<Member<WebPluginContainerImpl>>;
-PluginSet& PluginsPendingDispose() {
-  using PluginSetHolder = DisallowNewWrapper<PluginSet>;
-  DEFINE_STATIC_LOCAL(Persistent<PluginSetHolder>, holder,
-                      (MakeGarbageCollected<PluginSetHolder>()));
-  return holder->Value();
-}
 
 bool DoesParentAllowLazyLoadingChildren(Document& document) {
   LocalFrame* containing_frame = document.GetFrame();
@@ -169,21 +160,6 @@ SubframeLoadingDisabler::DisabledSubtreeRoots() {
   return nodes;
 }
 
-// static
-int HTMLFrameOwnerElement::PluginDisposeSuspendScope::suspend_count_ = 0;
-
-void HTMLFrameOwnerElement::PluginDisposeSuspendScope::
-    PerformDeferredPluginDispose() {
-  DCHECK_EQ(suspend_count_, 1);
-  suspend_count_ = 0;
-
-  PluginSet dispose_set;
-  PluginsPendingDispose().swap(dispose_set);
-  for (const auto& plugin : dispose_set) {
-    plugin->Dispose();
-  }
-}
-
 HTMLFrameOwnerElement::HTMLFrameOwnerElement(const QualifiedName& tag_name,
                                              Document& document)
     : HTMLElement(tag_name, document),
@@ -248,18 +224,7 @@ void HTMLFrameOwnerElement::DidChangeIsInCanvasSubtree() {
       root->SetIsInCanvasSubtree(IsInCanvasSubtree());
       if (auto* layout_view = inner_document->GetLayoutView()) {
         layout_view->SetNeedsPaintPropertyUpdate();
-        layout_view->Layer()->SetNeedsRepaint();
-        // At this point we do not know if the layout view background etc.
-        // will be painted by the layout view itself or the scrollable area.
-        // So invalidate both display item clients.
-        ObjectPaintInvalidator(*layout_view)
-            .InvalidateDisplayItemClient(
-                *layout_view, PaintInvalidationReason::kUncacheable);
-        ObjectPaintInvalidator(*layout_view)
-            .InvalidateDisplayItemClient(
-                layout_view->GetScrollableArea()
-                    ->GetScrollingBackgroundDisplayItemClient(),
-                PaintInvalidationReason::kUncacheable);
+        layout_view->SetSubtreeShouldDoFullPaintInvalidation();
       }
     }
   }
@@ -424,14 +389,6 @@ FocusgroupFlags HTMLFrameOwnerElement::NativeArrowKeyAxes() const {
   // Frames (iframe/frame) and object/embed elements host content that
   // typically has its own arrow key handling.
   return FocusgroupFlags::kInline | FocusgroupFlags::kBlock;
-}
-
-void HTMLFrameOwnerElement::DisposePluginSoon(WebPluginContainerImpl* plugin) {
-  if (PluginDisposeSuspendScope::suspend_count_) {
-    PluginsPendingDispose().insert(plugin);
-    PluginDisposeSuspendScope::suspend_count_ |= 1;
-  } else
-    plugin->Dispose();
 }
 
 void HTMLFrameOwnerElement::NaturalSizingInfoChanged() {
@@ -632,14 +589,9 @@ void HTMLFrameOwnerElement::SetEmbeddedContentView(
 
   EmbeddedContentView* old_view = embedded_content_view_.Get();
   embedded_content_view_ = embedded_content_view;
-  if (old_view) {
-    if (old_view->IsAttached()) {
-      old_view->DetachFromLayout();
-      if (old_view->IsPluginView())
-        DisposePluginSoon(To<WebPluginContainerImpl>(old_view));
-      else
-        old_view->Dispose();
-    }
+  if (old_view && old_view->IsAttached()) {
+    old_view->DetachFromLayout();
+    old_view->Dispose();
   }
 
   FrameOwnerPropertiesChanged();
@@ -792,8 +744,6 @@ bool HTMLFrameOwnerElement::LoadOrRedirectSubframe(
   }
 
   request.SetReferrerPolicy(ReferrerPolicyAttribute());
-  request.SetHasUserGesture(
-      LocalFrame::HasTransientUserActivation(GetDocument().GetFrame()));
 
   network::mojom::blink::TrustTokenParamsPtr trust_token_params =
       ConstructTrustTokenParams();

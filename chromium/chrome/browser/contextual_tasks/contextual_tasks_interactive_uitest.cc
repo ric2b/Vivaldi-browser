@@ -10,53 +10,86 @@
 #include "base/command_line.h"
 #include "base/files/file_util.h"
 #include "base/functional/callback_forward.h"
+#include "base/memory/weak_ptr.h"
 #include "base/path_service.h"
 #include "base/strings/escape.h"
+#include "base/strings/strcat.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/user_action_tester.h"
+#include "base/test/run_until.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_cookie_synchronizer.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_extension_bridge.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_interactive_test_base.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_side_panel_coordinator.h"
+#include "chrome/browser/contextual_tasks/contextual_tasks_test_user_variation.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_interface.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_utils.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_web_view.h"
 #include "chrome/browser/contextual_tasks/mock_contextual_tasks_ui_service_delegate.h"
+#include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
+#include "chrome/browser/ui/lens/lens_overlay_controller.h"
+#include "chrome/browser/ui/lens/lens_search_controller.h"
+#include "chrome/browser/ui/lens/test_lens_overlay_query_controller.h"
+#include "chrome/browser/ui/lens/test_lens_search_controller.h"
+#include "chrome/browser/ui/location_bar/location_bar.h"
+#include "chrome/browser/ui/omnibox/omnibox_controller.h"
+#include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
+#include "chrome/browser/ui/omnibox/omnibox_view.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/toolbar/pinned_action_toolbar_button.h"
+#include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
+#include "chrome/browser/ui/views/toolbar/webui_toolbar_web_view.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths.h"
+#include "chrome/common/chrome_switches.h"
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
 #include "components/contextual_search/contextual_search_types.h"
+#include "components/contextual_search/mock_contextual_search_session_handle.h"
 #include "components/contextual_search/pref_names.h"
+#include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/contextual_tasks_service.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/contextual_tasks/public/host_override.h"
 #include "components/lens/contextual_input.h"
 #include "components/lens/lens_features.h"
+#include "components/lens/lens_overlay_permission_utils.h"
+#include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/signin/public/identity_manager/identity_test_utils.h"
+#include "components/strings/grit/components_strings.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_test.h"
@@ -65,6 +98,8 @@
 #include "content/public/test/file_system_chooser_test_helpers.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/url_loader_interceptor.h"
+#include "extensions/common/constants.h"
+#include "extensions/common/extension_features.h"
 #include "net/base/net_errors.h"
 #include "net/base/url_util.h"
 #include "net/dns/mock_host_resolver.h"
@@ -77,263 +112,96 @@
 #include "third_party/lens_server_proto/lens_overlay_server.pb.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/base/accelerators/accelerator.h"
+#include "ui/base/clipboard/clipboard_monitor.h"
+#include "ui/base/clipboard/clipboard_observer.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
 
 using testing::_;
 
 namespace {
-constexpr char kMockAimPagePath[] = "chrome/test/data/mock_aim_page.html";
-constexpr char kMockAimPageHost[] = "www.google.com";
 
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kPrimaryTab);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kGenericTab);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kGenericTab2);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kInnerWebContentsId);
 DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kNewTabId);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWebUIToolbarId);
 DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kElementExistsEvent);
 DEFINE_LOCAL_CUSTOM_ELEMENT_EVENT_TYPE(kElementDoesNotExistEvent);
+using MockContextualTasksEligibilityManager =
+    contextual_tasks::TestContextualTasksEligibilityManager;
+using MockContextualTasksUiService =
+    contextual_tasks::TestContextualTasksUiService;
 
-constexpr char kCujInterceptionUrl[] = "https://www.google.com/search?udm=50";
-
-class TestTabContextualizationController
-    : public lens::TabContextualizationController {
+class ClipboardTextObserver
+    : public ui::test::ObservationStateObserver<std::u16string,
+                                                ui::ClipboardMonitor,
+                                                ui::ClipboardObserver> {
  public:
-  inline static SkColor screenshot_color_ = SK_ColorRED;
+  explicit ClipboardTextObserver(ui::ClipboardMonitor* clipboard_monitor)
+      : ObservationStateObserver<std::u16string,
+                                 ui::ClipboardMonitor,
+                                 ui::ClipboardObserver>(clipboard_monitor) {
+    PollClipboard();
+  }
+  ~ClipboardTextObserver() override = default;
 
-  explicit TestTabContextualizationController(tabs::TabInterface* tab)
-      : lens::TabContextualizationController(tab) {}
-  ~TestTabContextualizationController() override = default;
-
-  void CaptureScreenshot(
-      std::optional<lens::ImageEncodingOptions> image_options,
-      CaptureScreenshotCallback callback) override {
-    SkBitmap bitmap;
-    bitmap.allocN32Pixels(100, 100, /*isOpaque=*/true);
-    bitmap.eraseColor(screenshot_color_);
-    std::move(callback).Run(bitmap);
+  // ObservationStateObserver:
+  std::u16string GetStateObserverInitialState() const override {
+    return std::u16string();
   }
 
- protected:
-  bool IsPageContextEligible(
-      const GURL& url,
-      const std::vector<optimization_guide::FrameMetadata>& frame_metadata)
-      override {
-    return true;
+  // ClipboardObserver:
+  void OnClipboardDataChanged() override { PollClipboard(); }
+
+ private:
+  void PollClipboard() {
+    // When using `ui::TestClipboard` (via
+    // `content::BrowserTestClipboardScope`), clipboard reads/writes are
+    // synchronous. If we poll the clipboard synchronously during construction,
+    // the state change will be triggered before Kombucha has finished
+    // registering this observer, causing it to miss the notification. Deferring
+    // the poll via `PostTask` ensures the observer is fully registered and
+    // ready to receive the state change.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&ClipboardTextObserver::PollClipboardImpl,
+                                  weak_ptr_factory_.GetWeakPtr()));
   }
+
+  void PollClipboardImpl() {
+    ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
+    clipboard->ReadText(ui::ClipboardBuffer::kCopyPaste,
+                        /*data_dst=*/std::nullopt,
+                        base::BindOnce(&ClipboardTextObserver::GotClipboard,
+                                       weak_ptr_factory_.GetWeakPtr()));
+  }
+
+  void GotClipboard(std::u16string result) {
+    OnStateObserverStateChanged(std::move(result));
+  }
+
+  base::WeakPtrFactory<ClipboardTextObserver> weak_ptr_factory_{this};
 };
 
-class MockContextualTasksEligibilityManager
-    : public contextual_tasks::ContextualTasksEligibilityManager {
- public:
-  MockContextualTasksEligibilityManager(
-      PrefService* pref_service,
-      signin::IdentityManager* identity_manager,
-      AimEligibilityService* aim_eligibility_service)
-      : contextual_tasks::ContextualTasksEligibilityManager(
-            pref_service, identity_manager, aim_eligibility_service) {
-    MaybeNotifyEligibilityChanged();
-  }
-  ~MockContextualTasksEligibilityManager() override = default;
-
-  bool IsEligibleWithoutIdentity() const override { return true; }
-  bool CalculateEligibility() const override { return true; }
-};
-
-class MockContextualTasksUiService
-    : public contextual_tasks::ContextualTasksUiService {
- public:
-  MockContextualTasksUiService(
-      Profile* profile,
-      contextual_tasks::ContextualTasksService* contextual_tasks_service,
-      AimEligibilityService* aim_eligibility_service,
-      signin::IdentityManager* identity_manager)
-      : contextual_tasks::ContextualTasksUiService(
-            profile,
-            std::make_unique<testing::NiceMock<
-                contextual_tasks::MockContextualTasksUiServiceDelegate>>(),
-            contextual_tasks_service,
-            identity_manager,
-            aim_eligibility_service,
-            std::make_unique<MockContextualTasksEligibilityManager>(
-                profile->GetPrefs(),
-                identity_manager,
-                aim_eligibility_service),
-            /*cookie_synchronizer=*/nullptr) {}
-  ~MockContextualTasksUiService() override = default;
-
-  bool IsSignedInToBrowserWithValidCredentials() override { return true; }
-  bool IsUrlForPrimaryAccount(const GURL& url) override { return true; }
-  void GetAccessToken(
-      GetAccessTokenCallback callback,
-      base::WeakPtr<content::WebContents> web_contents) override {
-    std::move(callback).Run("fake_access_token");
-  }
-};
+DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(ClipboardTextObserver, kClipboardText);
 
 }  // namespace
 
 namespace contextual_tasks {
 
-class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
+class ContextualTasksInteractiveUiTestBase
+    : public ContextualTasksInteractiveTestBase {
  public:
-  ContextualTasksInteractiveUiTest() {
-    // TODO(crbug.com/452061489): Fix tests that fail when the WebUI Omnibox is
-    // enabled and then remove the two omnibox features below.
-    scoped_feature_list_.InitWithFeatures(
-        /*enabled_features=*/{kContextualTasks},
-        /*disabled_features=*/{lens::features::kLensSendRawFileMediaTypes,
-                               omnibox::internal::kWebUIOmniboxPopup,
-                               omnibox::internal::kWebUIOmniboxAimPopup});
-    tab_context_override_ =
-        tabs::TabFeatures::GetUserDataFactoryForTesting()
-            .AddOverrideForTesting<
-                lens::TabContextualizationController>(base::BindRepeating(
-                [](tabs::TabInterface& tab)
-                    -> std::unique_ptr<lens::TabContextualizationController> {
-                  return std::make_unique<TestTabContextualizationController>(
-                      &tab);
-                }));
-  }
-  ~ContextualTasksInteractiveUiTest() override = default;
-
-  void SetUpBrowserContextKeyedServices(
-      content::BrowserContext* context) override {
-    InteractiveBrowserTest::SetUpBrowserContextKeyedServices(context);
-
-    AimEligibilityServiceFactory::GetInstance()->SetTestingFactory(
-        context,
-        base::BindRepeating(
-            &ContextualTasksInteractiveUiTest::BuildMockAimServiceInstance,
-            base::Unretained(this)));
-
-    contextual_tasks::ContextualTasksUiServiceFactory::GetInstance()
-        ->SetTestingFactory(
-            context,
-            base::BindRepeating(&ContextualTasksInteractiveUiTest::
-                                    BuildMockContextualTasksUiServiceInstance,
-                                base::Unretained(this)));
-
-  }
-
-  std::unique_ptr<KeyedService> BuildMockAimServiceInstance(
-      content::BrowserContext* context) {
-    Profile* profile = Profile::FromBrowserContext(context);
-    return std::make_unique<MockAimEligibilityService>(
-        CHECK_DEREF(profile->GetPrefs()), /*template_url_service=*/nullptr,
-        /*url_loader_factory=*/nullptr,
-        IdentityManagerFactory::GetForProfile(profile));
-  }
-
-  std::unique_ptr<KeyedService> BuildMockContextualTasksUiServiceInstance(
-      content::BrowserContext* context) {
-    Profile* profile = Profile::FromBrowserContext(context);
-    return std::make_unique<MockContextualTasksUiService>(
-        profile,
-        contextual_tasks::ContextualTasksServiceFactory::GetForProfile(profile),
-        AimEligibilityServiceFactory::GetForProfile(profile),
-        IdentityManagerFactory::GetForProfile(profile));
-  }
-
-  MockAimEligibilityService* GetMockAimEligibilityService(Profile* profile) {
-    auto* service = AimEligibilityServiceFactory::GetForProfile(profile);
-    return static_cast<MockAimEligibilityService*>(service);
-  }
+  ContextualTasksInteractiveUiTestBase() = default;
+  ~ContextualTasksInteractiveUiTestBase() override = default;
 
   void SetUpOnMainThread() override {
-    TestTabContextualizationController::screenshot_color_ = SK_ColorRED;
-    InteractiveBrowserTest::SetUpOnMainThread();
-
-    host_resolver()->AddRule("*", "127.0.0.1");
-    ASSERT_TRUE(embedded_test_server()->Start());
-
-    url_loader_interceptor_ = std::make_unique<
-        content::URLLoaderInterceptor>(base::BindLambdaForTesting(
-        [&](content::URLLoaderInterceptor::RequestParams* params) {
-          const GURL& url = params->url_request.url;
-          if (url.host() == kMockAimPageHost &&
-              url.path() == "/complete/search") {
-            std::string q_param;
-            net::GetValueForKeyInQuery(url, "q", &q_param);
-            std::string query = base::UnescapeURLComponent(
-                q_param, base::UnescapeRule::REPLACE_PLUS_WITH_SPACE);
-            std::string response_json = base::StringPrintf(
-                R"()]}'\n["%s", ["suggestion-1", "suggestion-2"]])",
-                query.c_str());
-            content::URLLoaderInterceptor::WriteResponse(
-                "HTTP/1.1 200 OK\nContent-Type: application/json\n\n",
-                response_json, params->client.get());
-            return true;
-          }
-          if (url.host() == "a.google.com") {
-            content::URLLoaderInterceptor::WriteResponse(
-                "HTTP/1.1 200 OK\nContent-Type: text/html\n\n",
-                "<html><body>Title 1</body></html>", params->client.get());
-            return true;
-          }
-          if (url.host() == kMockAimPageHost) {
-            content::URLLoaderInterceptor::WriteResponse(kMockAimPagePath,
-                                                         params->client.get());
-            return true;
-          }
-          GURL cluster_info_url{
-              lens::features::GetLensOverlayClusterInfoEndpointUrl()};
-          GURL upload_url{lens::features::GetLensOverlayEndpointURL()};
-          if (url.host() == cluster_info_url.host() &&
-              url.path() == cluster_info_url.path()) {
-            lens::LensOverlayServerClusterInfoResponse response;
-            response.set_search_session_id("test_search_session_id");
-            std::string response_string;
-            CHECK(response.SerializeToString(&response_string));
-            content::URLLoaderInterceptor::WriteResponse(
-                "HTTP/1.1 200 OK\nContent-Type: application/x-protobuf\n\n",
-                response_string, params->client.get());
-            return true;
-          }
-          if (url.host() == upload_url.host() &&
-              url.path() == upload_url.path()) {
-            lens::LensOverlayServerResponse response;
-            std::string response_string;
-            CHECK(response.SerializeToString(&response_string));
-            content::URLLoaderInterceptor::WriteResponse(
-                "HTTP/1.1 200 OK\nContent-Type: application/x-protobuf\n\n",
-                response_string, params->client.get());
-            return true;
-          }
-          return false;
-        }));
-
-    auto* mock_aim = GetMockAimEligibilityService(browser()->GetProfile());
-    auto* config = &mock_aim->config();
-    // Configure AimEligibility to recognize Browser Tabs as valid inputs to
-    // populate context selection.
-    config->add_input_type_configs()->set_input_type(
-        omnibox::INPUT_TYPE_BROWSER_TAB);
-    config->add_input_type_configs()->set_input_type(
-        omnibox::INPUT_TYPE_LENS_IMAGE);
-    config->add_input_type_configs()->set_input_type(
-        omnibox::INPUT_TYPE_LENS_FILE);
-
-    EXPECT_CALL(*mock_aim, GetSearchboxConfig())
-        .WillRepeatedly(testing::Return(config));
-
-    ON_CALL(*mock_aim, IsAimUrl(_, _))
-        .WillByDefault(
-            [](const GURL& url, std::optional<std::string> host_override) {
-              return url.host().find(kMockAimPageHost) != std::string::npos;
-            });
-
-    // Satisfy the native navigation interception checks.
-    EXPECT_CALL(*mock_aim, HasAimUrlParams(_))
-        .WillRepeatedly(testing::Return(true));
-    EXPECT_CALL(*mock_aim, IsCobrowseEligible())
-        .WillRepeatedly(testing::Return(true));
-    EXPECT_CALL(*mock_aim, IsAimEligible())
-        .WillRepeatedly(testing::Return(true));
-    EXPECT_CALL(*mock_aim, RegisterEligibilityChangedCallback(_))
-        .WillRepeatedly([](base::RepeatingClosure) {
-          return base::CallbackListSubscription();
-        });
+    ContextualTasksInteractiveTestBase::SetUpOnMainThread();
 
     // Explicitly enable user-level content sharing settings to satisfy native
     // FeatureEligibility.
@@ -343,13 +211,12 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
             contextual_search::SearchContentSharingSettingsValue::kEnabled));
 
     // Disable side panel animations to avoid WaitForShow/WaitForHide flakiness.
-    browser()->GetFeatures().side_panel_ui()->DisableAnimationsForTesting();
+    SidePanelUI::From(browser())->DisableAnimationsForTesting();
   }
 
   void TearDownOnMainThread() override {
-    url_loader_interceptor_.reset();
     ui::SelectFileDialog::SetFactory(nullptr);
-    InteractiveBrowserTest::TearDownOnMainThread();
+    ContextualTasksInteractiveTestBase::TearDownOnMainThread();
   }
 
   static auto WaitForElementExists(const ui::ElementIdentifier& contents_id,
@@ -371,6 +238,18 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
     return WaitForStateChange(contents_id, change);
   }
 
+  static auto WaitForElementVisible(const ui::ElementIdentifier& contents_id,
+                                    const DeepQuery& element) {
+    StateChange change;
+    change.type = StateChange::Type::kExistsAndConditionTrue;
+    change.where = element;
+    change.test_function =
+        "(el) => { const r = el.getBoundingClientRect(); return r.width > 0 && "
+        "r.height > 0; }";
+    change.event = kElementExistsEvent;
+    return WaitForStateChange(contents_id, change);
+  }
+
   static auto ClickButton(const ui::ElementIdentifier& contents_id,
                           const DeepQuery& element) {
     return ExecuteJsAt(contents_id, element, "el => el.click()");
@@ -387,15 +266,54 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
         "app?.shadowRoot?.querySelector('#composebox')?.shadowRoot?."
         "querySelector('#composebox');"
         "  if (!composebox) return false;"
-        "  if (composebox.contextMenuOpened) return true;"
-        "  const btn = "
+        "  if (composebox.contextMenuOpened) {"
+        "    app._entrypointClicked = false;"
+        "    return true;"
+        "  }"
+        "  if (!app._entrypointClicked) {"
+        "    const btn = "
         "composebox.shadowRoot?.querySelector('#contextEntrypoint')?."
         "shadowRoot?."
         "querySelector('#entrypointButton')?.shadowRoot?.querySelector('#"
         "entrypoint');"
-        "  if (btn) { btn.click(); }"
+        "    if (btn && !btn.disabled) {"
+        "      app._entrypointClicked = true;"
+        "      btn.click();"
+        "    }"
+        "  }"
         "  return false;"
         "}";
+    change.event = kElementExistsEvent;
+    return WaitForStateChange(contents_id, change);
+  }
+
+  // Helper to force click a button in the context menu matching the selector.
+  auto ForceClickMenuButtonBySelector(const ui::ElementIdentifier& contents_id,
+                                      const std::string& selector) {
+    StateChange change;
+    change.type = StateChange::Type::kExistsAndConditionTrue;
+    change.where = {"contextual-tasks-app"};
+    change.test_function = base::StringPrintf(
+        R"(
+        function(app) {
+          const btn = app?.shadowRoot
+              ?.querySelector('#composebox')
+              ?.shadowRoot
+              ?.querySelector('#composebox')
+              ?.shadowRoot
+              ?.querySelector('#contextEntrypoint')
+              ?.shadowRoot
+              ?.querySelector('#menu')
+              ?.shadowRoot
+              ?.querySelector('%s');
+          if (btn && !btn.disabled) {
+            btn.click();
+            return true;
+          }
+          return false;
+        }
+        )",
+        selector.c_str());
     change.event = kElementExistsEvent;
     return WaitForStateChange(contents_id, change);
   }
@@ -405,66 +323,50 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
   // identified by its position or index in the list.
   auto ForceClickMenuButton(const ui::ElementIdentifier& contents_id,
                             int target_index) {
-    StateChange change;
-    change.type = StateChange::Type::kExistsAndConditionTrue;
-    change.where = {"contextual-tasks-app"};
-    change.test_function = base::StringPrintf(
-        "function(app) {"
-        "  const composebox = "
-        "app?.shadowRoot?.querySelector('#composebox')?.shadowRoot?."
-        "querySelector('#composebox');"
-        "  if (!composebox) return false;"
-        "  const btn = "
-        "composebox.shadowRoot?.querySelector('#contextEntrypoint')?."
-        "shadowRoot?.querySelector('#menu')?.shadowRoot?.querySelector('button."
-        "dropdown-item[data-index=\"' + %d + '\"]');"
-        "  if (btn) {"
-        "    btn.click();"
-        "    return true;"
-        "  }"
-        "  return false;"
-        "}",
-        target_index);
-    change.event = kElementExistsEvent;
-    return WaitForStateChange(contents_id, change);
+    return ForceClickMenuButtonBySelector(
+        contents_id,
+        base::StringPrintf("button.dropdown-item[data-index=\"%d\"]",
+                           target_index));
   }
 
   // Forces a click on a context menu item identified by its ID string.
   auto ForceClickMenuButton(const ui::ElementIdentifier& contents_id,
                             const std::string& button_id) {
+    return ForceClickMenuButtonBySelector(contents_id, "#" + button_id);
+  }
+
+  auto WaitForComposeboxFilesCount(const ui::ElementIdentifier& contents_id,
+                                   int expected_count) {
     StateChange change;
     change.type = StateChange::Type::kExistsAndConditionTrue;
-    change.where = {"contextual-tasks-app"};
+    change.where = {"contextual-tasks-app", "#composebox", "#composebox"};
     change.test_function = base::StringPrintf(
-        "function(app) {"
-        "  const composebox = "
-        "app?.shadowRoot?.querySelector('#composebox')?.shadowRoot?."
-        "querySelector('#composebox');"
-        "  if (!composebox) return false;"
-        "  const menu = "
-        "composebox.shadowRoot?.querySelector('#contextEntrypoint')?."
-        "shadowRoot?.querySelector('#menu');"
-        "  if (!menu) return false;"
-        "  const btn = menu.shadowRoot?.querySelector('#%s');"
-        "  if (btn) {"
-        "    btn.click();"
-        "    return true;"
-        "  }"
-        "  return false;"
-        "}",
-        button_id.c_str());
+        "el => el.attachedContext && el.attachedContext.size === %d",
+        expected_count);
     change.event = kElementExistsEvent;
     return WaitForStateChange(contents_id, change);
   }
 
   auto WaitForComposeboxFilesCount(int expected_count) {
+    return WaitForComposeboxFilesCount(kPrimaryTab, expected_count);
+  }
+
+  // Waits until the composebox holds `expected_count` attachments and every
+  // attachment upload has reached a terminal status. Interacting with a chip
+  // (e.g. removing it) while its upload is still in flight races with the
+  // asynchronous upload status updates on slow bots.
+  auto WaitForComposeboxFileUploadsComplete(
+      const ui::ElementIdentifier& contents_id,
+      int expected_count) {
     StateChange change;
     change.type = StateChange::Type::kExistsAndConditionTrue;
     change.where = {"contextual-tasks-app", "#composebox", "#composebox"};
     change.test_function = base::StringPrintf(
-        "el => el.files && el.files.size === %d", expected_count);
+        "el => !!el.attachedContext && el.attachedContext.size === %d && "
+        "el.fileUploadsComplete === true",
+        expected_count);
     change.event = kElementExistsEvent;
-    return WaitForStateChange(kPrimaryTab, change);
+    return WaitForStateChange(contents_id, change);
   }
 
   auto WaitForFaviconGroupWithTitle(const ui::ElementIdentifier& contents_id,
@@ -561,27 +463,87 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
                  WaitForInterceptionAndLoad());
   }
 
+  auto OpenContextualTasksInSidePanel(
+      const ui::ElementIdentifier& side_panel_id) {
+    return Steps(
+        Do(base::BindLambdaForTesting([this]() {
+          SidePanelUI::From(browser())->DisableAnimationsForTesting();
+          ContextualTasksPanelController::From(browser())->Show(
+              false,
+              omnibox::DESKTOP_CHROME_LENS_CONTEXTUAL_SEARCHBOX_ENTRY_POINT);
+        })),
+        WaitForShow(kContextualTasksSidePanelWebViewElementId),
+        NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                         "SidePanelContentWebViewName",
+                         [](ContextualTasksWebView* web_view) -> views::View* {
+                           return web_view->content_web_view();
+                         }),
+        InstrumentNonTabWebView(side_panel_id, "SidePanelContentWebViewName"),
+        WaitForElementExists(side_panel_id, {"contextual-tasks-app",
+                                             "#composebox", "#composebox"}));
+  }
+
   // Verifies the structure and content of the SubmitQuery protobuf message sent
   // from the browser to the inner WebContents.
-  auto VerifySubmitQueryMessage(
+  MultiStep VerifySubmitQueryMessage(
       lens::LensOverlayRequestId::MediaType expected_media_type,
       std::optional<std::string> expected_added_input_name = std::nullopt,
       int expected_message_index = 0,
       std::optional<lens::LensOverlayContextualInputUploadType>
           expected_upload_type = std::nullopt) {
+    return VerifySubmitQueryMessageImpl(
+        expected_media_type, expected_added_input_name, expected_message_index,
+        expected_upload_type, nullptr, nullptr);
+  }
+
+  MultiStep VerifySubmitQueryMessageAndExtractUuid(
+      lens::LensOverlayRequestId::MediaType expected_media_type,
+      std::optional<std::string> expected_added_input_name,
+      int expected_message_index,
+      std::optional<lens::LensOverlayContextualInputUploadType>
+          expected_upload_type,
+      std::reference_wrapper<uint64_t> out_uuid) {
+    return VerifySubmitQueryMessageImpl(
+        expected_media_type, expected_added_input_name, expected_message_index,
+        expected_upload_type, nullptr, &out_uuid.get());
+  }
+
+  MultiStep VerifySubmitQueryMessageWithExpectedUuid(
+      lens::LensOverlayRequestId::MediaType expected_media_type,
+      std::optional<std::string> expected_added_input_name,
+      int expected_message_index,
+      std::optional<lens::LensOverlayContextualInputUploadType>
+          expected_upload_type,
+      std::reference_wrapper<uint64_t> expected_uuid) {
+    return VerifySubmitQueryMessageImpl(
+        expected_media_type, expected_added_input_name, expected_message_index,
+        expected_upload_type, &expected_uuid.get(), nullptr);
+  }
+
+ public:
+  MultiStep VerifySubmitQueryMessageImpl(
+      lens::LensOverlayRequestId::MediaType expected_media_type,
+      std::optional<std::string> expected_added_input_name,
+      int expected_message_index,
+      std::optional<lens::LensOverlayContextualInputUploadType>
+          expected_upload_type,
+      const uint64_t* expected_uuid,
+      uint64_t* out_uuid) {
     return Steps(
         // Wait until the inner WebContents receives the message at the expected
         // index.
-        WaitForJsResult(kInnerWebContentsId,
-                        base::StringPrintf(
-                            "() => window.receivedMessages.filter(buf => new "
-                            "Uint8Array(buf)[0] === 18).length > %d",
-                            expected_message_index)),
+        WaitForJsResult(
+            kInnerWebContentsId,
+            base::StringPrintf(
+                "() => Boolean(Array.isArray(window.receivedMessages) && "
+                "window.receivedMessages.filter(buf => new "
+                "Uint8Array(buf)[0] === 18).length > %d)",
+                expected_message_index)),
         WithElement(kInnerWebContentsId, [expected_media_type,
                                           expected_added_input_name,
                                           expected_message_index,
-                                          expected_upload_type](
-                                             ui::TrackedElement* el) {
+                                          expected_upload_type, expected_uuid,
+                                          out_uuid](ui::TrackedElement* el) {
           auto* web_contents = AsInstrumentedWebContents(el)->web_contents();
           // Extract the binary protobuf message from JavaScript by converting
           // the matching ArrayBuffer into a base64 encoded string.
@@ -610,6 +572,18 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
                         .request_id()
                         .media_type(),
                     expected_media_type);
+
+          uint64_t current_uuid = message.submit_query()
+                                      .payload()
+                                      .lens_image_query_data(0)
+                                      .request_id()
+                                      .uuid();
+          if (expected_uuid) {
+            EXPECT_EQ(current_uuid, *expected_uuid);
+          }
+          if (out_uuid) {
+            *out_uuid = current_uuid;
+          }
 
           // Verify additional context inputs if expected by the test case.
           if (expected_added_input_name.has_value()) {
@@ -663,28 +637,77 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
         }));
   }
 
-  auto VerifyMultipleSubmitQueryMessage(
+ public:
+  MultiStep VerifyMultipleSubmitQueryMessage(
       const std::string& expected_query_text,
       int expected_viewport_image_count,
       int expected_upload_image_count,
       int expected_upload_file_count,
       std::vector<std::string> expected_added_input_names,
       int expected_message_index = 0) {
+    return VerifyMultipleSubmitQueryMessageImpl(
+        expected_query_text, expected_viewport_image_count,
+        expected_upload_image_count, expected_upload_file_count,
+        expected_added_input_names, expected_message_index, nullptr, nullptr);
+  }
+
+  MultiStep VerifyMultipleSubmitQueryMessageAndExtractUuid(
+      const std::string& expected_query_text,
+      int expected_viewport_image_count,
+      int expected_upload_image_count,
+      int expected_upload_file_count,
+      std::vector<std::string> expected_added_input_names,
+      int expected_message_index,
+      std::reference_wrapper<uint64_t> out_uuid) {
+    return VerifyMultipleSubmitQueryMessageImpl(
+        expected_query_text, expected_viewport_image_count,
+        expected_upload_image_count, expected_upload_file_count,
+        expected_added_input_names, expected_message_index, nullptr,
+        &out_uuid.get());
+  }
+
+  MultiStep VerifyMultipleSubmitQueryMessageWithExpectedUuid(
+      const std::string& expected_query_text,
+      int expected_viewport_image_count,
+      int expected_upload_image_count,
+      int expected_upload_file_count,
+      std::vector<std::string> expected_added_input_names,
+      int expected_message_index,
+      std::reference_wrapper<uint64_t> expected_uuid) {
+    return VerifyMultipleSubmitQueryMessageImpl(
+        expected_query_text, expected_viewport_image_count,
+        expected_upload_image_count, expected_upload_file_count,
+        expected_added_input_names, expected_message_index,
+        &expected_uuid.get(), nullptr);
+  }
+
+ public:
+  MultiStep VerifyMultipleSubmitQueryMessageImpl(
+      const std::string& expected_query_text,
+      int expected_viewport_image_count,
+      int expected_upload_image_count,
+      int expected_upload_file_count,
+      std::vector<std::string> expected_added_input_names,
+      int expected_message_index,
+      const uint64_t* expected_uuid,
+      uint64_t* out_uuid) {
     return Steps(
         // Wait until the inner WebContents receives the message at the expected
         // index.
-        WaitForJsResult(kInnerWebContentsId,
-                        base::StringPrintf(
-                            "() => window.receivedMessages.filter(buf => new "
-                            "Uint8Array(buf)[0] === 18).length > %d",
-                            expected_message_index)),
+        WaitForJsResult(
+            kInnerWebContentsId,
+            base::StringPrintf(
+                "() => Boolean(Array.isArray(window.receivedMessages) && "
+                "window.receivedMessages.filter(buf => new "
+                "Uint8Array(buf)[0] === 18).length > %d)",
+                expected_message_index)),
         WithElement(kInnerWebContentsId, [expected_query_text,
                                           expected_viewport_image_count,
                                           expected_upload_image_count,
                                           expected_upload_file_count,
                                           expected_added_input_names,
-                                          expected_message_index](
-                                             ui::TrackedElement* el) {
+                                          expected_message_index, expected_uuid,
+                                          out_uuid](ui::TrackedElement* el) {
           auto* web_contents = AsInstrumentedWebContents(el)->web_contents();
           // Extract the binary protobuf message from JavaScript by converting
           // the matching ArrayBuffer into a base64 encoded string.
@@ -711,6 +734,21 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
               message.submit_query().payload().lens_image_query_data_size(),
               expected_viewport_image_count + expected_upload_image_count +
                   expected_upload_file_count);
+
+          if (message.submit_query().payload().lens_image_query_data_size() >
+              0) {
+            uint64_t current_uuid = message.submit_query()
+                                        .payload()
+                                        .lens_image_query_data(0)
+                                        .request_id()
+                                        .uuid();
+            if (expected_uuid) {
+              EXPECT_EQ(current_uuid, *expected_uuid);
+            }
+            if (out_uuid) {
+              *out_uuid = current_uuid;
+            }
+          }
 
           // Verify additional context inputs.
           if (!expected_added_input_names.empty()) {
@@ -770,41 +808,6 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
                 "  el.dispatchEvent(new Event('change', { bubbles: true })); "
                 "}",
                 query_text)));
-  }
-
-  // Drive the real tab->side-panel transition by clicking a thread link in the
-  // embedded AIM page, then rebind the inner contents onto the side panel.
-  auto SimulateThreadLinkAndOpenPanel(ui::ElementIdentifier side_panel_id) {
-    const DeepQuery kThreadLink = {"#threadLink"};
-    return Steps(
-        // New thread / in-panel navigation would otherwise trigger the active
-        // tab's PrimaryPageChanged->Hide() and close the panel under test.
-        Do(base::BindLambdaForTesting([this]() {
-          static_cast<contextual_tasks::ContextualTasksSidePanelCoordinator*>(
-              contextual_tasks::ContextualTasksPanelController::From(browser()))
-              ->SetSuppressHideOnContextualTasksUrlForTesting(true);
-        })),
-        InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-        // Wait until the mock page has captured the WebUI postMessage source,
-        // otherwise the click handler no-ops and the panel never opens.
-        WaitForJsResult(kInnerWebContentsId,
-                        "() => window.__ctWebuiSourceReady === true"),
-        // The click detaches this tab's WebContents into the side panel, so the
-        // element disappears mid-stop; fire-and-forget to avoid kElementHidden.
-        ExecuteJsAt(kInnerWebContentsId, kThreadLink, "el => el.click()",
-                    ExecuteJsMode::kFireAndForget),
-        WaitForShow(kContextualTasksSidePanelWebViewElementId),
-        UninstrumentWebContents(kInnerWebContentsId,
-                                /*fail_if_not_instrumented=*/false),
-        NameViewRelative(kContextualTasksSidePanelWebViewElementId,
-                         "SidePanelContentWebViewName",
-                         [](ContextualTasksWebView* web_view) -> views::View* {
-                           return web_view->content_web_view();
-                         }),
-        InstrumentNonTabWebView(side_panel_id, "SidePanelContentWebViewName",
-                                /*wait_for_ready=*/true),
-        WaitForElementExists(side_panel_id, {"contextual-tasks-app"}),
-        InstrumentInnerWebContents(kInnerWebContentsId, side_panel_id, 0));
   }
 
   auto CloseContextualTasksSidePanel() {
@@ -897,33 +900,127 @@ class ContextualTasksInteractiveUiTest : public InteractiveBrowserTest {
                            transcript));
   }
 
-  auto InputText(const std::string& query_text) {
-    return InputText(kPrimaryTab, query_text);
-  }
-
- protected:
-  base::test::ScopedFeatureList scoped_feature_list_;
-  std::optional<ui::UserDataFactory::ScopedOverride> tab_context_override_;
-  std::unique_ptr<content::URLLoaderInterceptor> url_loader_interceptor_;
-
  private:
   gfx::ScopedAnimationDurationScaleMode disable_animations_{
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION};
 };
 
-// TODO(crbug.com/500717050): Parameterize this test suite on the feature flag.
-// TODO(crbug.com/524797987): Re-enable this test.
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
-#define MAYBE_AddAndRemovePdfChipFromComposebox \
-  DISABLED_AddAndRemovePdfChipFromComposebox
-#else
-#define MAYBE_AddAndRemovePdfChipFromComposebox \
-  AddAndRemovePdfChipFromComposebox
-#endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
-                       MAYBE_AddAndRemovePdfChipFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+class ContextualTasksInteractiveUiTest
+    : public ContextualTasksInteractiveUiTestBase,
+      public testing::WithParamInterface<UserVariation> {
+ public:
+  ContextualTasksInteractiveUiTest() = default;
+  ~ContextualTasksInteractiveUiTest() override = default;
 
+  UserVariation GetUserVariation() const override { return GetParam(); }
+};
+
+class ContextualTasksPinnedToolbarInteractiveUiTest
+    : public ContextualTasksInteractiveUiTest {
+ public:
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    auto disabled = GetDefaultDisabledFeatures();
+    enabled.push_back({kEnableContextualTasksPinButtonInToolbar, {}});
+    enabled.push_back({kContextualTasksForceEntryPointEligibility, {}});
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+  }
+};
+
+// This tests the following CUJ:
+//  (1) User opens Customize Chrome toolbar section to pin Contextual Tasks.
+//  (2) User toggles Contextual Tasks pinning via Customize Chrome WebUI.
+//  (3) Pinned Contextual Tasks toolbar button appears.
+//  (4) User clicks the pinned Contextual Tasks toolbar button.
+//  (5) Contextual Tasks side panel opens and WebUI app initializes.
+//  (6) Pinned toolbar button reflects the active toggle state.
+//  (7) User clicks the pinned toolbar button again to toggle the side panel
+//      closed.
+//  (8) Contextual Tasks side panel closes.
+IN_PROC_BROWSER_TEST_P(ContextualTasksPinnedToolbarInteractiveUiTest,
+                       PinnedToolbarButtonClick) {
+  SkipIfIncognito("Toolbar pinning is not supported in Incognito");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kCustomizeChromeWebContentsId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+
+  const DeepQuery kContextualTasksToggle = {
+      "customize-chrome-app",
+      "#toolbarPage",
+      base::StrCat({"cr-toggle[aria-label=\"",
+                    l10n_util::GetStringUTF8(
+                        IDS_CONTEXTUAL_TASKS_CUSTOMIZE_CHROME_LABEL),
+                    "\"]"}),
+  };
+
+  RunTestSequence(
+      // Step 1: Open Customize Chrome toolbar section to pin Contextual Tasks.
+      Do([this]() {
+        chrome::ExecuteCommand(browser(), IDC_SHOW_CUSTOMIZE_CHROME_TOOLBAR);
+      }),
+      WaitForShow(kCustomizeChromeSidePanelWebViewElementId),
+      InstrumentNonTabWebView(kCustomizeChromeWebContentsId,
+                              kCustomizeChromeSidePanelWebViewElementId),
+      // Step 2: Toggle pinning for Contextual Tasks via Customize Chrome WebUI.
+      WaitForElementVisible(kCustomizeChromeWebContentsId,
+                            kContextualTasksToggle),
+      ScrollIntoView(kCustomizeChromeWebContentsId, kContextualTasksToggle),
+      ClickElement(kCustomizeChromeWebContentsId, kContextualTasksToggle),
+      WaitForShow(kPinnedToolbarActionShowSidePanelContextualTasksElementId),
+
+      // Step 3 & 4: Click the pinned button to open the side panel and verify
+      // WebUI loads.
+      PressButton(kPinnedToolbarActionShowSidePanelContextualTasksElementId),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      CheckResult(
+          [this]() {
+            return SidePanelUI::From(browser())->IsSidePanelShowing();
+          },
+          true),
+
+      // Step 5: Verify the pinned toolbar button reflects the active toggle
+      // state.
+      CheckView(
+          kPinnedToolbarActionShowSidePanelContextualTasksElementId,
+          [](PinnedActionToolbarButton* button) { return button->IsActive(); }),
+
+      // Step 6: Instrument WebUI app inside side panel to verify load.
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      WaitForElementExists(kSidePanelWebContentsId, {"contextual-tasks-app"}),
+
+      // Step 7: Click the pinned button again to toggle the side panel closed.
+      PressButton(kPinnedToolbarActionShowSidePanelContextualTasksElementId),
+      WaitForHide(kContextualTasksSidePanelWebViewElementId),
+      CheckResult(
+          [this]() {
+            return SidePanelUI::From(browser())->IsSidePanelShowing();
+          },
+          false),
+
+      // Step 8: Verify the pinned toolbar button is no longer active.
+      CheckView(kPinnedToolbarActionShowSidePanelContextualTasksElementId,
+                [](PinnedActionToolbarButton* button) {
+                  return !button->IsActive();
+                }));
+}
+
+// TODO(crbug.com/500717050): Parameterize this test suite on the feature flag.
+// This tests the following CUJ:
+//  (1) User opens the Contextual Tasks side panel.
+//  (2) User clicks the add context entrypoint in the composebox.
+//  (3) User selects "Upload file" and picks a PDF file.
+//  (4) User sees the PDF document chip with the file name, and its upload
+//      finishes.
+//  (5) User clicks the remove button on the document chip.
+//  (6) User sees the document chip removed and no attachments remain.
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+                       AddAndRemovePdfChipFromComposebox) {
   base::FilePath test_data_dir;
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
@@ -931,6 +1028,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   ui::SelectFileDialog::SetFactory(
       std::make_unique<content::FakeSelectFileDialogFactory>(
           std::vector<base::FilePath>{file_path}));
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kDocumentChip = {"contextual-tasks-app",
                                    "#composebox",
@@ -946,40 +1045,38 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
                                            "cr-composebox-file-thumbnail",
                                            "#removeDocumentButton"};
 
-  const DeepQuery kDocumentChipTitle = {"contextual-tasks-app",
-                                        "#composebox",
-                                        "#composebox",
-                                        "#carousel",
-                                        "cr-composebox-file-thumbnail",
-                                        "#documentTitle"};
+  RunTestSequence(
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      // Wait for the embedded thread frame to finish loading before attaching
+      // a file. Its initial navigation can reset the task, which clears any
+      // attachment added before it completes on slow bots.
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
-  RunTestSequence(InstrumentTab(kPrimaryTab, 0),
-                  SelectTab(kTabStripElementId, 0),
-                  OpenContextualTasksInCurrentTab(kInterceptionUrl),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "fileUpload"),
 
-                  ForceClickAddContextEntrypoint(kPrimaryTab),
-                  ForceClickMenuButton(kPrimaryTab, "fileUpload"),
+      WaitForDocumentChipWithTitle(kSidePanelId, "download.pdf"),
+      WaitForElementVisible(kSidePanelId, kDocumentChip),
+      // Ensure the upload has settled before removing the chip so the removal
+      // does not race with in-flight upload status updates.
+      WaitForComposeboxFileUploadsComplete(kSidePanelId, 1),
 
-                  WaitForDocumentChipWithTitle(kPrimaryTab, "download.pdf"),
-                  WaitForComposeboxFilesCount(1),
-
-                  ClickButton(kPrimaryTab, kRemoveDocumentButton),
-                  WaitForElementDoesNotExist(kPrimaryTab, kDocumentChip),
-                  WaitForComposeboxFilesCount(0));
+      WaitForElementVisible(kSidePanelId, kRemoveDocumentButton),
+      ClickButton(kSidePanelId, kRemoveDocumentButton),
+      WaitForElementDoesNotExist(kSidePanelId, kDocumentChip),
+      WaitForComposeboxFilesCount(kSidePanelId, 0));
 }
 
-// TODO(crbug.com/524797987): Re-enable this test.
-#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_WIN)
-#define MAYBE_AddAndRemoveImageChipFromComposebox \
-  DISABLED_AddAndRemoveImageChipFromComposebox
-#else
-#define MAYBE_AddAndRemoveImageChipFromComposebox \
-  AddAndRemoveImageChipFromComposebox
-#endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
-                       MAYBE_AddAndRemoveImageChipFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
-
+// This tests the following CUJ:
+//  (1) User opens the Contextual Tasks side panel.
+//  (2) User clicks the add context entrypoint in the composebox.
+//  (3) User selects "Upload image" and picks an image file.
+//  (4) The image chip appears in the composebox carousel.
+//  (5) User clicks the remove button on the image chip.
+//  (6) The image chip is removed and no attachments remain.
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+                       AddAndRemoveImageChipFromComposebox) {
   base::FilePath test_data_dir;
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("handbag.png");
@@ -987,6 +1084,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   ui::SelectFileDialog::SetFactory(
       std::make_unique<content::FakeSelectFileDialogFactory>(
           std::vector<base::FilePath>{file_path}));
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kImgChip = {
       "contextual-tasks-app",         "#composebox", "#composebox", "#carousel",
@@ -999,19 +1098,25 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
                                       "cr-composebox-file-thumbnail",
                                       "#removeImgButton"};
 
-  RunTestSequence(InstrumentTab(kPrimaryTab, 0),
-                  SelectTab(kTabStripElementId, 0),
-                  OpenContextualTasksInCurrentTab(kInterceptionUrl),
+  RunTestSequence(
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      // Wait for the thread webview to load before attaching an image. During
+      // zero-state initialization, ContextualTasksAppElement (app.ts) calls
+      // forceComposeboxFocus(), which clears manually added attachments,
+      // before loading the thread URL. An image attached before then would be
+      // silently removed.
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
-                  ForceClickAddContextEntrypoint(kPrimaryTab),
-                  ForceClickMenuButton(kPrimaryTab, "imageUpload"),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
 
-                  WaitForElementExists(kPrimaryTab, kImgChip),
-                  WaitForComposeboxFilesCount(1),
+      WaitForElementVisible(kSidePanelId, kImgChip),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
 
-                  ClickButton(kPrimaryTab, kRemoveImgButton),
-                  WaitForElementDoesNotExist(kPrimaryTab, kImgChip),
-                  WaitForComposeboxFilesCount(0));
+      ClickButton(kSidePanelId, kRemoveImgButton),
+      WaitForElementDoesNotExist(kSidePanelId, kImgChip),
+      WaitForComposeboxFilesCount(kSidePanelId, 0));
 }
 
 // TODO(crbug.com/524797987, crbug.com/529701663): Re-enable this test.
@@ -1022,37 +1127,46 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 #else
 #define MAYBE_AddAndRemoveTabFromComposebox AddAndRemoveTabFromComposebox
 #endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        MAYBE_AddAndRemoveTabFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kFaviconGroup = {
       "contextual-tasks-app", "#composebox",       "#composebox",
       "#contextEntrypoint",   "#entrypointButton", "composebox-favicon-group"};
 
-  RunTestSequence(InstrumentTab(kPrimaryTab, 0),
-                  AddInstrumentedTab(kGenericTab, kGenericPageUrl),
-                  SelectTab(kTabStripElementId, 0),
-                  OpenContextualTasksInCurrentTab(kInterceptionUrl),
+  RunTestSequence(
+      InstrumentTab(kPrimaryTab, 0),
+      NavigateWebContents(kPrimaryTab, GURL(chrome::kChromeUIVersionURL)),
+      AddInstrumentedTab(kGenericTab, kGenericPageUrl),
+      WaitForWebContentsReady(kGenericTab, kGenericPageUrl),
+      SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
 
-                  ForceClickAddContextEntrypoint(kPrimaryTab),
-                  ForceClickMenuButton(kPrimaryTab, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
 
-                  WaitForFaviconGroupWithTitle(kPrimaryTab, "title1.html"),
-                  WaitForComposeboxFilesCount(1),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "title1.html"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
 
-                  ForceClickAddContextEntrypoint(kPrimaryTab),
-                  ForceClickMenuButton(kPrimaryTab, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
 
-                  WaitForElementDoesNotExist(kPrimaryTab, kFaviconGroup),
-                  WaitForComposeboxFilesCount(0));
+      WaitForElementDoesNotExist(kSidePanelId, kFaviconGroup),
+      WaitForComposeboxFilesCount(kSidePanelId, 0));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AddAndSubmitTabFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kFaviconGroup = {
       "contextual-tasks-app", "#composebox",       "#composebox",
@@ -1064,14 +1178,18 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0),
+      NavigateWebContents(kPrimaryTab, GURL(chrome::kChromeUIVersionURL)),
       AddInstrumentedTab(kGenericTab, kGenericPageUrl),
+      WaitForWebContentsReady(kGenericTab, kGenericPageUrl),
       SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, 0),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "title1.html"),
-      WaitForComposeboxFilesCount(1), ClickButton(kPrimaryTab, kSubmitButton),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "title1.html"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
       VerifySubmitQueryMessage(
           lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
           std::nullopt, 0,
@@ -1079,10 +1197,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
               CONTEXTUAL_INPUT_UPLOAD_TYPE_EXPLICIT));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AddAndSubmitPdfChipFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
-
   base::FilePath test_data_dir;
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
@@ -1090,6 +1206,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   ui::SelectFileDialog::SetFactory(
       std::make_unique<content::FakeSelectFileDialogFactory>(
           std::vector<base::FilePath>{file_path}));
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kDocumentChip = {"contextual-tasks-app",
                                    "#composebox",
@@ -1111,19 +1229,19 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "fileUpload"),
-      WaitForDocumentChipWithTitle(kPrimaryTab, "download.pdf"),
-      WaitForComposeboxFilesCount(1), ClickButton(kPrimaryTab, kSubmitButton),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "fileUpload"),
+      WaitForDocumentChipWithTitle(kSidePanelId, "download.pdf"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
       VerifySubmitQueryMessage(lens::LensOverlayRequestId::MEDIA_TYPE_PDF));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AddAndSubmitImageChipFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
-
   base::FilePath test_data_dir;
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("handbag.png");
@@ -1131,6 +1249,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   ui::SelectFileDialog::SetFactory(
       std::make_unique<content::FakeSelectFileDialogFactory>(
           std::vector<base::FilePath>{file_path}));
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kImgChip = {
       "contextual-tasks-app",         "#composebox", "#composebox", "#carousel",
@@ -1142,28 +1262,22 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "imageUpload"),
-      WaitForElementExists(kPrimaryTab, kImgChip),
-      WaitForComposeboxFilesCount(1), ClickButton(kPrimaryTab, kSubmitButton),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
+      WaitForElementExists(kSidePanelId, kImgChip),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
       VerifySubmitQueryMessage(
           lens::LensOverlayRequestId::MEDIA_TYPE_DEFAULT_IMAGE));
 }
 
-// TODO(crbug.com/516333831): Re-enable this test on Windows.
-#if BUILDFLAG(IS_WIN)
-#define MAYBE_AddAndSubmitMultipleContextsFromComposebox \
-  DISABLED_AddAndSubmitMultipleContextsFromComposebox
-#else
-#define MAYBE_AddAndSubmitMultipleContextsFromComposebox \
-  AddAndSubmitMultipleContextsFromComposebox
-#endif
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
+                       AddAndSubmitMultipleContextsFromComposebox) {
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
-                       MAYBE_AddAndSubmitMultipleContextsFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kGenericPageUrl1 = embedded_test_server()->GetURL("/title1.html");
   const GURL kGenericPageUrl2 = embedded_test_server()->GetURL("/title2.html");
 
@@ -1171,6 +1285,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath pdf_path = test_data_dir.AppendASCII("download.pdf");
   base::FilePath image_path = test_data_dir.AppendASCII("handbag.png");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kFaviconGroup = {
       "contextual-tasks-app", "#composebox",       "#composebox",
@@ -1182,33 +1298,37 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0),
+      NavigateWebContents(kPrimaryTab, GURL(chrome::kChromeUIVersionURL)),
       AddInstrumentedTab(kGenericTab2, kGenericPageUrl2),
+      WaitForWebContentsReady(kGenericTab2, kGenericPageUrl2),
       AddInstrumentedTab(kGenericTab, kGenericPageUrl1),
+      WaitForWebContentsReady(kGenericTab, kGenericPageUrl1),
       SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       // 1. Add Tab 1 (most recent since we opened Tab 2 first, is at Index 0)
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, 0),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "title1.html"),
-      WaitForComposeboxFilesCount(1),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "title1.html"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
 
-      // 2. Add Tab 2 (now shifted to Index 1 since Tab 1 is selected. Menu is
-      // already open!)
-      ForceClickMenuButton(kPrimaryTab, 1),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "Title Of Awesomeness"),
-      WaitForComposeboxFilesCount(2),
+      // 2. Add Tab 2
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 1),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "Title Of Awesomeness"),
+      WaitForComposeboxFilesCount(kSidePanelId, 2),
 
-      // 3. Set factory for PDF and upload PDF. Menu is still open!
+      // 3. Set factory for PDF and upload PDF
       Do(base::BindLambdaForTesting([&]() {
         ui::SelectFileDialog::SetFactory(
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{pdf_path}));
       })),
-      ForceClickMenuButton(kPrimaryTab, "fileUpload"),
-      WaitForDocumentChipWithTitle(kPrimaryTab, "download.pdf"),
-      WaitForComposeboxFilesCount(3),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "fileUpload"),
+      WaitForDocumentChipWithTitle(kSidePanelId, "download.pdf"),
+      WaitForComposeboxFilesCount(kSidePanelId, 3),
 
       // 4. Set factory for Image 1 and upload Image 1
       Do(base::BindLambdaForTesting([&]() {
@@ -1216,9 +1336,9 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{image_path}));
       })),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "imageUpload"),
-      WaitForComposeboxFilesCount(4),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
+      WaitForComposeboxFilesCount(kSidePanelId, 4),
 
       // 5. Set factory for Image 2 and upload Image 2
       Do(base::BindLambdaForTesting([&]() {
@@ -1226,12 +1346,13 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{image_path}));
       })),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "imageUpload"),
-      WaitForComposeboxFilesCount(5),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
+      WaitForComposeboxFilesCount(kSidePanelId, 5),
 
       // 6. Submit
-      ClickButton(kPrimaryTab, kSubmitButton),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
 
       // 7. Verify multiple inputs in the final message
       // We expect 4 images: 2 manual images + 2 viewports from the 2 tabs.
@@ -1243,9 +1364,9 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
           /*expected_upload_file_count=*/1, std::vector<std::string>{}));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AddAndSubmitTextOnlyFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kSubmitButton = {"contextual-tasks-app", "#composebox",
                                    "#composebox", "cr-composebox-submit",
@@ -1253,14 +1374,15 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       // Type text query
-      InputText(kPrimaryTab, "My text-only query"),
+      InputText(kSidePanelId, "My text-only query"),
 
       // Click Submit
-      ClickButton(kPrimaryTab, kSubmitButton),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
 
       // Verify query submission (0 viewports, 0 uploads, 0 files, expected
       // text)
@@ -1271,20 +1393,23 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
                                        /*expected_added_input_names=*/{}),
 
       // After submit the compsebox input should be empty.
-      WaitForInputCleared(kPrimaryTab));
+      WaitForInputCleared(kSidePanelId));
 }
 
-// TODO(crbug.com/516333831): Re-enable this test on Windows.
-#if BUILDFLAG(IS_WIN)
+// TODO(https://crbug.com/568329503): This is flaky/fails on at least some Linux
+// builders.
+#if BUILDFLAG(IS_LINUX)
 #define MAYBE_AddAndSubmitMultipleContextsWithTextFromComposebox \
   DISABLED_AddAndSubmitMultipleContextsWithTextFromComposebox
 #else
 #define MAYBE_AddAndSubmitMultipleContextsWithTextFromComposebox \
   AddAndSubmitMultipleContextsWithTextFromComposebox
 #endif
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
-                       MAYBE_AddAndSubmitMultipleContextsWithTextFromComposebox) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+IN_PROC_BROWSER_TEST_P(
+    ContextualTasksInteractiveUiTest,
+    MAYBE_AddAndSubmitMultipleContextsWithTextFromComposebox) {
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl1 = embedded_test_server()->GetURL("/title1.html");
   const GURL kGenericPageUrl2 = embedded_test_server()->GetURL("/title2.html");
 
@@ -1292,6 +1417,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath pdf_path = test_data_dir.AppendASCII("download.pdf");
   base::FilePath image_path = test_data_dir.AppendASCII("handbag.png");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kFaviconGroup = {
       "contextual-tasks-app", "#composebox",       "#composebox",
@@ -1303,32 +1430,37 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0),
+      NavigateWebContents(kPrimaryTab, GURL(chrome::kChromeUIVersionURL)),
       AddInstrumentedTab(kGenericTab2, kGenericPageUrl2),
+      WaitForWebContentsReady(kGenericTab2, kGenericPageUrl2),
       AddInstrumentedTab(kGenericTab, kGenericPageUrl1),
+      WaitForWebContentsReady(kGenericTab, kGenericPageUrl1),
       SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       // 1. Add Tab 1
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, 0),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "title1.html"),
-      WaitForComposeboxFilesCount(1),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "title1.html"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
 
-      // 2. Add Tab 2 (Menu is still open!)
-      ForceClickMenuButton(kPrimaryTab, 1),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "Title Of Awesomeness"),
-      WaitForComposeboxFilesCount(2),
+      // 2. Add Tab 2
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 1),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "Title Of Awesomeness"),
+      WaitForComposeboxFilesCount(kSidePanelId, 2),
 
-      // 3. Set factory for PDF and upload PDF. Menu is still open!
+      // 3. Set factory for PDF and upload PDF
       Do(base::BindLambdaForTesting([&]() {
         ui::SelectFileDialog::SetFactory(
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{pdf_path}));
       })),
-      ForceClickMenuButton(kPrimaryTab, "fileUpload"),
-      WaitForDocumentChipWithTitle(kPrimaryTab, "download.pdf"),
-      WaitForComposeboxFilesCount(3),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "fileUpload"),
+      WaitForDocumentChipWithTitle(kSidePanelId, "download.pdf"),
+      WaitForComposeboxFilesCount(kSidePanelId, 3),
 
       // 4. Set factory for Image 1 and upload Image 1
       Do(base::BindLambdaForTesting([&]() {
@@ -1336,9 +1468,9 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{image_path}));
       })),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "imageUpload"),
-      WaitForComposeboxFilesCount(4),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
+      WaitForComposeboxFilesCount(kSidePanelId, 4),
 
       // 5. Set factory for Image 2 and upload Image 2
       Do(base::BindLambdaForTesting([&]() {
@@ -1346,15 +1478,16 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
             std::make_unique<content::FakeSelectFileDialogFactory>(
                 std::vector<base::FilePath>{image_path}));
       })),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "imageUpload"),
-      WaitForComposeboxFilesCount(5),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "imageUpload"),
+      WaitForComposeboxFilesCount(kSidePanelId, 5),
 
       // Type query text
-      InputText(kPrimaryTab, "Query with multiple attachments"),
+      InputText(kSidePanelId, "Query with multiple attachments"),
 
       // 6. Submit
-      ClickButton(kPrimaryTab, kSubmitButton),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
 
       // 7. Verify multiple inputs + query text in the final message
       VerifyMultipleSubmitQueryMessage("Query with multiple attachments",
@@ -1364,8 +1497,11 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
                                        std::vector<std::string>{}));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AutoSuggestedTabChipAppearsAndCanBeSubmitted) {
+  SkipIfIncognito(
+      "Auto-suggested tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -1422,8 +1558,11 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
               CONTEXTUAL_INPUT_UPLOAD_TYPE_AUTO_TAB_CHIP));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        AutoSuggestedTabChipCanBeDismissed) {
+  SkipIfIncognito(
+      "Auto-suggested tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -1510,9 +1649,9 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
           "querySelector('#composebox');"
           "const triggerTabId = cb?.tabSuggestions?.[0]?.tabId; "
           "const tokenFromMap = cb?.addedTabsIds?.get(triggerTabId); "
-          "const hasTokenInFiles = cb?.files?.has(tokenFromMap); "
-          "return `hasToken: ${hasTokenInFiles}, size: ${cb?.files?.size}, "
-          "filesKeys: ${Array.from(cb?.files?.keys()).map(k => k.high + '_' + "
+          "const hasTokenInFiles = cb?.attachedContext?.has(tokenFromMap); "
+          "return `hasToken: ${hasTokenInFiles}, size: ${cb?.attachedContext?.size}, "
+          "filesKeys: ${Array.from(cb?.attachedContext?.keys()).map(k => k.high + '_' + "
           "k.low)}, mapVal: ${tokenFromMap ? tokenFromMap.high + '_' + "
           "tokenFromMap.low : 'null'}`; }",
           "hasToken: false, size: 0, filesKeys: , mapVal: null"),
@@ -1543,17 +1682,22 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 class ContextualTasksInteractiveUiTestWithChips
     : public ContextualTasksInteractiveUiTest {
  public:
-  ContextualTasksInteractiveUiTestWithChips() {
-    scoped_feature_list_chips_.InitAndDisableFeature(
-        omnibox::kTabFaviconChipsToCoins);
-  }
+  ContextualTasksInteractiveUiTestWithChips() = default;
+  ~ContextualTasksInteractiveUiTestWithChips() override = default;
 
- private:
-  base::test::ScopedFeatureList scoped_feature_list_chips_;
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    auto disabled = GetDefaultDisabledFeatures();
+    disabled.push_back(omnibox::kTabFaviconChipsToCoins);
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+  }
 };
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestWithChips,
                        AutoSuggestedTabChipAppearsAndCanBeSubmitted) {
+  SkipIfIncognito(
+      "Auto-suggested tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -1575,7 +1719,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
   StateChange files_ready;
   files_ready.type = StateChange::Type::kExistsAndConditionTrue;
   files_ready.where = {"contextual-tasks-app", "#composebox", "#composebox"};
-  files_ready.test_function = "el => el.files && el.files.size === 1";
+  files_ready.test_function =
+      "el => el.attachedContext && el.attachedContext.size === 1";
   files_ready.event = kElementExistsEvent;
 
   RunTestSequence(
@@ -1620,8 +1765,11 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
               CONTEXTUAL_INPUT_UPLOAD_TYPE_AUTO_TAB_CHIP));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestWithChips,
                        AutoSuggestedTabChipCanBeDismissed) {
+  SkipIfIncognito(
+      "Auto-suggested tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -1646,7 +1794,8 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
   StateChange files_ready;
   files_ready.type = StateChange::Type::kExistsAndConditionTrue;
   files_ready.where = {"contextual-tasks-app", "#composebox", "#composebox"};
-  files_ready.test_function = "el => el.files && el.files.size === 1";
+  files_ready.test_function =
+      "el => el.attachedContext && el.attachedContext.size === 1";
   files_ready.event = kElementExistsEvent;
 
   StateChange chip_disappeared;
@@ -1725,18 +1874,29 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestWithChips,
 }
 
 class ContextualTasksInteractiveUiTestParameterized
-    : public ContextualTasksInteractiveUiTest,
-      public testing::WithParamInterface<bool> {
+    : public ContextualTasksInteractiveUiTestBase,
+      public testing::WithParamInterface<std::tuple<UserVariation, bool>> {
  public:
-  ContextualTasksInteractiveUiTestParameterized() {
-    if (GetParam()) {
-      scoped_feature_list_.InitAndEnableFeature(kAimTriggeredThreadLinks);
+  ContextualTasksInteractiveUiTestParameterized() = default;
+  ~ContextualTasksInteractiveUiTestParameterized() override = default;
+
+  bool GetAimTriggeredThreadLinksParam() const {
+    return std::get<1>(GetParam());
+  }
+
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    auto disabled = GetDefaultDisabledFeatures();
+    if (GetAimTriggeredThreadLinksParam()) {
+      enabled.push_back({kAimTriggeredThreadLinks, {}});
     } else {
-      scoped_feature_list_.InitAndDisableFeature(kAimTriggeredThreadLinks);
+      disabled.push_back(kAimTriggeredThreadLinks);
     }
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
   }
 
   void SetUpCommandLine(base::CommandLine* command_line) override {
+    ContextualTasksInteractiveUiTestBase::SetUpCommandLine(command_line);
     mock_cert_verifier_.SetUpCommandLine(command_line);
 
     // Add command line to allow opaque origin post messages to be accepted in
@@ -1752,7 +1912,7 @@ class ContextualTasksInteractiveUiTestParameterized
   }
 
   void SetUpOnMainThread() override {
-    ContextualTasksInteractiveUiTest::SetUpOnMainThread();
+    ContextualTasksInteractiveUiTestBase::SetUpOnMainThread();
     mock_cert_verifier_.mock_cert_verifier()->set_default_result(net::OK);
 
     base::FilePath test_data_dir;
@@ -1801,7 +1961,9 @@ class ContextualTasksInteractiveUiTestParameterized
   }
 
  protected:
-  base::test::ScopedFeatureList scoped_feature_list_;
+  UserVariation GetUserVariation() const override {
+    return std::get<0>(GetParam());
+  }
   content::ContentMockCertVerifier mock_cert_verifier_;
   net::EmbeddedTestServer https_server_{net::EmbeddedTestServer::TYPE_HTTPS};
 };
@@ -1820,6 +1982,13 @@ class ContextualTasksInteractiveUiTestParameterized
 // URL.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenCUJ) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kTargetUrl("https://a.google.com/title1.html");
 
@@ -1850,7 +2019,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
         nav_observer.Wait();
       }));
 
-  if (GetParam()) {
+  if (GetAimTriggeredThreadLinksParam()) {
     // When flag is enabled, the source tab stays open.
     // Instrument the new tab at index 1.
     sequence = Steps(
@@ -1901,6 +2070,13 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 // new tab opened.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenBlank) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kTargetUrl("https://a.google.com/title1.html");
 
@@ -1938,6 +2114,17 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 // 3) Verifies the Contextual Tasks tab navigates to the opened URL.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        WindowOpenSelf) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
+  if (!GetAimTriggeredThreadLinksParam()) {
+    GTEST_SKIP() << "WindowOpenSelf target=_self tab navigation requires "
+                    "kAimTriggeredThreadLinks";
+  }
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
   const GURL kTargetUrl("https://a.google.com/title1.html");
 
@@ -1972,6 +2159,13 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 // 4) Verify the postMessage is received in the <webview>.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        PostMessageToDummyOpenerRoutedToWebview) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
   const GURL kActiveTabUrl =
       https_server_.GetURL("myaccount.google.com", "/title1.html");
   const GURL clicked_url =
@@ -2070,7 +2264,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 
   // If AimTriggeredThreadLinks is enabled, the window.open call opens in a new
   // tab, so the original contextual tasks tab still exists.
-  if (GetParam()) {
+  if (GetAimTriggeredThreadLinksParam()) {
     sequence = Steps(
         std::move(sequence), WaitForShow(kInnerWebContentsId),
         WithElement(kInnerWebContentsId,
@@ -2116,6 +2310,13 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 // 4) Verify the postMessage is received in the <webview>.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        PopupPostMessageToOpenerRoutedToWebview) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
   const GURL kActiveTabUrl =
       https_server_.GetURL("myaccount.google.com", "/title1.html");
   const GURL clicked_url =
@@ -2184,8 +2385,8 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
           kOpenedPopup, base::BindOnce([](ui::TrackedElement* el) {
             auto* wc = AsInstrumentedWebContents(el)->web_contents();
             tabs::TabInterface* tab = tabs::TabInterface::GetFromContents(wc);
-            Browser* popup_browser =
-                tab->GetBrowserWindowInterface()->GetBrowserForMigrationOnly();
+            BrowserWindowInterface* popup_browser =
+                tab->GetBrowserWindowInterface();
             EXPECT_TRUE(popup_browser);
             EXPECT_TRUE(ui_test_utils::IsBrowserActive(popup_browser));
             return true;
@@ -2224,7 +2425,7 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
 
   // If AimTriggeredThreadLinks is enabled, the window.open call opens in a new
   // tab, so the original contextual tasks tab still exists.
-  if (GetParam()) {
+  if (GetAimTriggeredThreadLinksParam()) {
     sequence = Steps(
         std::move(sequence), WaitForShow(kInnerWebContentsId),
         WithElement(kInnerWebContentsId,
@@ -2263,27 +2464,45 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
   RunTestSequence(InAnyContext(std::move(sequence)));
 }
 
-INSTANTIATE_TEST_SUITE_P(All,
-                         ContextualTasksInteractiveUiTestParameterized,
-                         testing::Bool());
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextualTasksInteractiveUiTestParameterized,
+    testing::Combine(testing::Values(UserVariation::kSignedIn,
+                                     UserVariation::kSignedOut,
+                                     UserVariation::kIncognito),
+                     testing::Bool()),
+    [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
+      return base::StrCat(
+          {UserVariationToString(testing::TestParamInfo<UserVariation>(
+               std::get<0>(info.param), info.index)),
+           std::get<1>(info.param) ? "_TriggeredThreadLinks"
+                                   : "_NoTriggeredThreadLinks"});
+    });
 
 class ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled
     : public ContextualTasksInteractiveUiTest {
  public:
-  ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled() {
-    scoped_feature_list_aai_disabled_.InitAndDisableFeature(
-        lens::features::kLensOnlySendAaiForModalityChips);
-  }
+  ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled() =
+      default;
+  ~ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled()
+      override = default;
 
- private:
-  base::test::ScopedFeatureList scoped_feature_list_aai_disabled_;
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    auto disabled = GetDefaultDisabledFeatures();
+    disabled.push_back(lens::features::kLensOnlySendAaiForModalityChips);
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+  }
 };
 
-IN_PROC_BROWSER_TEST_F(
+IN_PROC_BROWSER_TEST_P(
     ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled,
     AddAndSubmitTabFromComposebox_SendsAai) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
 
   const DeepQuery kFaviconGroup = {
       "contextual-tasks-app", "#composebox",       "#composebox",
@@ -2295,25 +2514,27 @@ IN_PROC_BROWSER_TEST_F(
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0),
+      NavigateWebContents(kPrimaryTab, GURL(chrome::kChromeUIVersionURL)),
       AddInstrumentedTab(kGenericTab, kGenericPageUrl),
+      WaitForWebContentsReady(kGenericTab, kGenericPageUrl),
       SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, 0),
-      WaitForFaviconGroupWithTitle(kPrimaryTab, "title1.html"),
-      WaitForComposeboxFilesCount(1), ClickButton(kPrimaryTab, kSubmitButton),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, 0),
+      WaitForFaviconGroupWithTitle(kSidePanelId, "title1.html"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
       // When flag is disabled, unresolved URLs (Tabs) are sent in AAI.
       VerifySubmitQueryMessage(
           lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
           "title1.html"));
 }
 
-IN_PROC_BROWSER_TEST_F(
+IN_PROC_BROWSER_TEST_P(
     ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled,
     AddAndSubmitPdfChipFromComposebox_SendsAai) {
-  const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
-
   base::FilePath test_data_dir;
   base::PathService::Get(chrome::DIR_TEST_DATA, &test_data_dir);
   base::FilePath file_path = test_data_dir.AppendASCII("download.pdf");
@@ -2322,25 +2543,40 @@ IN_PROC_BROWSER_TEST_F(
       std::make_unique<content::FakeSelectFileDialogFactory>(
           std::vector<base::FilePath>{file_path}));
 
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
+
   const DeepQuery kSubmitButton = {"contextual-tasks-app", "#composebox",
                                    "#composebox", "cr-composebox-submit",
                                    "#submitContainer"};
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(kInterceptionUrl),
-      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
-      ForceClickAddContextEntrypoint(kPrimaryTab),
-      ForceClickMenuButton(kPrimaryTab, "fileUpload"),
-      WaitForDocumentChipWithTitle(kPrimaryTab, "download.pdf"),
-      WaitForComposeboxFilesCount(1), ClickButton(kPrimaryTab, kSubmitButton),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
+      ForceClickAddContextEntrypoint(kSidePanelId),
+      ForceClickMenuButton(kSidePanelId, "fileUpload"),
+      WaitForDocumentChipWithTitle(kSidePanelId, "download.pdf"),
+      WaitForComposeboxFilesCount(kSidePanelId, 1),
+      WaitForSubmitButtonEnabled(kSidePanelId),
+      ClickButton(kSidePanelId, kSubmitButton),
       // When flag is disabled, PDF is sent in AAI.
       VerifySubmitQueryMessage(lens::LensOverlayRequestId::MEDIA_TYPE_PDF,
                                "download.pdf"));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextualTasksInteractiveUiTestWithAaiOnlyForModalityChipsDisabled,
+    testing::Values(UserVariation::kSignedIn,
+                    UserVariation::kSignedOut,
+                    UserVariation::kIncognito),
+    &UserVariationToString);
+
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        RecontextualizationViewportChangeOnly) {
+  SkipIfIncognito(
+      "Auto-suggested tab sharing is not supported in Incognito mode.");
+
   const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
 
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
@@ -2360,6 +2596,7 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
       ContextualTasksPanelController::From(browser());
 
   const int expected_turn2_viewport_image_count = 0;
+  uint64_t session_uuid = 0;
 
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), Do([&]() {
@@ -2389,9 +2626,10 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
       ClickButton(kSidePanelWebContentsId, kSubmitButton),
 
       // Verify Turn 1 query has the webpage and image context.
-      VerifySubmitQueryMessage(
+      VerifySubmitQueryMessageAndExtractUuid(
           lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
-          std::nullopt, /*expected_message_index=*/0),
+          std::nullopt, /*expected_message_index=*/0, std::nullopt,
+          std::ref(session_uuid)),
 
       // Turn 2: Submit a second query without changing the viewport screenshot.
       InputText(kSidePanelWebContentsId, "second query"),
@@ -2419,19 +2657,245 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
       // Verify Turn 3 query is sent, and because the screenshot changed,
       // a new context upload was triggered, producing a webpage and image
       // context.
-      VerifySubmitQueryMessage(
+      VerifySubmitQueryMessageWithExpectedUuid(
           lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
-          std::nullopt, /*expected_message_index=*/2));
+          std::nullopt, /*expected_message_index=*/2, std::nullopt,
+          std::ref(session_uuid)));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+class ContextualTasksRecontextUiTest
+    : public ContextualTasksInteractiveUiTestBase,
+      public testing::WithParamInterface<std::tuple<UserVariation, bool>> {
+ public:
+  ContextualTasksRecontextUiTest() = default;
+  ~ContextualTasksRecontextUiTest() override = default;
+
+  bool GetSidePanelParam() const { return std::get<1>(GetParam()); }
+
+  void SetUpFeatureList() override {
+    auto disabled = GetDefaultDisabledFeatures();
+    if (GetSidePanelParam()) {
+      std::vector<base::test::FeatureRefAndParams> enabled;
+      for (const auto& f : GetDefaultEnabledFeatures()) {
+        if (&f.feature.get() != &kContextualTasks) {
+          enabled.push_back(f);
+        }
+      }
+      disabled.push_back(kContextualTasks);
+      enabled.push_back({kContextualTasksSidePanel, {}});
+      feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+    } else {
+      auto enabled = GetDefaultEnabledFeatures();
+      disabled.push_back(kContextualTasksSidePanel);
+      feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+    }
+  }
+
+ protected:
+  UserVariation GetUserVariation() const override {
+    return std::get<0>(GetParam());
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(ContextualTasksRecontextUiTest,
+                       RecontextualizationAfterContextualSearchboxQuery) {
+  SkipIfIncognito("Tab sharing is not supported in Incognito mode.");
+
+  const GURL kGenericPageUrl = embedded_test_server()->GetURL("/title1.html");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
+
+  const DeepQuery kPathToComposeboxInput = {"contextual-tasks-app",
+                                            "#composebox", "#composebox",
+                                            "#composeboxInput", "#input"};
+
+  const DeepQuery kPathToOverlaySearchboxInput{
+      "lens-overlay-app",
+      "cr-lens-searchbox",
+      "cr-searchbox-input",
+      "input",
+  };
+
+  const DeepQuery kComposeboxContainer = {"contextual-tasks-app", "#composebox",
+                                          "#composebox"};
+
+  const DeepQuery kFaviconGroup = {
+      "contextual-tasks-app", "#composebox",       "#composebox",
+      "#contextEntrypoint",   "#entrypointButton", "composebox-favicon-group"};
+
+  const DeepQuery kSubmitButton = {"contextual-tasks-app", "#composebox",
+                                   "#composebox", "cr-composebox-submit",
+                                   "#submitContainer"};
+
+  uint64_t session_uuid = 0;
+
+  RunTestSequence(
+      InstrumentTab(kPrimaryTab, 0),
+
+      // Navigate active tab to a valid page before opening Lens overlay.
+      NavigateWebContents(kPrimaryTab, kGenericPageUrl),
+      WaitForWebContentsPainted(kPrimaryTab),
+
+      // Trigger Lens Overlay.
+      Do([&]() {
+        LensSearchController* lens_search_controller =
+            LensSearchController::FromTabWebContents(
+                browser()->tab_strip_model()->GetActiveWebContents());
+        lens_search_controller->OpenLensOverlay(
+            lens::LensOverlayInvocationSource::kAppMenu);
+      }),
+
+      // Wait for the overlay to load.
+      InAnyContext(
+          InstrumentNonTabWebView(kOverlayId,
+                                  LensOverlayController::kOverlayId),
+          WaitForWebContentsReady(
+              kOverlayId, GURL(chrome::kChromeUILensOverlayUntrustedURL))),
+
+      // Turn 1: Issue a query from the Lens Overlay Contextual Searchbox entry
+      // point.
+      InSameContext(
+          WaitForShow(LensOverlayController::kOverlayId), Do([&]() {
+            content::WebContents* web_contents =
+                browser()->tab_strip_model()->GetActiveWebContents();
+            auto* lens_controller =
+                LensSearchController::FromTabWebContents(web_contents);
+            auto* query_router = static_cast<lens::FakeLensQueryFlowRouter*>(
+                lens_controller->query_router());
+            CHECK(query_router);
+            auto* session_handle = static_cast<
+                contextual_search::MockContextualSearchSessionHandle*>(
+                query_router->GetContextualSearchSessionHandle());
+            CHECK(session_handle);
+            ON_CALL(*session_handle,
+                    CreateSearchUrl(::testing::_, ::testing::_))
+                .WillByDefault(::testing::WithArg<1>([](base::OnceCallback<void(
+                                                            GURL)> callback) {
+                  std::move(callback).Run(GURL(
+                      "https://www.google.com/search?q=first+query&udm=50"));
+                }));
+          }),
+          WaitForElementExists(kOverlayId, kPathToOverlaySearchboxInput),
+          FocusWebContents(kOverlayId),
+          ExecuteJsAt(kOverlayId, kPathToOverlaySearchboxInput,
+                      "(el) => { el.focus(); }",
+                      ExecuteJsMode::kWaitForCompletion),
+          ExecuteJsAt(
+              kOverlayId, kPathToOverlaySearchboxInput,
+              "(el) => { el.value = 'first query'; el.dispatchEvent(new "
+              "Event('input', { bubbles: true })); el.dispatchEvent(new "
+              "Event('change', { bubbles: true }));}",
+              ExecuteJsMode::kWaitForCompletion),
+          ExecuteJsAt(kOverlayId, kPathToOverlaySearchboxInput,
+                      "(el) => { el.dispatchEvent(new KeyboardEvent('keydown', "
+                      "{ key:'Enter', bubbles: true, cancelable: true, "
+                      "composed: true }));}",
+                      ExecuteJsMode::kFireAndForget)),
+
+      // The query should transition to the Contextual Tasks Side Panel.
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+
+      // Wait for WebUI components to load in the Side Panel.
+      WaitForElementExists(kSidePanelWebContentsId, kComposeboxContainer),
+
+      // Turn 2: Change the viewport screenshot color (simulates
+      // scrolling/viewport change).
+      Do([&]() {
+        TestTabContextualizationController::screenshot_color_ = SK_ColorBLUE;
+      }),
+
+      // Emulate focus into the searchbox. Turn 2: submit a new query to force
+      // re-upload.
+      FocusWebContents(kSidePanelWebContentsId),
+      ExecuteJsAt(kSidePanelWebContentsId,
+                  DeepQuery{"contextual-tasks-app", "#composebox",
+                            "#composebox", "#composeboxInput", "#input"},
+                  R"(el => {
+                      if (el.tagName === 'TEXTAREA') {
+                          el.value = 'second query';
+                      } else {
+                          el.innerText = 'second query';
+                      }
+                      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                  })"),
+      ExecuteJsAt(
+          kSidePanelWebContentsId,
+          DeepQuery{"contextual-tasks-app", "#composebox", "#composebox",
+                    "cr-composebox-submit", "#submitContainer"},
+          R"(el => { el.click(); })", ExecuteJsMode::kFireAndForget),
+
+      // Verify Turn 2 query correctly triggers an image upload due to the
+      // viewport change.
+      VerifySubmitQueryMessageAndExtractUuid(
+          lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
+          std::nullopt, /*expected_message_index=*/0, std::nullopt,
+          std::ref(session_uuid)),
+
+      // Turn 3: Change the viewport again.
+      Do([&]() {
+        TestTabContextualizationController::screenshot_color_ = SK_ColorRED;
+      }),
+
+      // Emulate focus into the searchbox. Turn 3: submit a third query.
+      FocusWebContents(kSidePanelWebContentsId),
+      ExecuteJsAt(kSidePanelWebContentsId,
+                  DeepQuery{"contextual-tasks-app", "#composebox",
+                            "#composebox", "#composeboxInput", "#input"},
+                  R"(el => {
+                      if (el.tagName === 'TEXTAREA') {
+                          el.value = 'third query';
+                      } else {
+                          el.innerText = 'third query';
+                      }
+                      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+                      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+                  })"),
+      ExecuteJsAt(
+          kSidePanelWebContentsId,
+          DeepQuery{"contextual-tasks-app", "#composebox", "#composebox",
+                    "cr-composebox-submit", "#submitContainer"},
+          R"(el => { el.click(); })", ExecuteJsMode::kFireAndForget),
+
+      // Verify Turn 3 query correctly triggers an image upload and maintains
+      // the UUID.
+      VerifySubmitQueryMessageWithExpectedUuid(
+          lens::LensOverlayRequestId::MEDIA_TYPE_WEBPAGE_AND_IMAGE,
+          std::nullopt, /*expected_message_index=*/1, std::nullopt,
+          std::ref(session_uuid)));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextualTasksRecontextUiTest,
+    testing::Combine(testing::Values(UserVariation::kSignedIn,
+                                     UserVariation::kSignedOut,
+                                     UserVariation::kIncognito),
+                     testing::Bool()),
+    [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
+      return base::StrCat(
+          {UserVariationToString(testing::TestParamInfo<UserVariation>(
+               std::get<0>(info.param), info.index)),
+           std::get<1>(info.param) ? "_SidePanelOnly" : "_ContextualTasks"});
+    });
+
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        QueryOpenAndCloseFlow) {
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   RunTestSequence(
-      InstrumentTab(kPrimaryTab, 0),
-      SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(GURL(kCujInterceptionUrl)),
-      SimulateThreadLinkAndOpenPanel(kSidePanelId),
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       InputText(kSidePanelId, "How to make kombucha?"),
       SubmitQueryViaSubmitButton(kSidePanelId),
@@ -2445,27 +2909,25 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
       CloseContextualTasksSidePanel());
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        NewTaskThreadInteraction) {
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
-  RunTestSequence(
-      InstrumentTab(kPrimaryTab, 0),
-      SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(GURL(kCujInterceptionUrl)),
-      SimulateThreadLinkAndOpenPanel(kSidePanelId),
+  RunTestSequence(InstrumentTab(kPrimaryTab, 0),
+                  SelectTab(kTabStripElementId, 0),
+                  OpenContextualTasksInSidePanel(kSidePanelId),
 
-      InputText(kSidePanelId, "some draft text"),
-      WaitForInputValue(kSidePanelId, "some draft text"),
-      ClickNewThreadButton(kSidePanelId),
-      // New thread navigates the embedded thread frame, so tolerate navigation
-      // while waiting for the composebox input to clear.
-      WaitForInputCleared(kSidePanelId,
-                          /*continue_across_navigation=*/true));
+                  InputText(kSidePanelId, "some draft text"),
+                  WaitForInputValue(kSidePanelId, "some draft text"),
+                  ClickNewThreadButton(kSidePanelId),
+                  // New thread navigates the embedded thread frame, so tolerate
+                  // navigation while waiting for the composebox input to clear.
+                  WaitForInputCleared(kSidePanelId,
+                                      /*continue_across_navigation=*/true));
 }
 
 // Doesn't click #voiceSearchButton (would invoke
 // webkitSpeechRecognition.start).
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        IntegrationVoiceLightweight) {
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
   const DeepQuery kVoiceButtonPath = {"contextual-tasks-app", "#composebox",
@@ -2473,10 +2935,9 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
   const DeepQuery kVoiceSearchComponentPath = {
       "contextual-tasks-app", "#composebox", "#composebox", "#voiceSearch"};
   RunTestSequence(
-      InstrumentTab(kPrimaryTab, 0),
-      SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(GURL(kCujInterceptionUrl)),
-      SimulateThreadLinkAndOpenPanel(kSidePanelId),
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       EnsureVoiceSearchAvailable(kSidePanelId),
       WaitForElementExists(kSidePanelId, kVoiceButtonPath),
@@ -2490,27 +2951,29 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
                                        /*expected_added_input_names=*/{}));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        ClickSuggestionSubmitsQuery) {
+  SkipIfIncognito("Search suggestions are disabled in Incognito mode.");
+
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
-  // SimulateThreadLinkAndOpenPanel transfers the original contextual tasks page
-  // (empty query) into the panel, so typed matches render in
-  // #contextualTasksSuggestionsContainer, not the composebox's internal #matches.
+  // In the side panel, typed matches render in
+  // #contextualTasksSuggestionsContainer, not the composebox's internal
+  // #matches.
   const DeepQuery kSuggestionMatchText = {
       "contextual-tasks-app", "#composebox",
       "#contextualTasksSuggestionsContainer", "#match1", "#textContainer"};
   RunTestSequence(
-      InstrumentTab(kPrimaryTab, 0),
-      SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(GURL(kCujInterceptionUrl)),
-      SimulateThreadLinkAndOpenPanel(kSidePanelId),
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInSidePanel(kSidePanelId),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelId, 0),
 
       InputText(kSidePanelId, "kombucha"),
-      // Wait for the real suggestion text so we never click a stale match.
+      // Wait for the suggestion element to exist before checking its text,
+      // avoiding a JS null vs string type mismatch during initial polling.
+      WaitForElementExists(kSidePanelId, kSuggestionMatchText),
       WaitForJsResultAt(kSidePanelId, kSuggestionMatchText,
                         "el => el.textContent.trim()",
-                        std::string("suggestion-1"),
-                        /*element_must_be_present_at_start=*/false),
+                        std::string("suggestion-1")),
       ClickButton(kSidePanelId, kSuggestionMatchText),
       VerifyMultipleSubmitQueryMessage("suggestion-1",
                                        /*expected_viewport_image_count=*/0,
@@ -2523,8 +2986,14 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 // 1) User navigates to google search contextual tasks trigger URL (udm=50)
 // 2) The tab should navigate to chrome://contextual-tasks
 // 3) The composebox becomes visible and the input field is focused
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        FocusComposeboxOnInitialLoad) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Top-level Contextual Tasks tab navigation interception requires a "
+      "signed-in browser session.");
+
   const GURL kInterceptionUrl("https://www.google.com/search?udm=50");
 
   StateChange composebox_focused;
@@ -2557,7 +3026,14 @@ IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
 // 6) Verify the original contextual tasks tab is still there.
 IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
                        LocationHrefRedirectedToOpenedTab) {
-  if (!GetParam()) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Webview window.open and tab-strip opener routing tests require "
+      "Contextual Tasks in a top-level browser tab, which requires a "
+      "signed-in session.");
+
+  if (!GetAimTriggeredThreadLinksParam()) {
     GTEST_SKIP()
         << "Requires AimTriggeredThreadLinks (window tracking) enabled";
   }
@@ -2635,35 +3111,988 @@ IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTestParameterized,
   RunTestSequence(std::move(sequence));
 }
 
-IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTest,
+IN_PROC_BROWSER_TEST_P(ContextualTasksInteractiveUiTest,
                        ComposeboxLensButtonIsEnabled) {
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
-  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOpenedTab);
-  const GURL kThreadUrl("https://www.google.com/search?q=thread");
   // #lensIcon is in the inner cr-composebox nested under the contextual tasks
   // composebox, hence the doubled #composebox.
   const DeepQuery kLensIcon = {"contextual-tasks-app", "#composebox",
                                "#composebox", "#lensIcon"};
   RunTestSequence(
       InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
-      OpenContextualTasksInCurrentTab(GURL(kCujInterceptionUrl)),
-      InstrumentNextTab(kOpenedTab),
-      SimulateThreadLinkAndOpenPanel(kSidePanelId),
-      WaitForWebContentsReady(kOpenedTab),
-      CheckElement(
-          kOpenedTab,
-          [kThreadUrl](ui::TrackedElement* el) {
-            auto* web_contents = AsInstrumentedWebContents(el)->web_contents();
-            const GURL& url = web_contents->GetLastCommittedURL();
-            std::string actual_q;
-            std::string expected_q;
-            return url.host() == chrome::kChromeUIContextualTasksHost &&
-                   net::GetValueForKeyInQuery(url, "q", &actual_q) &&
-                   net::GetValueForKeyInQuery(kThreadUrl, "q", &expected_q) &&
-                   actual_q == expected_q;
-          }),
+      OpenContextualTasksInSidePanel(kSidePanelId),
       WaitForElementExists(kSidePanelId, kLensIcon),
       WaitForJsResultAt(kSidePanelId, kLensIcon, "el => !el.disabled", true));
+}
+
+class ContextualTasksCopyUrlTest
+    : public ContextualTasksInteractiveUiTestBase,
+      public testing::WithParamInterface<std::tuple<UserVariation, bool>> {
+ public:
+  ContextualTasksCopyUrlTest() = default;
+  ~ContextualTasksCopyUrlTest() override = default;
+
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    auto disabled = GetDefaultDisabledFeatures();
+    std::vector<base::test::FeatureRef> webui_features = {
+        features::kInitialWebUI, features::kWebUILocationBar,
+        omnibox::internal::kWebUIOmniboxAimPopup};
+    if (IsWebUI()) {
+      std::erase(disabled, omnibox::internal::kWebUIOmniboxAimPopup);
+      for (const auto& f : webui_features) {
+        enabled.push_back({*f, {}});
+      }
+    } else {
+      for (const auto& f : webui_features) {
+        disabled.push_back(f);
+      }
+    }
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+  }
+
+  bool IsWebUI() const { return std::get<1>(GetParam()); }
+
+  views::WebView* GetWebUIToolbarWebView() {
+    return ::GetWebUIToolbarWebView(browser())->GetWebViewForTesting();
+  }
+
+  ui::test::InteractiveTestApi::MultiStep SetupTest() {
+    if (IsWebUI()) {
+      return Steps(
+          InstrumentTab(kPrimaryTab),
+          InstrumentNonTabWebView(kWebUIToolbarId, GetWebUIToolbarWebView(),
+                                  /*wait_for_ready=*/true));
+    } else {
+      return Steps(InstrumentTab(kPrimaryTab));
+    }
+  }
+
+  ui::test::InteractiveTestApi::MultiStep FocusAndCopy(
+      ui::Accelerator focus_accelerator,
+      ui::Accelerator copy_accelerator) {
+    const WebContentsInteractionTestUtil::DeepQuery kTextInputDeepQuery = {
+        "toolbar-app", "location-bar", "readonly-omnibox", "#textInput",
+        "#input"};
+    const WebContentsInteractionTestUtil::DeepQuery kReadonlyOmniboxDeepQuery =
+        {"toolbar-app", "location-bar", "readonly-omnibox"};
+    if (IsWebUI()) {
+      return Steps(FocusWebContents(kPrimaryTab),
+                   SendAccelerator(kBrowserViewElementId, focus_accelerator),
+                   WaitForJsResultAt(kWebUIToolbarId, kTextInputDeepQuery,
+                                     "el => el.matches(':focus-visible')"),
+                   ExecuteJsAt(kWebUIToolbarId, kTextInputDeepQuery,
+                               "(el) => { el.select(); }"),
+                   WaitForJsResultAt(kWebUIToolbarId, kReadonlyOmniboxDeepQuery,
+                                     "el => el.adjustedCopyResult_ !== null"),
+                   ExecuteJsAt(kWebUIToolbarId, kTextInputDeepQuery,
+                               "(el) => { document.execCommand('copy'); }"));
+    } else {
+      return Steps(FocusWebContents(kPrimaryTab),
+                   SendAccelerator(kBrowserViewElementId, focus_accelerator),
+                   SendAccelerator(kOmniboxElementId, copy_accelerator));
+    }
+  }
+
+ protected:
+  UserVariation GetUserVariation() const override {
+    return std::get<0>(GetParam());
+  }
+};
+
+// TODO(crbug.com/542608217): Disable on Linux MSan due to failure/flakiness.
+#if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
+#define MAYBE_CopyUrl DISABLED_CopyUrl
+#else
+#define MAYBE_CopyUrl CopyUrl
+#endif
+IN_PROC_BROWSER_TEST_P(ContextualTasksCopyUrlTest, MAYBE_CopyUrl) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Testing LocationBar URL swapping requires Contextual Tasks in a "
+      "top-level browser tab, which requires a signed-in session.");
+
+  content::BrowserTestClipboardScope test_clipboard_scope;
+  const GURL kInterceptionUrl("https://www.google.com/search?udm=50&q=test");
+
+  ui::Accelerator focus_accelerator;
+  ui::Accelerator copy_accelerator;
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(browser_view->GetAcceleratorForCommandId(IDC_FOCUS_LOCATION,
+                                                       &focus_accelerator));
+  ASSERT_TRUE(
+      browser_view->GetAcceleratorForCommandId(IDC_COPY, &copy_accelerator));
+
+  RunTestSequence(
+      SetupTest(), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInCurrentTab(kInterceptionUrl),
+
+      // Instrument the inner WebContents and wait for it to load.
+      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
+
+      FocusAndCopy(focus_accelerator, copy_accelerator),
+
+      // Verify clipboard.
+      ObserveState(kClipboardText,
+                   []() { return ui::ClipboardMonitor::GetInstance(); }),
+      // The display URL is chrome://google.com/search?q=test&udm=50 (with
+      // chrome:// scheme) but when copied it should be swapped to
+      // https://www.google.com/search?udm=50&q=test...
+      WaitForState(
+          kClipboardText,
+          testing::ResultOf(
+              [](const std::u16string& s) { return base::UTF16ToUTF8(s); },
+              testing::StartsWith(
+                  "https://www.google.com/search?udm=50&q=test"))),
+      StopObservingState(kClipboardText),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false));
+}
+
+IN_PROC_BROWSER_TEST_P(ContextualTasksCopyUrlTest, FocusAndBlur) {
+  // TODO(crbug.com/533072196): Clean up this test once the pre-rearchitecture
+  // logic is cleaned up.
+  SkipIfNotSignedIn(
+      "Testing LocationBar omnibox focus/blur requires Contextual Tasks in a "
+      "top-level browser tab, which requires a signed-in session.");
+
+  const bool is_webui = IsWebUI();
+
+#if BUILDFLAG(IS_LINUX) && defined(MEMORY_SANITIZER)
+  if (is_webui) {
+    // TODO(crbug.com/546594688): Re-enable test
+    GTEST_SKIP() << "Disabled on Linux MSan for WebUI because test flakiness";
+  }
+#endif
+  const GURL kInterceptionUrl("https://www.google.com/search?udm=50&q=test");
+
+  ui::Accelerator focus_accelerator;
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(browser_view->GetAcceleratorForCommandId(IDC_FOCUS_LOCATION,
+                                                       &focus_accelerator));
+
+  const WebContentsInteractionTestUtil::DeepQuery kTextInputDeepQuery = {
+      "toolbar-app", "location-bar", "readonly-omnibox", "#textInput",
+      "#input"};
+
+  auto focus_omnibox = [this, focus_accelerator, kTextInputDeepQuery,
+                        is_webui]() {
+    if (is_webui) {
+      // WebUI
+      return Steps(FocusWebContents(kPrimaryTab),
+                   SendAccelerator(kBrowserViewElementId, focus_accelerator),
+                   WaitForJsResultAt(kWebUIToolbarId, kTextInputDeepQuery,
+                                     "el => el.matches(':focus-visible')"));
+    } else {
+      // Views
+      return Steps(FocusWebContents(kPrimaryTab),
+                   FocusElement(kOmniboxElementId));
+    }
+  };
+
+  auto get_omnibox_state = [browser_view](bool* in_progress,
+                                          std::u16string* text) {
+    return [browser_view, in_progress, text]() {
+      LocationBar* lb = browser_view->GetLocationBar();
+      if (in_progress) {
+        *in_progress =
+            lb->GetOmniboxController()->edit_model()->user_input_in_progress();
+      }
+      if (text) {
+        *text = lb->GetOmniboxView()->GetText();
+      }
+    };
+  };
+
+  bool in_progress = false;
+  std::u16string initial_text;
+  std::u16string modified_text;
+
+  RunTestSequence(
+      SetupTest(), SelectTab(kTabStripElementId, 0),
+      OpenContextualTasksInCurrentTab(kInterceptionUrl),
+
+      // Instrument the inner WebContents and wait for it to load.
+      InstrumentInnerWebContents(kInnerWebContentsId, kPrimaryTab, 0),
+
+      // 1. Focus the omnibox.
+      focus_omnibox(),
+
+      // 2. Verify user_input_in_progress is false.
+      Do(get_omnibox_state(&in_progress, &initial_text)),
+      Check([&in_progress]() { return !in_progress; },
+            "Verify user_input_in_progress is false initially"),
+
+      // 3. Type "a".
+      If([is_webui]() { return is_webui; },
+         Then(SendKeyPress(kWebUIToolbarId, ui::VKEY_A)),
+         Else(SendKeyPress(kOmniboxElementId, ui::VKEY_A))),
+
+      // For WebUI, wait for the JS value to update to "a".
+      If([is_webui]() { return is_webui; },
+         Then(WaitForJsResultAt(kWebUIToolbarId, kTextInputDeepQuery,
+                                "el => el.value === 'a'"))),
+
+      // 4. Verify user_input_in_progress is true, and text is "a".
+      Do(get_omnibox_state(&in_progress, &modified_text)),
+      Check([&in_progress]() { return in_progress; },
+            "Verify user_input_in_progress is true after typing"),
+      Check([&modified_text]() { return modified_text == u"a"; },
+            "Verify text is 'a' after typing"),
+
+      // 5. Blur the omnibox.
+      FocusWebContents(kPrimaryTab),
+
+      // 6. Verify user_input_in_progress is still true, and text is still "a"
+      // (not reverted).
+      Do(get_omnibox_state(&in_progress, &modified_text)),
+      Check([&in_progress]() { return in_progress; },
+            "Verify user_input_in_progress is still true after blur"),
+      Check([&modified_text]() { return modified_text == u"a"; },
+            "Verify text is still 'a' after blur"),
+
+      // 7. Focus it again, and press ESC to revert.
+      focus_omnibox(),
+      If([is_webui]() { return is_webui; },
+         Then(SendKeyPress(kWebUIToolbarId, ui::VKEY_ESCAPE)),
+         Else(SendKeyPress(kOmniboxElementId, ui::VKEY_ESCAPE))),
+
+      // For WebUI, wait for the JS value to revert (not be "a").
+      If([is_webui]() { return is_webui; },
+         Then(WaitForJsResultAt(kWebUIToolbarId, kTextInputDeepQuery,
+                                "el => el.value !== 'a'"))),
+
+      // 8. Verify user_input_in_progress is false, and text is reverted to
+      // initial.
+      Do(get_omnibox_state(&in_progress, &modified_text)),
+      Check([&in_progress]() { return !in_progress; },
+            "Verify user_input_in_progress is false after revert"),
+      Check([&modified_text,
+             &initial_text]() { return modified_text == initial_text; },
+            "Verify text is reverted after revert"),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false));
+}
+
+// Enables the ephemeral branded toolbar entry point, which surfaces the
+// ephemeral Contextual Tasks toolbar button after the side panel is closed on a
+// tab associated with a task.
+class ContextualTasksEphemeralToolbarInteractiveUiTest
+    : public ContextualTasksInteractiveUiTest {
+ public:
+  void SetUpFeatureList() override {
+    std::vector<base::test::FeatureRefAndParams> enabled =
+        GetDefaultEnabledFeatures();
+    // The ephemeral button only shows when it matches the side panel dock.
+    // Enable the right-hand variant so the test does not depend on the
+    // default side panel alignment.
+    enabled.push_back(
+        {kContextualTasksEphemeralBrandedEntryPoint,
+         {{"ContextualTasksEntryPoint", "toolbar-ephemeral-branded"},
+          {"enable-right-hand-contextual-tasks-ephemeral-button", "true"}}});
+    enabled.push_back({kContextualTasksForceEntryPointEligibility, {}});
+    feature_list_.InitWithFeaturesAndParameters(enabled,
+                                                GetDefaultDisabledFeatures());
+  }
+
+  std::optional<base::Uuid> GetTaskIdForActiveTab() {
+    content::WebContents* const web_contents =
+        browser()->tab_strip_model()->GetActiveWebContents();
+    std::optional<ContextualTask> task =
+        CHECK_DEREF(ContextualTasksServiceFactory::GetForProfile(
+                        browser()->GetProfile()))
+            .GetContextualTaskForTab(
+                sessions::SessionTabHelper::IdForTab(web_contents));
+    if (!task.has_value()) {
+      return std::nullopt;
+    }
+    return task->GetTaskId();
+  }
+
+  content::WebContents* GetActiveSidePanelWebContents() {
+    return ContextualTasksPanelController::From(browser())
+        ->GetActiveWebContents();
+  }
+};
+
+// This tests the following CUJ:
+//  (1) User navigates to a webpage and starts a Lens region search from the
+//      Chrome app menu.
+//  (2) Contextual Tasks side panel opens with an active task for the tab.
+//  (3) User clicks the close button in the Contextual Tasks side panel
+//      toolbar.
+//  (4) Side panel closes and the ephemeral Contextual Tasks button appears in
+//      the browser toolbar.
+//  (5) User clicks the ephemeral toolbar button.
+//  (6) Contextual Tasks side panel reopens and restores the same task and
+//      side panel contents.
+//  (7) Ephemeral toolbar button hides while the side panel is open.
+IN_PROC_BROWSER_TEST_P(ContextualTasksEphemeralToolbarInteractiveUiTest,
+                       EphemeralToolbarButtonReopen) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kReopenedSidePanelId);
+
+  const DeepQuery kCloseButton = {"contextual-tasks-app", "#toolbar",
+                                  "#closeButton"};
+
+  auto* const browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto off_center_point = base::BindLambdaForTesting([browser_view]() {
+    gfx::Point off_center =
+        browser_view->GetContentsView()->GetBoundsInScreen().CenterPoint();
+    off_center.Offset(100, 100);
+    return off_center;
+  });
+
+  std::optional<base::Uuid> task_id_before_close;
+  base::WeakPtr<content::WebContents> side_panel_contents_before_close;
+
+  RunTestSequence(
+      // (1) Navigate to a page and start a Lens region search.
+      OpenLensOverlayWithRegionSearch(kPrimaryTab, kOverlayId,
+                                      std::move(off_center_point)),
+
+      // (2) The Contextual Tasks side panel opens with an active task.
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "EphemeralReopenSidePanelContents",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelId, "EphemeralReopenSidePanelContents"),
+      WaitForElementVisible(kSidePanelId, kCloseButton),
+      EnsureNotPresent(kContextualTasksEphemeralToolbarButtonElementId),
+      Do([&]() {
+        task_id_before_close = GetTaskIdForActiveTab();
+        content::WebContents* const contents = GetActiveSidePanelWebContents();
+        if (contents) {
+          side_panel_contents_before_close = contents->GetWeakPtr();
+        }
+      }),
+      Check([&]() { return task_id_before_close.has_value(); },
+            "Active tab is associated with a task before closing"),
+      Check([&]() { return !!side_panel_contents_before_close; },
+            "Side panel WebContents exist before closing"),
+
+      // (3) Close the side panel via the toolbar close button. The clicked
+      // WebUI hides in response, so do not wait for a JS round trip.
+      ClickElement(kSidePanelId, kCloseButton, ExecuteJsMode::kFireAndForget),
+
+      // (4) The side panel closes and the ephemeral button appears.
+      WaitForHide(kContextualTasksSidePanelWebViewElementId),
+      UninstrumentWebContents(kSidePanelId,
+                              /*fail_if_not_instrumented=*/false),
+      WaitForShow(kContextualTasksEphemeralToolbarButtonElementId),
+      Check([&]() { return GetTaskIdForActiveTab() == task_id_before_close; },
+            "Active tab stays associated with the task after closing"),
+
+      // (5) Click the ephemeral toolbar button.
+      PressButton(kContextualTasksEphemeralToolbarButtonElementId),
+
+      // (6) The side panel reopens and restores the same task and contents.
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      Check(
+          [&]() {
+            return ContextualTasksPanelController::From(browser())
+                ->IsPanelOpenForContextualTask();
+          },
+          "Side panel is open for the contextual task"),
+      Check([&]() { return GetTaskIdForActiveTab() == task_id_before_close; },
+            "Reopened side panel restores the same task"),
+      Check(
+          [&]() {
+            return side_panel_contents_before_close &&
+                   side_panel_contents_before_close.get() ==
+                       GetActiveSidePanelWebContents();
+          },
+          "Reopened side panel restores the same WebContents"),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "EphemeralReopenedSidePanelContents",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kReopenedSidePanelId,
+                              "EphemeralReopenedSidePanelContents"),
+      WaitForElementVisible(kReopenedSidePanelId, kCloseButton),
+
+      // (7) The ephemeral button hides while the side panel is open.
+      WaitForHide(kContextualTasksEphemeralToolbarButtonElementId));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    ContextualTasksCopyUrlTest,
+    testing::Combine(testing::Values(UserVariation::kSignedIn,
+                                     UserVariation::kSignedOut,
+                                     UserVariation::kIncognito),
+                     testing::Bool()),
+    [](const testing::TestParamInfo<std::tuple<UserVariation, bool>>& info) {
+      return base::StrCat(
+          {UserVariationToString(testing::TestParamInfo<UserVariation>(
+               std::get<0>(info.param), info.index)),
+           std::get<1>(info.param) ? "_WebUI" : "_Views"});
+    });
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksPinnedToolbarInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksInteractiveUiTestWithChips,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+
+class ContextualTasksExtensionLensButtonInteractiveUiTest
+    : public ContextualTasksInteractiveUiTest {
+ public:
+  ContextualTasksExtensionLensButtonInteractiveUiTest() {
+    extensions::ComponentLoader::EnableBackgroundExtensionsForTesting();
+  }
+  ~ContextualTasksExtensionLensButtonInteractiveUiTest() override = default;
+
+  void SetUpFeatureList() override {
+    auto enabled = GetDefaultEnabledFeatures();
+    enabled.push_back({kContextualTasksRearchitecture, {}});
+    enabled.push_back({kContextualTasksSidePanelRearchitecture, {}});
+    enabled.push_back({extensions_features::kApiContextualTasksPrivate, {}});
+    feature_list_.InitWithFeaturesAndParameters(enabled,
+                                                GetDefaultDisabledFeatures());
+  }
+
+  void SetUpOnMainThread() override {
+    ContextualTasksInteractiveUiTest::SetUpOnMainThread();
+    ContextualTasksExtensionBridge::Get(browser()->GetProfile());
+  }
+
+  static content::RenderFrameHost* MountAndWaitForLensButtonFrame(
+      content::WebContents* host_contents) {
+    EXPECT_TRUE(content::ExecJs(host_contents, R"(
+      (() => {
+        let iframe = document.getElementById('lens-button-iframe');
+        if (!iframe) {
+          iframe = document.createElement('iframe');
+          iframe.id = 'lens-button-iframe';
+          document.body.appendChild(iframe);
+        }
+      })();
+    )"));
+    const GURL lens_button_url(
+        base::StringPrintf("chrome-extension://%s/lens_button.html?cs=0",
+                           extension_misc::kContextualTasksExtensionId));
+    EXPECT_TRUE(content::NavigateIframeToURL(
+        host_contents, "lens-button-iframe", lens_button_url));
+
+    content::RenderFrameHost* button_rfh = nullptr;
+    EXPECT_TRUE(base::test::RunUntil([&]() -> bool {
+      button_rfh = content::FrameMatchingPredicateOrNullptr(
+          host_contents->GetPrimaryPage(),
+          base::BindRepeating([](content::RenderFrameHost* rfh) {
+            return rfh->GetLastCommittedURL().ExtractFileName() ==
+                   "lens_button.html";
+          }));
+      return button_rfh != nullptr;
+    }));
+    if (!button_rfh) {
+      return nullptr;
+    }
+
+    EXPECT_TRUE(base::test::RunUntil([&]() -> bool {
+      auto result = content::EvalJs(button_rfh, R"(
+        (() => {
+          const app = document.querySelector('lens-button-app');
+          if (!app || !app.shadowRoot) return false;
+          const btn = app.shadowRoot.querySelector('#lensButton');
+          return Boolean(btn && !btn.disabled);
+        })();
+      )");
+      return result.is_ok() && result.ExtractBool();
+    }));
+    return button_rfh;
+  }
+};
+
+class ContextualTasksSidePanelRearchToolbarInteractiveUiTest
+    : public ContextualTasksInteractiveUiTest {
+ public:
+  void SetUpFeatureList() override {
+    std::vector<base::test::FeatureRefAndParams> enabled;
+    for (const auto& f : GetDefaultEnabledFeatures()) {
+      if (&f.feature.get() != &kContextualTasksHideMenuOnAiPage) {
+        enabled.push_back(f);
+      }
+    }
+    enabled.push_back({kContextualTasksRearchitecture, {}});
+    enabled.push_back({kContextualTasksSidePanelRearchitecture, {}});
+    enabled.push_back({kContextualTasksEnableSpatialModelToolbarLayout, {}});
+
+    auto disabled = GetDefaultDisabledFeatures();
+    std::erase(disabled, kContextualTasksRearchitecture);
+    std::erase(disabled, kContextualTasksSidePanelRearchitecture);
+    std::erase(disabled, kContextualTasksEnableSpatialModelToolbarLayout);
+    disabled.push_back(kContextualTasksHideMenuOnAiPage);
+
+    feature_list_.InitWithFeaturesAndParameters(enabled, disabled);
+  }
+};
+
+// This tests the following CUJ:
+// 1. User navigates a regular browser tab to a Google page that embeds the
+//    Contextual Tasks extension's lens_button.html iframe.
+// 2. User clicks the embedded Lens button in the regular tab; because the
+//    button is not embedded in the Contextual Tasks side panel, nothing happens
+//    and the Lens overlay does not open.
+// 3. User opens the Contextual Tasks side panel, which embeds lens_button.html,
+//    and clicks the Lens button; the Lens overlay opens.
+IN_PROC_BROWSER_TEST_P(ContextualTasksExtensionLensButtonInteractiveUiTest,
+                       LensButtonClickOnlyWorksInSidePanel) {
+  SkipIfIncognito(
+      "Contextual Tasks component extension is not enabled in Incognito.");
+
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  const GURL kRegularTabUrl("https://www.google.com/search?q=regular_tab");
+  const GURL kAimUrl("https://www.google.com/search?udm=50");
+  base::UserActionTester user_action_tester;
+
+  RunTestSequence(
+      // 1. Navigate the regular tab to a Google page and embed
+      // lens_button.html.
+      InstrumentTab(kPrimaryTab, 0), SelectTab(kTabStripElementId, 0),
+      NavigateWebContents(kPrimaryTab, kRegularTabUrl),
+      WaitForWebContentsPainted(kPrimaryTab),
+      WaitForWebContentsReady(kPrimaryTab, kRegularTabUrl),
+
+      // 2. Click the Lens button inside the regular tab's iframe and verify it
+      // is a no-op.
+      Do([&]() {
+        content::WebContents* tab_contents =
+            browser()->tab_strip_model()->GetActiveWebContents();
+        ASSERT_NE(tab_contents, nullptr);
+        content::RenderFrameHost* tab_button_rfh =
+            MountAndWaitForLensButtonFrame(tab_contents);
+        ASSERT_NE(tab_button_rfh, nullptr);
+
+        // Click #lensButton and perform a round-trip call on the same
+        // composebox::mojom::PageHandler remote pipe so HandleLensButtonClick()
+        // is guaranteed to have been processed on the browser UI thread.
+        EXPECT_EQ(true, content::EvalJs(tab_button_rfh, R"(
+          (async () => {
+            const app = document.querySelector('lens-button-app');
+            const btn = app.shadowRoot.querySelector('#lensButton');
+            btn.click();
+            await app.getPageHandler_().getSmartTabSharingActive();
+            return !app.active;
+          })();
+        )"));
+
+        auto* search_controller =
+            LensSearchController::FromTabWebContents(tab_contents);
+        ASSERT_NE(search_controller, nullptr);
+        EXPECT_TRUE(search_controller->IsOff());
+        EXPECT_FALSE(search_controller->IsShowingUI());
+        EXPECT_EQ(
+            0, user_action_tester.GetActionCount(
+                   "ContextualTasks.Composebox.UserAction.LensButtonClicked"));
+      }),
+      EnsureNotPresent(LensOverlayController::kOverlayId),
+
+      // 3. Open the Contextual Tasks side panel and embed lens_button.html
+      // inside the side panel WebContents.
+      Do([&]() {
+        ContextualTasksUiService* ui_service =
+            ContextualTasksUiServiceFactory::GetForBrowserContext(
+                browser()->GetProfile());
+        tabs::TabInterface* tab = browser()->tab_strip_model()->GetActiveTab();
+        ui_service->StartTaskUiInSidePanel(browser(), tab, kAimUrl, nullptr);
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      WaitForWebContentsReady(kSidePanelWebContentsId),
+
+      // 4. Click the Lens button inside the side panel's iframe and verify the
+      // Lens overlay opens.
+      Do([&]() {
+        content::WebContents* side_panel_contents =
+            ContextualTasksPanelController::From(browser())
+                ->GetActiveWebContents();
+        ASSERT_NE(side_panel_contents, nullptr);
+        content::RenderFrameHost* panel_button_rfh =
+            MountAndWaitForLensButtonFrame(side_panel_contents);
+        ASSERT_NE(panel_button_rfh, nullptr);
+
+        EXPECT_EQ(true, content::EvalJs(panel_button_rfh, R"(
+          (() => {
+            const app = document.querySelector('lens-button-app');
+            const btn = app.shadowRoot.querySelector('#lensButton');
+            btn.click();
+            return true;
+          })();
+        )"));
+      }),
+      WaitForShow(LensOverlayController::kOverlayId), Do([&]() {
+        content::WebContents* tab_contents =
+            browser()->tab_strip_model()->GetActiveWebContents();
+        auto* search_controller =
+            LensSearchController::FromTabWebContents(tab_contents);
+        ASSERT_NE(search_controller, nullptr);
+        EXPECT_TRUE(search_controller->IsShowingUI());
+        EXPECT_EQ(
+            1, user_action_tester.GetActionCount(
+                   "ContextualTasks.Composebox.UserAction.LensButtonClicked"));
+      }));
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksExtensionLensButtonInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+//  (1) User opens Lens Overlay from the 3-dot App Menu on a web page.
+//  (2) User types a query into the Lens Overlay Contextual Searchbox and
+//      presses Enter to submit.
+//  (3) The Contextual Tasks side panel opens and navigates to an AI Mode page.
+//  (4) The side panel toolbar updates its thread title to match the AI query.
+//  (5) User clicks the toolbar overflow menu button and verifies the Thread
+//      History menu item is present and visible in the menu.
+IN_PROC_BROWSER_TEST_P(ContextualTasksSidePanelRearchToolbarInteractiveUiTest,
+                       AiPageUpdatesThreadTitleAndShowsThreadHistoryInMenu) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kOverlayId);
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelToolbarWebContentsId);
+
+  const DeepQuery kPathToOverlaySearchboxInput{
+      "lens-overlay-app",
+      "cr-lens-searchbox",
+      "cr-searchbox-input",
+      "input",
+  };
+  const DeepQuery kToolbarTitle{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      ".top-toolbar-title",
+  };
+  const DeepQuery kOverflowMenuButton{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      "#overflowMenuButton",
+  };
+  const DeepQuery kOverflowMenu{
+      "contextual-tasks-toolbar-app",
+      "#toolbar",
+      "contextual-tasks-overflow-menu",
+  };
+
+  RunTestSequence(
+      // Step 1: Open the Lens Overlay via the 3-dot App Menu.
+      OpenLensOverlay(),
+      InAnyContext(
+          InstrumentNonTabWebView(kOverlayId,
+                                  LensOverlayController::kOverlayId),
+          WaitForWebContentsReady(
+              kOverlayId, GURL(chrome::kChromeUILensOverlayUntrustedURL))),
+
+      // Step 2: Submit a query in the Lens Overlay Contextual Searchbox to
+      // open the Contextual Tasks side panel on an AI page.
+      InSameContext(
+          WaitForShow(LensOverlayController::kOverlayId), Do([&]() {
+            content::WebContents* web_contents =
+                browser()->tab_strip_model()->GetActiveWebContents();
+            auto* lens_controller =
+                LensSearchController::FromTabWebContents(web_contents);
+            auto* query_router = static_cast<lens::FakeLensQueryFlowRouter*>(
+                lens_controller->query_router());
+            CHECK(query_router);
+            auto* session_handle = static_cast<
+                contextual_search::MockContextualSearchSessionHandle*>(
+                query_router->GetContextualSearchSessionHandle());
+            CHECK(session_handle);
+            ON_CALL(*session_handle,
+                    CreateSearchUrl(::testing::_, ::testing::_))
+                .WillByDefault(::testing::WithArg<1>([](base::OnceCallback<void(
+                                                            GURL)> callback) {
+                  std::move(callback).Run(GURL(
+                      "https://www.google.com/search?q=hello+world&udm=50"));
+                }));
+          }),
+          WaitForElementExists(kOverlayId, kPathToOverlaySearchboxInput),
+          FocusWebContents(kOverlayId),
+          ExecuteJsAt(kOverlayId, kPathToOverlaySearchboxInput,
+                      "(el) => { el.focus(); }",
+                      ExecuteJsMode::kWaitForCompletion),
+          ExecuteJsAt(
+              kOverlayId, kPathToOverlaySearchboxInput,
+              "(el) => { el.value = 'hello world'; el.dispatchEvent(new "
+              "Event('input', { bubbles: true })); el.dispatchEvent(new "
+              "Event('change', { bubbles: true })); }",
+              ExecuteJsMode::kWaitForCompletion),
+          ExecuteJsAt(kOverlayId, kPathToOverlaySearchboxInput,
+                      "(el) => { el.dispatchEvent(new KeyboardEvent('keydown', "
+                      "{ key: 'Enter', bubbles: true, cancelable: true, "
+                      "composed: true })); }",
+                      ExecuteJsMode::kFireAndForget)),
+
+      // Step 3: Wait for the Contextual Tasks side panel to show and
+      // instrument the rearchitecture toolbar WebView.
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelToolbarWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->toolbar_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelToolbarWebContentsId,
+                              "SidePanelToolbarWebViewName"),
+
+      // Step 4: Verify the thread title in the toolbar is updated to
+      // "hello world".
+      WaitForElementExists(kSidePanelToolbarWebContentsId, kToolbarTitle),
+      WaitForJsResultAt(kSidePanelToolbarWebContentsId, kToolbarTitle,
+                        "el => el.textContent.trim()",
+                        std::string("hello world")),
+
+      // Step 5: Open the toolbar overflow menu and verify the Thread History
+      // menu item is present and visible.
+      WaitForElementVisible(kSidePanelToolbarWebContentsId,
+                            kOverflowMenuButton),
+      ClickButton(kSidePanelToolbarWebContentsId, kOverflowMenuButton),
+      WaitForElementExists(kSidePanelToolbarWebContentsId, kOverflowMenu),
+      WaitForJsResultAt(
+          kSidePanelToolbarWebContentsId, kOverflowMenu,
+          content::JsReplace(
+              "el => Boolean(el.shadowRoot.querySelector('#menu')?.open && "
+              "Array.from(el.shadowRoot.querySelectorAll("
+              "'button.dropdown-item')).some(b => !b.hidden && "
+              "b.textContent.trim() === $1))",
+              l10n_util::GetStringUTF8(
+                  IDS_CONTEXTUAL_TASKS_SIDE_PANEL_HISTORY_TOOL_TIP)),
+          true));
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksSidePanelRearchToolbarInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         ContextualTasksEphemeralToolbarInteractiveUiTest,
+                         testing::Values(UserVariation::kSignedIn,
+                                         UserVariation::kSignedOut,
+                                         UserVariation::kIncognito),
+                         &UserVariationToString);
+
+IN_PROC_BROWSER_TEST_F(ContextualTasksInteractiveUiTestBase,
+                       SignedOut_DoesNotShowOAuthErrorDialog) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  const DeepQuery kErrorDialog = {"contextual-tasks-app",
+                                  "contextual-tasks-error-dialog"};
+  ContextualTasksPanelController* coordinator =
+      ContextualTasksPanelController::From(browser());
+
+  RunTestSequence(
+      Do([this]() {
+        GetTestContextualTasksUiService(browser()->GetProfile())
+            ->SetSignedIn(false);
+      }),
+      InstrumentTab(kPrimaryTab, 0), Do([&]() {
+        coordinator->Show(
+            false,
+            omnibox::DESKTOP_CHROME_LENS_CONTEXTUAL_SEARCHBOX_ENTRY_POINT);
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+      CheckJsResult(
+          kInnerWebContentsId,
+          "() => fetch('https://www.google.com/complete/search?q=test').then(r "
+          "=> r.ok)",
+          true),
+      Do([this]() {
+        EXPECT_EQ(GetTestContextualTasksUiService(browser()->GetProfile())
+                      ->access_token_request_count(),
+                  0);
+        EXPECT_TRUE(last_auth_header().empty());
+      }),
+      WaitForElementDoesNotExist(kSidePanelWebContentsId, kErrorDialog),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksInteractiveUiTestBase,
+    SignInMidSession_ShowsOAuthErrorDialogAndReloadsOnClick) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  const DeepQuery kErrorDialog = {"contextual-tasks-app",
+                                  "contextual-tasks-error-dialog"};
+  const DeepQuery kReloadButton = {"contextual-tasks-app",
+                                   "contextual-tasks-error-dialog",
+                                   "cr-button.action-button"};
+  ContextualTasksPanelController* coordinator =
+      ContextualTasksPanelController::From(browser());
+
+  RunTestSequence(
+      Do([this]() {
+        GetTestContextualTasksUiService(browser()->GetProfile())
+            ->SetSignedIn(false);
+      }),
+      InstrumentTab(kPrimaryTab, 0), Do([&]() {
+        coordinator->Show(
+            false,
+            omnibox::DESKTOP_CHROME_LENS_CONTEXTUAL_SEARCHBOX_ENTRY_POINT);
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+      Do([this]() {
+        auto* service =
+            GetTestContextualTasksUiService(browser()->GetProfile());
+        EXPECT_EQ(service->access_token_request_count(), 0);
+        EXPECT_TRUE(last_auth_header().empty());
+        service->SetSignedIn(true);
+      }),
+      CheckJsResult(
+          kInnerWebContentsId,
+          "() => fetch('https://www.google.com/complete/search?q=test').then(r "
+          "=> r.ok)",
+          true),
+      Do([this]() {
+        EXPECT_EQ(GetTestContextualTasksUiService(browser()->GetProfile())
+                      ->access_token_request_count(),
+                  0);
+        EXPECT_TRUE(last_auth_header().empty());
+      }),
+      WaitForElementExists(kSidePanelWebContentsId, kErrorDialog),
+      WaitForElementVisible(kSidePanelWebContentsId, kReloadButton),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false),
+      ClickElement(kSidePanelWebContentsId, kReloadButton,
+                   ExecuteJsMode::kFireAndForget),
+      WaitForWebContentsNavigation(kSidePanelWebContentsId),
+      WaitForElementDoesNotExist(kSidePanelWebContentsId, kErrorDialog),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+      CheckJsResult(
+          kInnerWebContentsId,
+          "() => fetch('https://www.google.com/complete/search?q=test').then(r "
+          "=> r.ok)",
+          true),
+      Do([this]() {
+        EXPECT_GT(GetTestContextualTasksUiService(browser()->GetProfile())
+                      ->access_token_request_count(),
+                  0);
+        EXPECT_EQ(last_auth_header(), "Bearer fake_access_token");
+      }),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false));
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksInteractiveUiTestBase,
+    SignOutMidSession_ShowsOAuthErrorDialogAndReloadsOnClick) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSidePanelWebContentsId);
+  const DeepQuery kErrorDialog = {"contextual-tasks-app",
+                                  "contextual-tasks-error-dialog"};
+  const DeepQuery kReloadButton = {"contextual-tasks-app",
+                                   "contextual-tasks-error-dialog",
+                                   "cr-button.action-button"};
+  ContextualTasksPanelController* coordinator =
+      ContextualTasksPanelController::From(browser());
+
+  RunTestSequence(
+      Do([this]() {
+        GetTestContextualTasksUiService(browser()->GetProfile())
+            ->SetSignedIn(true);
+      }),
+      InstrumentTab(kPrimaryTab, 0), Do([&]() {
+        coordinator->Show(
+            false,
+            omnibox::DESKTOP_CHROME_LENS_CONTEXTUAL_SEARCHBOX_ENTRY_POINT);
+      }),
+      WaitForShow(kContextualTasksSidePanelWebViewElementId),
+      NameViewRelative(kContextualTasksSidePanelWebViewElementId,
+                       "SidePanelContentWebViewName",
+                       [](ContextualTasksWebView* web_view) -> views::View* {
+                         return web_view->content_web_view();
+                       }),
+      InstrumentNonTabWebView(kSidePanelWebContentsId,
+                              "SidePanelContentWebViewName"),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+      Do([this]() {
+        auto* service =
+            GetTestContextualTasksUiService(browser()->GetProfile());
+        EXPECT_GT(service->access_token_request_count(), 0);
+        EXPECT_EQ(last_auth_header(), "Bearer fake_access_token");
+        service->ResetAccessTokenRequestCount();
+        ClearLastAuthHeader();
+        service->SetSignedIn(false);
+      }),
+      CheckJsResult(
+          kInnerWebContentsId,
+          "() => fetch('https://www.google.com/complete/search?q=test').then(r "
+          "=> r.ok)",
+          true),
+      Do([this]() {
+        EXPECT_EQ(GetTestContextualTasksUiService(browser()->GetProfile())
+                      ->access_token_request_count(),
+                  0);
+        EXPECT_TRUE(last_auth_header().empty());
+      }),
+      WaitForElementExists(kSidePanelWebContentsId, kErrorDialog),
+      WaitForElementVisible(kSidePanelWebContentsId, kReloadButton),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false),
+      ClickElement(kSidePanelWebContentsId, kReloadButton,
+                   ExecuteJsMode::kFireAndForget),
+      WaitForWebContentsNavigation(kSidePanelWebContentsId),
+      WaitForElementDoesNotExist(kSidePanelWebContentsId, kErrorDialog),
+      InstrumentInnerWebContents(kInnerWebContentsId, kSidePanelWebContentsId,
+                                 0),
+      CheckJsResult(
+          kInnerWebContentsId,
+          "() => fetch('https://www.google.com/complete/search?q=test').then(r "
+          "=> r.ok)",
+          true),
+      Do([this]() {
+        EXPECT_EQ(GetTestContextualTasksUiService(browser()->GetProfile())
+                      ->access_token_request_count(),
+                  0);
+        EXPECT_TRUE(last_auth_header().empty());
+      }),
+      UninstrumentWebContents(kInnerWebContentsId,
+                              /*fail_if_not_instrumented=*/false));
 }
 
 }  // namespace contextual_tasks

@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="eu">
-<translation id="1035560095760914532">Jarri Chrome beheko eremuan, edonoiz atzitzeko</translation>
 <translation id="1076643793026027628">Chrome-k ezkutuko moduan irekitzen ditu automatikoki YouTube-ko ezkutuko moduko estekak.</translation>
 <translation id="1081114897601629648">Pasahitz hauek ez dira inportatu Google-ren Pasahitz-kudeatzailea zerbitzura, eskakizunak betetzen ez dituztelako.</translation>
 <translation id="1086486568852410168">Bilatu Google Lens bidez</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chrome-tik</translation>
 <translation id="124228879633599436">Chrome zaharkituta dago. Eguneratu seguru egoteko.</translation>
 <translation id="1258531953614971819">Chrome-rako aholkua: eraman Chrome orri nagusira</translation>
+<translation id="1333577334443425318">Ezarri Chrome arakatzaile lehenetsi gisa, beste aplikazioetako estekak kopiatzeari uzteko.</translation>
 <translation id="1333745675627230582">Aritu Chrome-ko Dino jokoan</translation>
 <translation id="1343830902827845050">Hasi saioa Chrome-n</translation>
 <translation id="1352919863522755794">Google-ren Pasahitz-kudeatzailea zerbitzuak ezin izan ditu egiaztatu pasahitzak. Egiaztatu Internetera konektatuta zaudela.</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">Ezarri Chrome arakatzaile lehenetsi gisa fitxak, pasahitzak eta ordainketa-informazioa gailu guztietan sinkronizatzeko</translation>
 <translation id="1504372625950710826">Chrome-k ezin izan ditu bilatu eguneratzeak. Egiaztatu Internetera konektatuta zaudela.</translation>
 <translation id="1516692594929310090">Chrome-ren fitxen sareta irekitzen du.</translation>
-<translation id="152319127067424683">Sartu Chrome-n bizkorrago iPhone-ko zintaren bidez.</translation>
 <translation id="1526327845902180576">Aktibatuta dagoenean:
 <ph name="BEGIN_INDENT" />  • Chrome zuk bezala erabiltzen dutenentzat hobetzen laguntzen duzu.<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@ Kontuan hartu beharrekoak:
 <translation id="1554731936187952550">Chrome-ren segurtasun-aukerarik sendoena darabilzu webgune kaltegarrien aurka</translation>
 <translation id="155816064895200734">Ezarri Chrome arakatzaile lehenetsi gisa</translation>
 <translation id="1580570086594302477">Chrome-n ezkutuko moduko fitxa berri bat irekitzen du.</translation>
+<translation id="1605168141396675642">Ahaztu URLak kopiatzeko prozesu gogaikarriaz. Ireki estekak zuzenean Chrome-n.</translation>
 <translation id="1646463005043273333">Chrome arakatzaile lehenetsi gisa ezartzeko Chrome-ren ezarpena irekitzen du.</translation>
+<translation id="1665695109862533986">Ezarri Chrome arakatzaile lehenetsi gisa estekak sakatze hutsarekin irekitzeko</translation>
+<translation id="1668930590094369898">Erabili Chrome modu lehenetsian</translation>
 <translation id="1670609221633730681">Chrome-rako aholkua: aukeratu helbide-barraren posizioa</translation>
 <translation id="1683863426423719967">Chrome-ren fitxei buruzko gogorarazpenak jasotzeko, aktibatu jakinarazpenak iOS-en Ezarpenak atalean.</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Gorde pasahitzak Chrome-n</translation>
 <translation id="1790080846677398234">Idatzitako URLak Chrome-ko laster-marketan gehitzen ditu.</translation>
 <translation id="1799920918471566157">Chrome-ri buruzko aholkuak</translation>
+<translation id="1802420021606590788">Chrome-k hodeiko eremu pribatu batean prozesatzen ditu orrien izenak eta URLak</translation>
 <translation id="1830634592642484976">Helbide hau Chrome-n gordeta dago une honetan. Google-ren beste produktuetan ere erabiltzeko, gorde ezazu Google-ko kontuan (<ph name="USER_EMAIL" />).</translation>
 <translation id="1891812034154776216">Ezkutatu ezkutuko moduko fitxa irekiak Chrome-tik irtetean</translation>
 <translation id="1894434821386148799">Hemen, Chrome-ren ezarpenak eta abar aurki ditzakezu</translation>
@@ -56,6 +59,7 @@ Kontuan hartu beharrekoak:
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" ezarpenetan, aktibatu "Chrome"</translation>
 <translation id="1984705450038014246">Sinkronizatu Chrome-ko datuak</translation>
 <translation id="1987779152850321833">Gauzatu behean iradokitako ekintzak Chrome-ri etekinik handiena ateratzeko.</translation>
+<translation id="2049569996960148258">Ezkutatu "Erabili Chrome modu lehenetsian"</translation>
 <translation id="2055826352861631739">Erabili iPad-etarako Chrome modu lehenetsian</translation>
 <translation id="2056123005618757196">Egin gauza gehiago Google Chrome-rekin: sinplea, segurua eta inoiz baino bizkorragoa da.</translation>
 <translation id="2120238739383482109">Chrome-ko laster-markak irekitzen ditu.</translation>
@@ -64,7 +68,6 @@ Kontuan hartu beharrekoak:
 <translation id="2212318912894837281">Idatzi pasaesaldia pasahitz hau gordetzeko eta Chrome-ko datuak gailu guztietan lortzeko</translation>
 <translation id="2213327331203157297">Chrome-n blokeo modua desgaitzeko, desaktiba ezazu iPhone-an.</translation>
 <translation id="2242467532204595597">Erabili Chrome mezuetako, dokumentuetako eta beste aplikazioetako estekak sakatzen dituzunean.</translation>
-<translation id="2256384876478573507">Ireki Chrome bizkorrago iPhone-an arakatzeko prest zaudenean.</translation>
 <translation id="2270691132923135296">Erabiltzen hasteko, lortu Chrome-ri buruzko oinarrizko ezagutza lagungarriak</translation>
 <translation id="2311240109311056604">Chrome-ko Dino jokoa irekitzen du.</translation>
 <translation id="2339201583852607431">Pasahitza Google-ko kontuan gordeko da (<ph name="EMAIL" />).</translation>
@@ -73,8 +76,9 @@ Kontuan hartu beharrekoak:
 <translation id="2423077901494354337">Orain, ahalik eta etekin handiena aterako diozu Chrome-ri gailuan.</translation>
 <translation id="2427791862912929107">Chrome-ren eginbide batzuekin errazagoa da Interneteko datuak eta web-orriak kargatzeko behar den denbora kudeatzea.
 <ph name="BEGIN_LINK" />Lortu informazio gehiago<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">Ireki mezu eta dokumentuetako estekak zuzenean Chrome-n.</translation>
+<translation id="2459400997522001951">Osatu zeregin bizkorrak eta ezagutu Chrome-ri etekinik handiena ateratzeko moduak:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori. Baliteke historia eta betetze automatikoa barnean sartzea.}other{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori. Baliteke historia eta betetze automatikoa barnean sartzea.}}</translation>
-<translation id="2531823184391665648">Ireki Chrome bizkorrago iPad-ean arakatzeko prest zaudenean.</translation>
 <translation id="2561231791489583059">Erabili Chrome arakatzaile lehenetsi gisa webgune arriskutsuen aurka babestuta egoteko eta pasahitzak seguru mantentzeko</translation>
 <translation id="2574249610672786438">Chrome erabiltzen duzun gailu guztietan zure fitxak eskura izateko, hasi saioa gailu guztietan</translation>
 <translation id="2576431527583832481">Chrome hobetu egin dugu! Bertsio berria duzu erabilgarri.</translation>
@@ -89,7 +93,6 @@ Kontuan hartu beharrekoak:
 <translation id="288992067439702510">Google Chrome-k onartzen dituen laster-marken mugara iritsi zara (<ph name="LIMIT" />). Beraz, laster-marka batzuk ez dira gorde Google-ko kontuan oraindik.
 
 Laster-marka batzuk ezabatu arte, ezingo da beste laster-markarik gorde kontuan. Orain saioa amaitzen baduzu, gorde gabeko laster-markak ezabatuko dira.</translation>
-<translation id="2901621928549457170">Ireki Chrome berehala iPad-a erabiltzen ari zarenean</translation>
 <translation id="2922914028977213693">Sakatu hau Chrome-ri etekinik handiena ateratzeko iPad-ean.</translation>
 <translation id="292371311537977079">Chrome-ren ezarpenak</translation>
 <translation id="2923827943290349720">Blokeatu ezkutuko moduko fitxak Chrome ixten duzunean</translation>
@@ -107,10 +110,10 @@ Laster-marka batzuk ezabatu arte, ezingo da beste laster-markarik gorde kontuan.
 <translation id="3140589780564632473">Bilatu irudi bidez Chrome-n</translation>
 <translation id="314782365035065913">Sartu Chrome-n bizkorrago orri nagusiko zintaren bidez</translation>
 <translation id="3167189358072330585">Kontua ez dabil Google Chrome-n. Jarri harremanetan domeinuaren administratzailearekin edo erabili ohiko Google-ko kontu bat saioa hasteko.</translation>
-<translation id="320747600144551583">Chrome-rako aholkua: arakatze seguru hobetua oso lagungarria egingo zaizu</translation>
 <translation id="322254490661677575">Chrome-ko datuak Google-ko kontuan gordetzeko eta erabiltzeko, idatzi pasaesaldia.</translation>
 <translation id="3303503998967553377">Erabili Chrome-ren Ekintzak iOS-en</translation>
 <translation id="3348862487678490430">Gehitu irakurketa-zerrendako elementu bat Chrome-n</translation>
+<translation id="3350281376951945723">Ireki estekak bizkorrago Chrome arakatzaile lehenetsi gisa ezarrita</translation>
 <translation id="3357827134511189025">Erabili gordetako pasahitz eta sarbide-gakoak edozein aplikaziotatik saioa hasteko, betetze automatikorako Chrome erabilita</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori}other{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori}}</translation>
 <translation id="3367797402528056312">Amaitu Chrome konfiguratzen</translation>
@@ -131,26 +134,29 @@ Laster-marka batzuk ezabatu arte, ezingo da beste laster-markarik gorde kontuan.
 <translation id="3827545470516145620">Babes estandarra darabilzu gailu honetan</translation>
 <translation id="384394811301901750">Google Chrome-k ezin du erabili kamera une honetan</translation>
 <translation id="3863841106411295595">Idatzitako URLak Chrome-ko irakurketa-zerrendan gehitzen ditu.</translation>
+<translation id="3878515067127964393">Ahaztu URLak kopiatzeaz. Ezarri Chrome iOS-erako arakatzaile lehenetsi gisa.</translation>
 <translation id="3901001113120561395">Atera ahalik eta etekin handiena Chrome-ri.</translation>
 <translation id="3913386780052199712">Chrome-n saioa hasita daukazu</translation>
+<translation id="3913747277937572860">Ezarri Chrome arakatzaile lehenetsi gisa eta ireki sareko edukia automatikoki.</translation>
 <translation id="3984746313391923992">Chrome-n saioa amaituta edukitzea eskatzen dizu zure erakundeak.</translation>
 <translation id="3988789688219830639">Google Chrome-k ez du argazki eta bideoetarako sarbiderik. Gaitu ezazu iOS sistemako Settings &gt; Privacy &gt; Photos atalean.</translation>
 <translation id="4064699917955374540">Chrome-ko datuak Google-ko kontuan gordetzeko eta erabiltzeko, egiaztatu zeu zarela.</translation>
+<translation id="4093789416346364876">Edonon arakatzen duzula ere Gemini-ren estatistikak lortzeko, ezarri Chrome arakatzaile lehenetsi gisa</translation>
 <translation id="411154422556990518">Egin prezioen jarraipenaren informazio eguneratuaren eta Chrome-ri buruzko aholku lagungarrien jarraipena.</translation>
-<translation id="4167555379306984168">Ikusi Chrome-ren berritasunak</translation>
 <translation id="417201473131094001">Ez da bateragarria Chrome Canary-rekin</translation>
 <translation id="424864128008805179">Chrome-ko saioa amaitu nahi duzu?</translation>
+<translation id="4314240881330431451">Chrome-ko Google Lens erabil dezakezu ikusten duzun edozer bilatzeko</translation>
 <translation id="4409545895715116037">Sarbide-gako hauek ez dira inportatu Google-ren Pasahitz-kudeatzailea zerbitzura, eskakizunak betetzen ez dituztelako.</translation>
 <translation id="4430797724889237570">Ireki Gmail-eko, Maps-eko, YouTube-ko eta beste aplikazio batzuetako estekak Chrome-n</translation>
 <translation id="447252321002412580">Lagundu Chrome-ren eginbideak eta errendimendua hobetzen</translation>
 <translation id="4523886039239821078">Gehigarri batzuek Chrome huts egitea eragiten dute. Desinstala itzazu.</translation>
 <translation id="4568024439284012497">Sartu Chrome-n bizkorrago iPhone-ko orri nagusiaren bidez.</translation>
 <translation id="4574806550936185355">Aktibatu "Blokeatu ezkutuko moduko fitxak Chrome ixten duzunean".</translation>
+<translation id="457825396414281646">Ezarri Chrome arakatzaile lehenetsi gisa estekak sakatze hutsarekin irekitzeko</translation>
 <translation id="4633328489441962921">Chrome-k ezin ditu bilatu eguneratzeak</translation>
 <translation id="4636900170638246267">Hasi saioa webgune honetan eta Chrome-n.</translation>
 <translation id="4647910807533196601">Ireki nire azken fitxa Chrome-n.</translation>
 <translation id="4693084815234024320">Chrome-ren ezkutuko moduan zaude</translation>
-<translation id="4708857722625759026">Sartu Chrome-n bizkorrago iPad-eko zintaren bidez.</translation>
 <translation id="4713740144985377441">Itzuli Chrome-ra fitxategia kargatzeko</translation>
 <translation id="4724297637870447613">Erabili Chrome edonon</translation>
 <translation id="4738647308035481133">Google Chrome-ko orri bat</translation>
@@ -164,17 +170,15 @@ Laster-marka batzuk ezabatu arte, ezingo da beste laster-markarik gorde kontuan.
 <translation id="4903674399067644695">Txartel horretan, Chrome-ri ahalik eta etekin handiena ateratzeko iradokizunak agertzen dira.</translation>
 <translation id="49200511069271369"><ph name="DOMAIN" /> erakundeak kudeatzen du saioa hasteko erabiltzen ari zaren kontua eta Chrome erabiltzeko modua. Administratzaileak eginbide batzuk konfiguratu edo muga ditzake.</translation>
 <translation id="4925322001044117929">Erabili Chrome iPad-ean modu lehenetsian</translation>
-<translation id="4934496192263958600">Hasi saioa Chrome-n zure gauzak atzitzeko</translation>
 <translation id="496747131578053942">Chrome-rako aholkua: bilatu ikusten duzuna Google Lens-ekin</translation>
 <translation id="498985224078955265">Fitxa beste gailu batera bidaltzeko, hasi saioa Chrome-n bi gailuetan.</translation>
 <translation id="5030102366287574140">Datuen isilpekotasunaren urratzeen, seguruak ez diren webguneen eta abarren aurrean babes zaitzake Chrome-k.</translation>
 <translation id="5109169629909011627">Ikusi Chrome-ko laster-markak</translation>
 <translation id="5112925986883715005">Ikusi Chrome-ren Irakurketa-zerrenda</translation>
+<translation id="5116239826668864748">Chrome erabili ahalko duzu mezuetan, dokumentuetan eta aplikazioetan estekak sakatzen dituzunean</translation>
 <translation id="5119391094379141756">Hautatu Chrome.</translation>
 <translation id="5123188916260706415">Bilatu ahotsarekin Chrome-n</translation>
 <translation id="5162467219239570114">Chrome zaharkituta dago. Ez badago eguneratzerik <ph name="BEGIN_LINK" />App Store<ph name="END_LINK" /> dendan, baliteke gailua Chrome-ren bertsio berriekin bateragarria ez izatea.</translation>
-<translation id="5172049865623113551">Ireki Chrome berehala iPhone-a erabiltzen ari zarenean</translation>
-<translation id="5179095426828744632">Sartu Chrome-n bizkorrago aplikazioen zintaren bidez</translation>
 <translation id="5184329579814168207">Ireki Chrome-n</translation>
 <translation id="5190139289262548459"><ph name="DOMAIN" /> erakundeak kudeatzen du saioa hasteko erabili duzun kontua eta Chrome erabiltzeko modua.</translation>
 <translation id="5209238444239954363">Chrome-k ezin izan ditu bilatu eguneratzeak. Saiatu berriro geroago.</translation>
@@ -238,10 +242,10 @@ Kontua aldatu aurretik, itxaron minutu batzuk. Kontua orain aldatzen baduzu, dat
 <translation id="6484712497741564393"><ph name="EMAIL" /> gisa hasi duzu saioa.
 
 Datuak pasaesaldiarekin enkriptatuta daude. Chrome-ko datuak Google-ko kontuan gordetzeko eta erabiltzeko, idatz ezazu.</translation>
-<translation id="6511034852811155835">Eraman Chrome zurekin</translation>
 <translation id="6533470733797826516">Hasi saioa bizkorrago Chrome-ren betetze automatikoarekin</translation>
 <translation id="6536544321553662809">Ezarri Chrome arakatzaile lehenetsi gisa estekak erraz partekatzeko eta irekitzeko</translation>
 <translation id="6545449117344801102">Chrome-k helbideak hautematen ditu, eta Google Maps erabiltzen du jarraibideak eta tokiko informazioa eskaintzeko.</translation>
+<translation id="660537754475262202">Ezarri Chrome arakatzaile lehenetsi gisa, estekak berehala irekitzeko.</translation>
 <translation id="6611692150236062461">Gordetako pasahitzak beste aplikazio batzuetan erraz lortzeko, aukeratu Chrome betetze automatikorako.</translation>
 <translation id="6636941099779251629">Erakundeak saioa hastea eskatzen du Chrome erabiltzeko. <ph name="BEGIN_LINK" />Lortu informazio gehiago<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">URLaren zati nahasi bat bidaltzen dio Google-ri, zure IP helbidea ezkutatzen duen pribatutasun-zerbitzari baten bidez. Webguneren bat pasahitza lapurtzen saiatzen bada edo fitxategi kaltegarriren bat deskargatzen baduzu, baliteke Chrome-k URLak ere bidaltzea (orriko edukiaren zati batzuk barne) Google-ri.</translation>
@@ -249,7 +253,6 @@ Datuak pasaesaldiarekin enkriptatuta daude. Chrome-ko datuak Google-ko kontuan g
 <translation id="6684809838922667136">Hobetu Chrome</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori. Saio hasita daukazula gailu honetan bakarrik gorde diren datuak ezabatu egingo dira. Baliteke pasahitzak eta arakatze-historia ezabatzea, besteak beste.}other{Chrome {THRESHOLD} minutuz erabiltzen ez denean gertatzen da hori. Saio hasita daukazula gailu honetan bakarrik gorde diren datuak ezabatu egingo dira. Baliteke pasahitzak eta arakatze-historia ezabatzea, besteak beste.}}</translation>
 <translation id="6709398533399187136">Pasahitza arriskuan jarri da, datuen isilpekotasuna urratu delako. Google-ren Pasahitz-kudeatzailea zerbitzuak hura orain aldatzea gomendatzen du.</translation>
-<translation id="6718973358446066955">Ia amaitu duzu Chrome konfiguratzen!</translation>
 <translation id="6820553595690137150">Pasaesaldi bidezko enkriptatzearen kanpoan utzi dira ordainketa-metodoak eta helbideak.
 
 Ezarpen hori aldatzeko, <ph name="BEGIN_LINK" />ezabatu kontuko Chrome-ko datuak<ph name="END_LINK" />.</translation>
@@ -260,13 +263,14 @@ Ezarpen hori aldatzeko, <ph name="BEGIN_LINK" />ezabatu kontuko Chrome-ko datuak
 Chrome-ren erabilera hobetzeko datuak erabiltzen dituzten ezarpen gehiago ikusteko, joan <ph name="BEGIN_LINK" />Google-ren zerbitzuak<ph name="END_LINK" /> atalera.</translation>
 <translation id="6922332667202044570">Ezabatu Chrome-ko arakatze-datuak.</translation>
 <translation id="6924922227983877439">Ireki estekak Chrome-n modu lehenetsian</translation>
+<translation id="6926395711547387358">Ezarri Chrome arakatzaile lehenetsi gisa</translation>
 <translation id="6975725306479268850">Aukeratu Chrome betetze automatikorako</translation>
-<translation id="7001031184470316752">Eraman Chrome zintara</translation>
 <translation id="7038674195294813388">Ireki "Default Apps" (aplikazio lehenetsiak) ataleko ezarpenak iOS-en, sakatu "Browser App" (arakatzaile-aplikazioa) eta hautatu Chrome.</translation>
 <translation id="7056826488869329999">Chrome-ren segurtasun-egiaztapena irekitzen eta exekutatzen du.</translation>
 <translation id="7061455974939528301">Eduki sakatuta Chrome-ren ikonoa eta sakatu "Editatu orri nagusia"</translation>
 <translation id="7095110968493193530">Google-ren Pasahitz-kudeatzailea zerbitzuan (<ph name="EMAIL" /> kontuan)</translation>
 <translation id="7124339256045485976">Mantendu Chrome eguneratuta</translation>
+<translation id="7135936755418321901">Zure kokapena webguneekin partekatzeko, sakatu Ezarpenak eta eman kokapena erabiltzeko baimena Chrome-ri.</translation>
 <translation id="7145599899567697473">Gorde pasahitzak eta bete itzazu automatikoki Chrome-rekin</translation>
 <translation id="7161390184744336561">Google Chrome zaharkituta dago</translation>
 <translation id="7165736900384873061">Hasi Google Chrome QR eskanerra erabiltzen</translation>
@@ -277,9 +281,11 @@ Chrome-ren erabilera hobetzeko datuak erabiltzen dituzten ezarpen gehiago ikuste
 <translation id="722167379782941918">Chrome-k babes hobetua gomendatzen du</translation>
 <translation id="723787869754590019">Erabili Chrome betetze automatikorako</translation>
 <translation id="7261678641327190792">Chrome-k ezin ditu egiaztatu pasahitzak</translation>
+<translation id="7272091023280308138">Hurrengoan, ireki estekak zuzenean Chrome-n, URLak kopiatu gabe.</translation>
 <translation id="7272930098487145294">Irudiak gordetzeko, sakatu Ezarpenak eta eman argazkiak gehitzeko baimena Chrome-ri</translation>
 <translation id="7275945473750112644">Kontua <ph name="HOSTED_DOMAIN" /> domeinuak kudeatzen duenez, Chrome-ko datuak garbitu egingo dira gailu honetatik</translation>
 <translation id="7284245284340063465">Pasaesaldia ahazten bazaizu edo ezarpena aldatu nahi baduzu, <ph name="BEGIN_LINK" />ezabatu kontuko Chrome-ko datuak<ph name="END_LINK" />.</translation>
+<translation id="7287957555760192025">Iradokizun bat hautatzen edo baztertzen baduzu, Chrome etorkizunean iradokizun egokiagoak erakusteko egokituko da.</translation>
 <translation id="7296102444587051536">iOS-erako Chrome</translation>
 <translation id="7299681342915173313">Orain, Chrome erabili ahalko duzu mezu elektronikoetan, dokumentuetan eta aplikazioetan estekak sakatzen dituzunean.</translation>
 <translation id="7334364820047587268">Jadanik badauzkazu kontu hauetarako pasahitzak Google-ren Pasahitz-kudeatzailea zerbitzuan. Beheko pasahitzetako bat inportatzea aukeratzen baduzu, lehendik dagoena ordeztuko du.</translation>
@@ -292,6 +298,7 @@ Chrome-ren erabilera hobetzeko datuak erabiltzen dituzten ezarpen gehiago ikuste
 <translation id="7466693328838535498">Bilaketa-widgeten koadroan, idatzi Chrome</translation>
 <translation id="7477056987201678345">Chrome-ko datuak ezabatzen…</translation>
 <translation id="7492574581995589075">Erakundeak Chrome-ko datuak Google-ko kontuan erabiltzeko eta gordetzeko aukera desaktibatu du. Laster-marka, pasahitz eta bestelako elementu berriak gailu honetan soilik gordeko dira.</translation>
+<translation id="752120807649195785">Ezarri Chrome arakatzaile lehenetsi gisa estekak sakatze bakar batekin irekitzeko, haiek kopiatu beharrean.</translation>
 <translation id="7540272326042438331">Partekatu Chrome</translation>
 <translation id="7575971113404272499">Chrome-ri buruzko aholkua: erabili Chrome modu lehenetsian</translation>
 <translation id="7581063337314642333">Bisitatu fitxen sareta Chrome-n</translation>
@@ -331,13 +338,13 @@ Chrome-ren erabilera hobetzeko datuak erabiltzen dituzten ezarpen gehiago ikuste
 <translation id="8245080522851805544">Mantendu arakatzea pribatu gailuaren autentifikazioaren bidez Chrome ixten duzunean</translation>
 <translation id="8248887045858762645">Chrome-ri buruzko aholkua</translation>
 <translation id="8265730590513812063">Ireki Chrome-ko menua</translation>
+<translation id="8276803169904409881">Ezarri Chrome arakatzaile lehenetsi gisa beste aplikazioetako estekak berehala irekitzeko.</translation>
 <translation id="8284376267694582021">Haurren segurtasunerako eginbideak lortzeko, haurrentzat konfiguratutako Google-ko kontu bat erabil dezakezu, edo Chrome konturik gabe erabili. <ph name="BEGIN_LINK" />Lortu informazio gehiago<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">Ordainketa-metodoak eta helbideak ez dira enkriptatuko. Chrome-ko arakatze-historia ez da sinkronizatuko.
 
 Zure pasaesaldia dakitenek soilik irakur ditzakete zure datu enkriptatuak. Google-k ez du jasoko pasaesaldia, ezta gordeko ere. Pasaesaldia ahazten bazaizu edo ezarpena aldatu nahi baduzu, <ph name="BEGIN_LINK" />ezabatu kontuko Chrome-ko datuak<ph name="END_LINK" />.</translation>
 <translation id="8370517070665726704">Copyright <ph name="YEAR" /> Google LLC. Eskubide guztiak erreserbatuta.</translation>
 <translation id="8371138994040262994">Chrome-ren ezarpenak irekitzen ditu.</translation>
-<translation id="8375378038757507658">Erabili Chrome erraz mezuetako edo beste aplikazioetako estekak sakatzen dituzunean.</translation>
 <translation id="8387459386171870978">Jarraitu Chrome erabiltzen</translation>
 <translation id="8392023217086447677">Ireki da Chrome-ren ezkutuko moduan</translation>
 <translation id="840168496893712993">Gehigarri batzuek Chrome huts egitea eragiten dute. Saiatu horiek desinstalatzen.</translation>
@@ -352,10 +359,12 @@ Datuak pasaesaldiarekin enkriptatu ziren data honetan: <ph name="TIME" />. Chrom
 <translation id="8544583291890527417">Chrome-k zuretzat hautematen dituen pribatutasun- edo segurtasun-arazoei buruzko alertak.</translation>
 <translation id="855027533751209304">Chrome-ri buruzko aholkua: bilatu ikusten duzuna</translation>
 <translation id="8558480467877843976">Orain, Chrome erabili ahalko duzu arakatzen duzunean, edo mezuetako, dokumentuetako eta aplikazioetako estekak sakatzen dituzunean.</translation>
+<translation id="8589791109349384456">Iradokizunak desaktibatuta ere, ez da kontrolatuko Chrome-k beste eginbide batzuen orrien izenak eta URLak nola prozesatzen dituen. Datu horietarako sarbidea kudeatzeko, joan <ph name="BEGIN_LINK" />sinkronizazio-ezarpenetara<ph name="END_LINK" />.</translation>
 <translation id="8603022514504485810">Google-ren Pasahitz-kudeatzailea zerbitzuak ezin izan ditu egiaztatu pasahitz guztiak. Saiatu berriro bihar edo <ph name="BEGIN_LINK" />egiaztatu pasahitzak Google-ko kontuan<ph name="END_LINK" />.</translation>
 <translation id="8610372330814566250">Erabili Safari-ko pasahitzak, historia, laster-markak eta kreditu-txartelak Chrome-n</translation>
 <translation id="8630122478628016441">Aktibatu "Blokeatu ezkutuko moduko fitxak Chrome ixten duzunean".</translation>
 <translation id="8673726683583791503">Arakatu produktuak Google Lens-ekin</translation>
+<translation id="869525545193934083">Pantaila osoko bideoa Chrome arakatzaile lehenetsi gisa ezartzeko argibideekin: ireki Chrome-ren ezarpenak iOS-en, sakatu "Default Browser App" (arakatzaile lehenetsia) eta hautatu Chrome.</translation>
 <translation id="8765470054473112089">Helbide-barran edo bilaketa-koadroan zerbait idazten duzunean, Chrome-k bilatzaile lehenetsira bidaltzen du, iradokizun hobeak lortzeko. Ezkutuko moduan, aukera hori desaktibatuta dago.</translation>
 <translation id="8772179140489533211">Chrome-n saioa hasteko onarpen-mezuak erakusten ditu.</translation>
 <translation id="8788269841521769222">Ez duzu pasahitza gogoratu beharko. <ph name="EMAIL" /> kontuko Google-ren Pasahitz-kudeatzailea zerbitzuan gordeko da.</translation>
@@ -369,6 +378,7 @@ Datuak pasaesaldiarekin enkriptatu ziren data honetan: <ph name="TIME" />. Chrom
 <translation id="8865415417596392024">Kontuan gordeta dauzkazun Chrome-ko datuak</translation>
 <translation id="8874688701962049679">Chrome-ri etekinik handiena ateratzeko aholkuak.</translation>
 <translation id="8897749957032330183">Pasahitzak gailu honetan gordetzen dira, Google-ren Pasahitz-kudeatzailea zerbitzuan.</translation>
+<translation id="898288749595466683">Utzi URLak kopiatzeari. Ezarri Chrome arakatzaile lehenetsi gisa orriak zuzenean kargatzeko.</translation>
 <translation id="9004772704776174843">Amaitu egin da Chrome-ko saioa</translation>
 <translation id="9068336935206019333">Ireki Chrome-ren ezkutuko moduan</translation>
 <translation id="9082304295862405388">Baliteke Gemini-k kokapen zehatza erabiltzea, Chrome-ri jadanik eman diozun baimenaren arabera</translation>

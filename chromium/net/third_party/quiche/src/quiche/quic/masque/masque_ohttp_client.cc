@@ -647,6 +647,10 @@ absl::Status MasqueOhttpClient::HandleKeyData(const std::string& key_data) {
   }
   QUICHE_LOG(INFO) << ENDPOINT << "Using relay URL: " << relay_url_.ToString();
   ObliviousHttpHeaderKeyConfig key_config = key_configs->PreferredConfig();
+  if (key_configs->NumKeys() > 1) {
+    QUICHE_LOG(INFO) << ENDPOINT << "Using key ID: "
+                     << static_cast<int>(key_config.GetKeyId());
+  }
   absl::StatusOr<absl::string_view> public_key =
       key_configs->GetPublicKeyForId(key_config.GetKeyId());
   if (!public_key.ok()) {
@@ -1127,6 +1131,8 @@ void MasqueOhttpClient::OnPoolData(MasqueConnectionPool* /*pool*/,
     }
   });
 
+  run_details_.ohttp_responses.back().gateway_response.body += data;
+
   absl::Status status =
       pending_request.chunk_handler->DecryptChunk(data, end_stream);
   if (!status.ok()) {
@@ -1137,8 +1143,10 @@ void MasqueOhttpClient::OnPoolData(MasqueConnectionPool* /*pool*/,
     return;
   }
   if (end_stream) {
-    Message response =
+    run_details_.ohttp_responses.back().encapsulated_response =
         std::move(*pending_request.chunk_handler).ExtractResponse();
+    const Message& response =
+        run_details_.ohttp_responses.back().encapsulated_response;
     status = CheckEncapsulatedStatus(
         response,
         pending_request.per_request_config.expected_encapsulated_status_code());

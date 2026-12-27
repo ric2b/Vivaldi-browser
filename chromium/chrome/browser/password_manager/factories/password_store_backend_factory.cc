@@ -76,6 +76,10 @@ Note(david@vivaldi.com) In Android we use the generic |LoginDatabase|.
   auto behavior = is_account_store
                       ? syncer::WipeModelUponSyncDisabledBehavior::kAlways
                       : syncer::WipeModelUponSyncDisabledBehavior::kNever;
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+  // Vivaldi VAB-13484: keep account store passwords when sync is disabled.
+  behavior = syncer::WipeModelUponSyncDisabledBehavior::kNever;
+#endif
   CHECK(affiliation_service);
   auto affiliated_match_helper =
       std::make_unique<password_manager::AffiliatedMatchHelper>(

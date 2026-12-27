@@ -121,6 +121,10 @@ bundle_data_xcassets("vivaldi_symbol_assets") {
     "VivaldiSymbolAssets.xcassets/vivaldi_search.symbolset/Contents.json",
     "VivaldiSymbolAssets.xcassets/vivaldi_search.symbolset/vivaldi_search.svg",
 
+    # vivaldi_calculator
+    "VivaldiSymbolAssets.xcassets/vivaldi_calculator.imageset/Contents.json",
+    "VivaldiSymbolAssets.xcassets/vivaldi_calculator.imageset/vivaldi_calculator.svg",
+
     # vivaldi_clear_history_autofill
     "VivaldiSymbolAssets.xcassets/vivaldi_clear_history_autofill.symbolset/Contents.json",
     "VivaldiSymbolAssets.xcassets/vivaldi_clear_history_autofill.symbolset/vivaldi_clear_history_autofill.svg",

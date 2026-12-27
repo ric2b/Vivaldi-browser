@@ -164,12 +164,13 @@ Note: This is a jinja2 template, processed at build time into the final resource
         <item name="textLargeLeading">@dimen/text_size_large_leading</item>
         <!-- LINT.ThenChange(//ui/android/java/res/values/themes.xml:AdaptiveDensityDefaults) -->
 
+        <!-- Fusebox attributes -->
+        <item name="fuseboxPlusButtonStartMargin">0dp</item>
+        <item name="fuseboxPlusButtonBottomMargin">0dp</item>
+
         <!-- Glic task menu attributes -->
         <!-- Not needed in Vivaldi item name="glicTaskMenuEndIconWidth">@dimen/glic_menu_end_icon_width</item>
         <item name="glicTaskMenuMaxWidth">@dimen/glic_task_menu_max_width</item-->
-
-        <!-- App menu -->
-        <item name="appMenuWidth">@dimen/menu_width_lff</item>
 
         <!-- Button attributes -->
         <item name="iconRowButtonSizeOverlay">@style/SizeOverlay.BrowserUI.IconRowButton</item>
@@ -180,6 +181,12 @@ Note: This is a jinja2 template, processed at build time into the final resource
         <item name="toolbarButtonHeight">@dimen/toolbar_button_height</item>
         <item name="toolbarButtonMarginHorizontal">@dimen/toolbar_button_margin_horizontal</item>
         <item name="toolbarButtonMarginVertical">@dimen/toolbar_button_margin_vertical</item>
+
+        <!-- Web App Header button dimensions. -->
+        <item name="webAppHeaderButtonSize">
+            @dimen/header_button_size
+        </item>
+        <item name="webAppHeaderHeight">@dimen/web_app_header_height</item>
 
         <!-- Location bar action button dimensions(e.g. bookmark, downloads). -->
         <item name="locationBarActionButtonWidth">@dimen/location_bar_action_icon_width</item>
@@ -194,6 +201,7 @@ Note: This is a jinja2 template, processed at build time into the final resource
         buttons to fallback to the expected bottom-anchored position on mobile.-->
         <item name="locationBarActionButtonConstraintTopToTopOf">@null</item>
         <item name="locationBarActionButtonConstraintBottomToBottomOf">@null</item>
+        <item name="locationBarDeleteButtonPadding">0dp</item>
 
         <!-- Search box action button dimensions. -->
         <item name="searchBoxActionButtonMargin">0dp</item>
@@ -380,15 +388,24 @@ Note: This is a jinja2 template, processed at build time into the final resource
         <!-- Not needed in Vivaldi item name="glicTaskMenuEndIconWidth">@dimen/glic_menu_end_icon_width_desktop</item>
         <item name="glicTaskMenuMaxWidth">@dimen/glic_task_menu_max_width_desktop</item-->
 
-        <!-- App menu -->
-        <item name="appMenuWidth">@dimen/menu_width_lff_desktop</item>
-
         <!-- Button attributes -->
         <item name="iconRowButtonSizeOverlay">@style/SizeOverlay.BrowserUI.IconRowButton.DesktopDensity</item>
         <item name="colorButtonSizeOverlay">@style/SizeOverlay.BrowserUI.ColorButton.DesktopDensity</item>
 
+        <!-- Web App Header button dimensions. -->
+        <item name="webAppHeaderButtonSize">
+            @dimen/header_button_size_desktop
+        </item>
+        <item name="webAppHeaderHeight">
+           @dimen/web_app_header_height_desktop
+       </item>
+
         <!-- Search box attributes -->
         <item name="searchBoxActionButtonMargin">@dimen/ntp_search_box_action_button_margin</item>
+
+        <!-- Fusebox attributes -->
+        <item name="fuseboxPlusButtonStartMargin">@dimen/fusebox_popover_plus_button_start_margin</item>
+        <item name="fuseboxPlusButtonBottomMargin">@dimen/fusebox_popover_plus_button_bottom_margin</item>
     </style>
 
     <style name="ThemeOverlay.BrowserUI.DesktopDensity.TabStrip" parent="">
@@ -404,6 +421,7 @@ Note: This is a jinja2 template, processed at build time into the final resource
         <item name="locationBarActionButtonMarginHorizontal">@dimen/location_bar_action_icon_margin_horizontal_desktop</item>
         <item name="locationBarActionButtonConstraintTopToTopOf">@id/location_bar</item>
         <item name="locationBarActionButtonConstraintBottomToBottomOf">@id/location_bar</item>
+        <item name="locationBarDeleteButtonPadding">8dp</item>
 
         <!-- Close button dimensions. -->
         <item name="closeButtonWidth">@dimen/close_button_width_desktop</item>

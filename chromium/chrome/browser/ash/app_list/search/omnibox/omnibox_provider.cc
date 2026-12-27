@@ -21,10 +21,11 @@
 #include "chrome/browser/ash/app_list/search/types.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
-#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/favicon/favicon_service_factory.h"
-#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chromeos/ash/components/browser_context_helper/annotated_account_id.h"
+#include "chromeos/ash/components/history/history_service_provider.h"
+#include "components/account_id/account_id.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
 #include "components/omnibox/browser/autocomplete_controller_config.h"
@@ -33,7 +34,6 @@
 #include "components/prefs/pref_service.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_focus_type.pb.h"
-#include "third_party/omnibox_proto/answer_type.pb.h"
 #include "url/gurl.h"
 
 namespace app_list {
@@ -42,10 +42,17 @@ namespace {
 
 using ::ash::string_matching::TokenizedString;
 
-// Returns true if the match is an answer, including calculator answers.
-bool IsAnswer(const AutocompleteMatch& match) {
-  return match.answer_type != omnibox::ANSWER_TYPE_UNSPECIFIED ||
-         match.type == AutocompleteMatchType::CALCULATOR;
+// Returns true if the match is a calculator answer.
+bool IsCalculator(const AutocompleteMatch& match) {
+  return match.type == omnibox::AutocompleteMatchType::kCalculator;
+}
+
+// Returns the history service for `profile`'s account. OmniboxProvider is only
+// created for a real user profile (via AppListClientImpl), which always has an
+// associated account.
+history::HistoryService* GetHistoryService(Profile* profile) {
+  return ::ash::HistoryServiceProvider::Get().Find(CHECK_DEREF(
+      ::ash::AnnotatedAccountId::Get(profile->GetOriginalProfile())));
 }
 
 }  //  namespace
@@ -55,17 +62,17 @@ bool IsAnswer(const AutocompleteMatch& match) {
 OmniboxProvider::OmniboxProvider(Profile* profile,
                                  AppListControllerDelegate* list_controller,
                                  TemplateURLService* template_url_service,
+                                 bookmarks::BookmarkModel* bookmark_model,
                                  int provider_types)
     : SearchProvider(SearchCategory::kOmnibox),
       profile_(profile),
       list_controller_(list_controller),
       template_url_service_(CHECK_DEREF(template_url_service)),
+      bookmark_model_(bookmark_model),
       favicon_cache_(FaviconServiceFactory::GetForProfile(
                          profile,
                          ServiceAccessType::EXPLICIT_ACCESS),
-                     HistoryServiceFactory::GetForProfile(
-                         profile,
-                         ServiceAccessType::EXPLICIT_ACCESS)) {
+                     GetHistoryService(profile)) {
   controller_ = std::make_unique<AutocompleteController>(
       std::make_unique<ChromeAutocompleteProviderClient>(profile),
       AutocompleteControllerConfig{.provider_types = provider_types,
@@ -118,27 +125,26 @@ void OmniboxProvider::PopulateFromACResult(const AutocompleteResult& result) {
     //   provider surfaces Drive results.
     // - The URL points to a local file. The Local file search provider handles
     //   local file results, even if they've been opened in the browser.
-    const bool is_drive = IsDriveUrl(match.destination_url) &&
-                          match.type != AutocompleteMatchType::OPEN_TAB;
+    const bool is_drive =
+        IsDriveUrl(match.destination_url) &&
+        match.type != omnibox::AutocompleteMatchType::kOpenTab;
     if (!match.destination_url.is_valid() || is_drive ||
         match.destination_url.SchemeIsFile()) {
       continue;
     }
 
-    if (match.type == AutocompleteMatchType::OPEN_TAB) {
+    if (match.type == omnibox::AutocompleteMatchType::kOpenTab) {
       // Filters out open tab results if web is disabled in launcher search
       // controls.
       if (!IsControlCategoryEnabled(profile_, ControlCategory::kWeb)) {
         continue;
       }
-      DCHECK(last_tokenized_query_.has_value());
+      CHECK(last_tokenized_query_.has_value(), base::NotFatalUntil::M160);
       new_results.emplace_back(std::make_unique<OpenTabResult>(
           profile_, list_controller_,
-          CreateResult(match, controller_.get(),
-                       BookmarkModelFactory::GetForBrowserContext(profile_),
-                       input_),
+          CreateResult(match, controller_.get(), bookmark_model_, input_),
           last_tokenized_query_.value(), &favicon_cache_));
-    } else if (!IsAnswer(match)) {
+    } else if (!IsCalculator(match)) {
       // Filters out omnibox results if web is disabled in launcher search
       // controls.
       if (!IsControlCategoryEnabled(profile_, ControlCategory::kWeb)) {
@@ -146,9 +152,7 @@ void OmniboxProvider::PopulateFromACResult(const AutocompleteResult& result) {
       }
       list_results.emplace_back(std::make_unique<OmniboxResult>(
           profile_, list_controller_, &template_url_service_.get(),
-          CreateResult(match, controller_.get(),
-                       BookmarkModelFactory::GetForBrowserContext(profile_),
-                       input_),
+          CreateResult(match, controller_.get(), bookmark_model_, input_),
           last_query_, &favicon_cache_));
     } else {
       new_results.emplace_back(std::make_unique<OmniboxAnswerResult>(
@@ -171,7 +175,7 @@ void OmniboxProvider::PopulateFromACResult(const AutocompleteResult& result) {
 
 void OmniboxProvider::OnResultChanged(AutocompleteController* controller,
                                       bool default_match_changed) {
-  DCHECK(controller == controller_.get());
+  CHECK(controller == controller_.get(), base::NotFatalUntil::M160);
 
   // Record the query latency.
   base::TimeDelta query_latency = base::TimeTicks::Now() - query_start_time_;

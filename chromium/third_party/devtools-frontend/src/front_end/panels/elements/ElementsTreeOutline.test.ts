@@ -8,29 +8,27 @@ import sinon from 'sinon';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Protocol from '../../generated/protocol.js';
 import * as Bindings from '../../models/bindings/bindings.js';
-import * as IssuesManager from '../../models/issues_manager/issues_manager.js';
-import {doubleRaf, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
+import {doubleRaf, renderElementIntoDOM, setTestUniverseForWidgets} from '../../testing/DOMHelpers.js';
 import {createTarget, describeWithEnvironment, expectConsoleLogs} from '../../testing/EnvironmentHelpers.js';
-import {MockIssuesModel} from '../../testing/MockIssuesModel.js';
 import {TestUniverse} from '../../testing/TestUniverse.js';
-import * as UI from '../../ui/legacy/legacy.js';
+import type * as UI from '../../ui/legacy/legacy.js';
 
 import * as Elements from './elements.js';
 
 describeWithEnvironment('ElementsTreeOutline', () => {
   let target: SDK.Target.Target;
   let model: SDK.DOMModel.DOMModel;
-  let treeOutline: Elements.ElementsTreeOutline.ElementsTreeOutline;
+  let treeOutline: Elements.DOMTreeWidget.ElementsTreeOutline;
 
   beforeEach(() => {
     const universe = new TestUniverse();
+    setTestUniverseForWidgets(universe);
     sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
         .returns(universe.debuggerWorkspaceBinding);
     sinon.stub(Bindings.CSSWorkspaceBinding.CSSWorkspaceBinding, 'instance').returns(universe.cssWorkspaceBinding);
     target = createTarget();
 
-    treeOutline =
-        new Elements.ElementsTreeOutline.ElementsTreeOutline(/* omitRootDOMNode */ true, /* selectEnabled */ true);
+    treeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(/* omitRootDOMNode */ true, /* selectEnabled */ true);
     treeOutline.wireToDOMModel(target.model(SDK.DOMModel.DOMModel) as SDK.DOMModel.DOMModel);
 
     const modelBeforeAssertion = target.model(SDK.DOMModel.DOMModel);
@@ -132,297 +130,10 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     assert.isNotNull(treeOutline.findTreeElement(interestButtonNode!));
   });
 
-  it('should add an element-related issue to the relevant tree element', async () => {
-    const divNodePayload = {
-      nodeId: 2 as Protocol.DOM.NodeId,
-      parentId: 1 as Protocol.DOM.NodeId,
-      backendNodeId: 2 as Protocol.DOM.BackendNodeId,
-      nodeType: Node.ELEMENT_NODE,
-      nodeName: 'DIV',
-      childNodeCount: 0,
-      localName: 'div',
-      nodeValue: 'A div',
-    };
-    const rootNode = SDK.DOMModel.DOMNode.create(model, null, false, {
-      nodeId: 1 as Protocol.DOM.NodeId,
-      backendNodeId: 1 as Protocol.DOM.BackendNodeId,
-      nodeType: Node.ELEMENT_NODE,
-      nodeName: 'BODY',
-      localName: 'body',
-      nodeValue: 'Body',
-      childNodeCount: 1,
-      children: [divNodePayload],
-    });
-    assert.isNotNull(rootNode);
-    treeOutline.rootDOMNode = rootNode;
-    const divNode = rootNode.children()![0];
-    assert.isNotNull(divNode);
-    const treeElement = treeOutline.findTreeElement(divNode);
-    assert.isNotNull(treeElement);
-    const deferredDOMNodeStub = sinon.stub(SDK.DOMModel.DeferredDOMNode.prototype, 'resolvePromise').resolves(divNode);
-
-    const issuesManager = IssuesManager.IssuesManager.IssuesManager.instance();
-    const mockModel = new MockIssuesModel([]) as unknown as SDK.IssuesModel.IssuesModel;
-
-    // Test that generic issue can be added to the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.GenericIssue,
-        details: {
-          genericIssueDetails: {
-            errorType: Protocol.Audits.GenericIssueErrorType.FormLabelForNameError,
-            frameId: 'main' as Protocol.Page.FrameId,
-            violatingNodeId: 2 as Protocol.DOM.BackendNodeId,
-          },
-        },
-      };
-      const issue = IssuesManager.GenericIssue.GenericIssue.fromInspectorIssue(mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      // Reset tag to prepare for subsequent tests.
-      tagElement.classList.remove('violating-element');
-    }
-
-    // Test that <select> issue can be added to the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.ElementAccessibilityIssue,
-        details: {
-          elementAccessibilityIssueDetails: {
-            nodeId: 2 as Protocol.DOM.BackendNodeId,
-            elementAccessibilityIssueReason: Protocol.Audits.ElementAccessibilityIssueReason.DisallowedSelectChild,
-            hasDisallowedAttributes: false,
-          },
-        },
-      };
-      const issue = IssuesManager.ElementAccessibilityIssue.ElementAccessibilityIssue.fromInspectorIssue(
-          mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      // Reset tag to prepare for subsequent tests.
-      tagElement.classList.remove('violating-element');
-    }
-
-    // Test that multiple issues being added to the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.GenericIssue,
-        details: {
-          genericIssueDetails: {
-            errorType: Protocol.Audits.GenericIssueErrorType.FormEmptyIdAndNameAttributesForInputError,
-            frameId: 'main' as Protocol.Page.FrameId,
-            violatingNodeId: 2 as Protocol.DOM.BackendNodeId,
-          },
-        },
-      };
-      const issue = IssuesManager.GenericIssue.GenericIssue.fromInspectorIssue(mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      const issues = treeElement.issuesByNodeElement.get(tagElement);
-      assert.strictEqual(issues?.length, 3);
-      // Reset tag to prepare for subsequent tests.
-      tagElement.classList.remove('violating-element');
-    }
-
-    // Test that non-supported issue won't be added to the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.ContentSecurityPolicyIssue,
-        details: {},
-      };
-      const issue = IssuesManager.ContentSecurityPolicyIssue.ContentSecurityPolicyIssue.fromInspectorIssue(
-          mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isFalse(tagElement.classList.contains('violating-element'));
-    }
-
-    // Test that issue can be hidden from the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.GenericIssue,
-        details: {
-          genericIssueDetails: {
-            errorType: Protocol.Audits.GenericIssueErrorType.FormLabelForNameError,
-            frameId: 'main' as Protocol.Page.FrameId,
-            violatingNodeId: 2 as Protocol.DOM.BackendNodeId,
-          },
-        },
-      };
-      // Remove the issues added in previous tests.
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      const issues = treeElement.issuesByNodeElement.get(tagElement);
-      for (const issue of issues ?? []) {
-        treeElement.removeIssue(issue);
-      }
-      // Add the issue.
-      const issue = IssuesManager.GenericIssue.GenericIssue.fromInspectorIssue(mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      // Hide the issue.
-      issue.setHidden(true);
-      issuesManager.dispatchEventToListeners(IssuesManager.IssuesManager.Events.ISSUE_HIDDEN_STATUS_UPDATED, {issue});
-      await deferredDOMNodeStub();
-      assert.isFalse(tagElement.classList.contains('violating-element'));
-    }
-
-    // Test that hidden issue can be unhidden from the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.GenericIssue,
-        details: {
-          genericIssueDetails: {
-            errorType: Protocol.Audits.GenericIssueErrorType.FormLabelForNameError,
-            frameId: 'main' as Protocol.Page.FrameId,
-            violatingNodeId: 2 as Protocol.DOM.BackendNodeId,
-          },
-        },
-      };
-      // Add the issue.
-      const issue = IssuesManager.GenericIssue.GenericIssue.fromInspectorIssue(mockModel, inspectorIssue)[0];
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      // Hide the issue.
-      issue.setHidden(true);
-      issuesManager.dispatchEventToListeners(IssuesManager.IssuesManager.Events.ISSUE_HIDDEN_STATUS_UPDATED, {issue});
-      await deferredDOMNodeStub();
-      assert.isFalse(tagElement.classList.contains('violating-element'));
-      // Unhide the issue.
-      issue.setHidden(false);
-      issuesManager.dispatchEventToListeners(IssuesManager.IssuesManager.Events.ISSUE_HIDDEN_STATUS_UPDATED, {issue});
-      await deferredDOMNodeStub();
-      assert.isTrue(tagElement.classList.contains('violating-element'));
-      // Remove issue to prepare for subsequent tests.
-      treeElement.removeIssue(issue);
-    }
-
-    // Test that new pre-hidden issue won't be added to the tree element.
-    {
-      const inspectorIssue = {
-        code: Protocol.Audits.InspectorIssueCode.GenericIssue,
-        details: {
-          genericIssueDetails: {
-            errorType: Protocol.Audits.GenericIssueErrorType.FormLabelForNameError,
-            frameId: 'main' as Protocol.Page.FrameId,
-            violatingNodeId: 2 as Protocol.DOM.BackendNodeId,
-          },
-        },
-      };
-      const issue = IssuesManager.GenericIssue.GenericIssue.fromInspectorIssue(mockModel, inspectorIssue)[0];
-      issue.setHidden(true);
-      issuesManager.dispatchEventToListeners(
-          IssuesManager.IssuesManager.Events.ISSUE_ADDED, {issuesModel: mockModel, issue});
-      await deferredDOMNodeStub();
-      const tagElement = treeElement.listItemElement.getElementsByClassName('webkit-html-tag-name')[0];
-      assert.isFalse(tagElement.classList.contains('violating-element'));
-    }
-  });
-
-  it('showContextMenu should allow default context menu on text selection', async () => {
-    const rootNode = SDK.DOMModel.DOMNode.create(model, null, false, {
-      nodeId: 1 as Protocol.DOM.NodeId,
-      backendNodeId: 1 as Protocol.DOM.BackendNodeId,
-      nodeType: Node.ELEMENT_NODE,
-      nodeName: 'BODY',
-      localName: 'body',
-      nodeValue: '',
-      childNodeCount: 1,
-      children: [{
-        nodeId: 2 as Protocol.DOM.NodeId,
-        parentId: 1 as Protocol.DOM.NodeId,
-        backendNodeId: 2 as Protocol.DOM.BackendNodeId,
-        nodeType: Node.TEXT_NODE,
-        nodeName: '#text',
-        localName: '#text',
-        nodeValue: 'Some text',
-      }],
-    });
-    assert.isNotNull(rootNode);
-    treeOutline.rootDOMNode = rootNode;
-
-    const pNode = rootNode.children()![0];
-    treeOutline.selectDOMNode(pNode);
-    const treeElement = treeOutline.findTreeElement(pNode);
-    assert.isNotNull(treeElement);
-
-    const textNodeContainer = treeElement.listItemElement.querySelector('.webkit-html-text-node');
-    assert.isNotNull(textNodeContainer);
-
-    assert.isFalse(UI.UIUtils.isEditing());
-    textNodeContainer.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
-
-    assert.isTrue(UI.UIUtils.isEditing());
-    const event = new MouseEvent('contextmenu', {bubbles: true});
-    const preventDefaultSpy = sinon.spy(event, 'preventDefault');
-    await treeOutline.showContextMenu(treeElement, event);
-    sinon.assert.notCalled(preventDefaultSpy);
-    UI.UIUtils.markBeingEdited(textNodeContainer, false);
-  });
-
-  it('should prevent default context menu on node selection and no edit', async () => {
-    const rootNode = SDK.DOMModel.DOMNode.create(model, null, false, {
-      nodeId: 1 as Protocol.DOM.NodeId,
-      backendNodeId: 1 as Protocol.DOM.BackendNodeId,
-      nodeType: Node.ELEMENT_NODE,
-      nodeName: 'BODY',
-      localName: 'body',
-      nodeValue: '',
-      childNodeCount: 1,
-      children: [{
-        nodeId: 2 as Protocol.DOM.NodeId,
-        parentId: 1 as Protocol.DOM.NodeId,
-        backendNodeId: 2 as Protocol.DOM.BackendNodeId,
-        nodeType: Node.TEXT_NODE,
-        nodeName: '#text',
-        localName: '#text',
-        nodeValue: 'Some text',
-      }],
-    });
-    assert.isNotNull(rootNode);
-    treeOutline.rootDOMNode = rootNode;
-
-    const pNode = rootNode.children()![0];
-    treeOutline.selectDOMNode(pNode);
-    const treeElement = treeOutline.findTreeElement(pNode);
-    assert.isNotNull(treeElement);
-
-    assert.isFalse(UI.UIUtils.isEditing());
-
-    const textNodeContainer = treeElement.listItemElement.querySelector('.webkit-html-text-node');
-    assert.isNotNull(textNodeContainer);
-
-    const event = new MouseEvent('contextmenu', {
-      bubbles: true,
-    });
-    // We need to stub the tree element here, since this method
-    // determines the treeElement based on pageX and pageY coordinates which we can't directly
-    // set on the event.
-    sinon.stub(treeOutline, 'treeElementFromEventInternal').returns(treeElement);
-    const preventDefaultSpy = sinon.spy(event, 'preventDefault');
-    textNodeContainer.dispatchEvent(event);
-
-    sinon.assert.called(preventDefaultSpy);
-  });
   describe('Snapshot mode', () => {
     it('does not attach event listeners in snapshot mode', () => {
       const addEventListenerSpy = sinon.spy(HTMLElement.prototype, 'addEventListener');
-      const snapshotTreeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline(
+      const snapshotTreeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(
           /* omitRootDOMNode */ true, /* selectEnabled */ true, /* hideGutter */ true, /* maxTreeDepth */ 2,
           /* enableContextMenu */ false, /* showComments */ false, /* showAIButton */ false, /* disableEdits */ true,
           /* expandRoot */ true);
@@ -448,7 +159,7 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     });
 
     it('auto-expands the root node in snapshot mode', async () => {
-      const snapshotTreeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline(
+      const snapshotTreeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(
           /* omitRootDOMNode */ false, /* selectEnabled */ true, /* hideGutter */ true, /* maxTreeDepth */ 2,
           /* enableContextMenu */ false, /* showComments */ false, /* showAIButton */ false, /* disableEdits */ true,
           /* expandRoot */ true);
@@ -483,7 +194,7 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     });
 
     it('limits depth to root + 1 level in snapshot mode', async () => {
-      const snapshotTreeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline(
+      const snapshotTreeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(
           /* omitRootDOMNode */ false, /* selectEnabled */ true, /* hideGutter */ true, /* maxTreeDepth */ 2,
           /* enableContextMenu */ false, /* showComments */ false, /* showAIButton */ false, /* disableEdits */ true,
           /* expandRoot */ true);
@@ -540,7 +251,7 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     });
 
     it('allows ShadowRoot to exceed depth limit', async () => {
-      const snapshotTreeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline(
+      const snapshotTreeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(
           /* omitRootDOMNode */ false, /* selectEnabled */ true, /* hideGutter */ true, /* maxTreeDepth */ 2,
           /* enableContextMenu */ false, /* showComments */ false, /* showAIButton */ false, /* disableEdits */ true);
 
@@ -603,11 +314,11 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     });
 
     it('limits the total number of rows and shows a "Show all" button', async () => {
-      const snapshotTreeOutline = new Elements.ElementsTreeOutline.ElementsTreeOutline(
+      const snapshotTreeOutline = new Elements.DOMTreeWidget.ElementsTreeOutline(
           /* omitRootDOMNode */ false, /* selectEnabled */ true, /* hideGutter */ true, /* maxTreeDepth */ 2,
           /* enableContextMenu */ false, /* showComments */ false, /* showAIButton */ false, /* disableEdits */ true,
           /* expandRoot */ true);
-      snapshotTreeOutline.addEventListener(Elements.ElementsTreeOutline.ElementsTreeOutline.Events.ShowAllRows, () => {
+      snapshotTreeOutline.addEventListener(Elements.DOMTreeWidget.ElementsTreeOutline.Events.ShowAllRows, () => {
         snapshotTreeOutline.maxRowsShown = undefined;
       });
 
@@ -726,6 +437,72 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     sinon.assert.calledWith(highlightSpy, sinon.match({node: childNode, selectorList: '*'}), 'all', true);
   });
 
+  it('highlights the closing tag and not the opening tag when hovering over expanded closing tag', () => {
+    const childPayload = {
+      nodeId: 3 as Protocol.DOM.NodeId,
+      parentId: 2 as Protocol.DOM.NodeId,
+      backendNodeId: 3 as Protocol.DOM.BackendNodeId,
+      nodeType: Node.ELEMENT_NODE,
+      nodeName: 'SPAN',
+      localName: 'span',
+      nodeValue: '',
+      childNodeCount: 0,
+      attributes: [],
+    } as Protocol.DOM.Node;
+    const containerPayload = {
+      nodeId: 2 as Protocol.DOM.NodeId,
+      parentId: 1 as Protocol.DOM.NodeId,
+      backendNodeId: 2 as Protocol.DOM.BackendNodeId,
+      nodeType: Node.ELEMENT_NODE,
+      nodeName: 'DIV',
+      localName: 'div',
+      nodeValue: '',
+      childNodeCount: 1,
+      children: [childPayload],
+      attributes: [],
+    } as Protocol.DOM.Node;
+    const rootNode = SDK.DOMModel.DOMNode.create(model, null, false, {
+      nodeId: 1 as Protocol.DOM.NodeId,
+      backendNodeId: 1 as Protocol.DOM.BackendNodeId,
+      nodeType: Node.ELEMENT_NODE,
+      nodeName: 'BODY',
+      localName: 'body',
+      nodeValue: '',
+      childNodeCount: 1,
+      children: [containerPayload],
+      attributes: [],
+    });
+    assert.isNotNull(rootNode);
+    treeOutline.rootDOMNode = rootNode;
+
+    const containerNode = rootNode.children()![0];
+    const containerTreeElement = treeOutline.findTreeElement(containerNode);
+    assert.isNotNull(containerTreeElement);
+    containerTreeElement!.expand();
+
+    const closingTreeElement = containerTreeElement!.childAt(containerTreeElement!.childCount() - 1) as
+        Elements.ElementsTreeElement.ElementsTreeElement;
+    assert.exists(closingTreeElement);
+    assert.isTrue(closingTreeElement.isClosingTag());
+
+    const highlightSpy = sinon.spy(model.overlayModel(), 'highlightInOverlay');
+
+    // Hover over closing tag.
+    closingTreeElement.listItemElement.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+    assert.isTrue(closingTreeElement.hovered);
+    assert.isTrue(closingTreeElement.listItemElement.classList.contains('hovered'));
+    assert.isFalse(containerTreeElement!.hovered);
+    assert.isFalse(containerTreeElement!.listItemElement.classList.contains('hovered'));
+    sinon.assert.calledWith(highlightSpy, sinon.match({node: containerNode}), 'all', true);
+
+    // Hover over opening tag.
+    containerTreeElement!.listItemElement.dispatchEvent(new MouseEvent('mousemove', {bubbles: true}));
+    assert.isFalse(closingTreeElement.hovered);
+    assert.isFalse(closingTreeElement.listItemElement.classList.contains('hovered'));
+    assert.isTrue(containerTreeElement!.hovered);
+    assert.isTrue(containerTreeElement!.listItemElement.classList.contains('hovered'));
+  });
+
   it('updates the DOM tree structure upon changing or removing namespaced attributes', () => {
     const aNodePayload = {
       nodeId: 2 as Protocol.DOM.NodeId,
@@ -757,7 +534,7 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     assert.isNotNull(treeElement);
 
     const getAttributeValue = (name: string): string|null => {
-      const attributes = treeElement.listItemElement.getElementsByClassName('webkit-html-attribute');
+      const attributes = treeElement.widget.contentElement.querySelectorAll('.webkit-html-attribute');
       for (const attribute of attributes) {
         const nameElement = attribute.getElementsByClassName('webkit-html-attribute-name')[0];
         if (nameElement?.textContent === name) {
@@ -1489,4 +1266,162 @@ describeWithEnvironment('ElementsTreeOutline', () => {
     assert.strictEqual(shadowRoots[1].node().id, 5);
     assert.strictEqual(shadowRoots[1].node().shadowRootType(), Protocol.DOM.ShadowRootType.Closed);
   });
+
+  describe('Drag and drop', () => {
+    let parentNode: SDK.DOMModel.DOMNode;
+    let childNode1: SDK.DOMModel.DOMNode;
+    let childNode2: SDK.DOMModel.DOMNode;
+    let childTreeElement1: Elements.ElementsTreeElement.ElementsTreeElement;
+    let childTreeElement2: Elements.ElementsTreeElement.ElementsTreeElement;
+
+    beforeEach(async () => {
+      parentNode = SDK.DOMModel.DOMNode.create(model, null, false, {
+        nodeId: 1 as Protocol.DOM.NodeId,
+        backendNodeId: 1 as Protocol.DOM.BackendNodeId,
+        nodeType: Node.ELEMENT_NODE,
+        nodeName: 'BODY',
+        localName: 'body',
+        nodeValue: '',
+        childNodeCount: 2,
+        children: [
+          {
+            nodeId: 2 as Protocol.DOM.NodeId,
+            backendNodeId: 2 as Protocol.DOM.BackendNodeId,
+            nodeType: Node.ELEMENT_NODE,
+            nodeName: 'SPAN',
+            localName: 'span',
+            nodeValue: '',
+          },
+          {
+            nodeId: 3 as Protocol.DOM.NodeId,
+            backendNodeId: 3 as Protocol.DOM.BackendNodeId,
+            nodeType: Node.ELEMENT_NODE,
+            nodeName: 'P',
+            localName: 'p',
+            nodeValue: '',
+          },
+        ],
+      });
+      childNode1 = parentNode.children()![0];
+      childNode2 = parentNode.children()![1];
+
+      treeOutline.domTreeWidget = new Elements.DOMTreeWidget.DOMTreeWidget();
+      treeOutline.rootDOMNode = parentNode;
+      renderElementIntoDOM(treeOutline.element);
+      await doubleRaf();
+
+      childTreeElement1 = treeOutline.findTreeElement(childNode1) as Elements.ElementsTreeElement.ElementsTreeElement;
+      childTreeElement2 = treeOutline.findTreeElement(childNode2) as Elements.ElementsTreeElement.ElementsTreeElement;
+      assert.exists(childTreeElement1);
+      assert.exists(childTreeElement2);
+    });
+
+    it('sets renderSelection to true and configures draggable on list items', () => {
+      assert.isTrue(treeOutline.renderSelection);
+      assert.isTrue(childTreeElement1.listItemElement.draggable);
+      assert.isTrue(childTreeElement2.listItemElement.draggable);
+    });
+
+    it('renders exactly one selection element when hovered to avoid duplicate highlights', async () => {
+      childTreeElement1.hovered = true;
+      await doubleRaf();
+      const selections = childTreeElement1.listItemElement.querySelectorAll('.selection');
+      assert.lengthOf(selections, 1);
+      assert.isNull(childTreeElement1.listItemElement.querySelector(':scope > .selection'));
+    });
+
+    it('handles dragstart and populates dataTransfer', () => {
+      const dataStore = new Map<string, string>();
+      const dragEvent = new DragEvent('dragstart', {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(dragEvent, 'dataTransfer', {
+        value: {
+          setData: (type: string, val: string) => dataStore.set(type, val),
+          effectAllowed: 'none',
+        },
+      });
+
+      childTreeElement1.listItemElement.dispatchEvent(dragEvent);
+      assert.isTrue(dataStore.has('text/plain'));
+    });
+
+    it('adds and removes elements-drag-over class on dragover and dragleave', () => {
+      const dragEvent = new DragEvent('dragstart', {bubbles: true, cancelable: true});
+      Object.defineProperty(dragEvent, 'dataTransfer', {
+        value: {setData: () => {}, effectAllowed: 'none'},
+      });
+      childTreeElement1.listItemElement.dispatchEvent(dragEvent);
+
+      const dragOverEvent = new DragEvent('dragover', {bubbles: true, cancelable: true});
+      Object.defineProperty(dragOverEvent, 'dataTransfer', {
+        value: {dropEffect: 'none'},
+      });
+      childTreeElement2.listItemElement.dispatchEvent(dragOverEvent);
+      assert.isTrue(childTreeElement2.listItemElement.classList.contains('elements-drag-over'));
+
+      const dragLeaveEvent = new DragEvent('dragleave', {bubbles: true, cancelable: true});
+      childTreeElement2.listItemElement.dispatchEvent(dragLeaveEvent);
+      assert.isFalse(childTreeElement2.listItemElement.classList.contains('elements-drag-over'));
+    });
+
+    it('moves node on drop', () => {
+      const moveToStub = sinon.stub(childNode1, 'moveTo');
+      const dragEvent = new DragEvent('dragstart', {bubbles: true, cancelable: true});
+      Object.defineProperty(dragEvent, 'dataTransfer', {
+        value: {setData: () => {}, effectAllowed: 'none'},
+      });
+      childTreeElement1.listItemElement.dispatchEvent(dragEvent);
+
+      const dropEvent = new DragEvent('drop', {bubbles: true, cancelable: true});
+      childTreeElement2.listItemElement.dispatchEvent(dropEvent);
+
+      sinon.assert.calledOnce(moveToStub);
+      assert.strictEqual(moveToStub.firstCall.args[0], parentNode);
+      assert.strictEqual(moveToStub.firstCall.args[1], childNode2);
+    });
+  });
+  it('unhides the tree outline and clears updateRecords when updateModifiedNodes throws with >10 modified nodes',
+     () => {
+       const children = Array.from({length: 12}, (_, i) => ({
+                                                   nodeId: (i + 2) as Protocol.DOM.NodeId,
+                                                   parentId: 1 as Protocol.DOM.NodeId,
+                                                   backendNodeId: (i + 2) as Protocol.DOM.BackendNodeId,
+                                                   nodeType: Node.ELEMENT_NODE,
+                                                   nodeName: 'DIV',
+                                                   localName: 'div',
+                                                   nodeValue: '',
+                                                   childNodeCount: 0,
+                                                   children: [],
+                                                   attributes: ['id', `item-${i}`],
+                                                 }));
+       const rootNode = SDK.DOMModel.DOMNode.create(model, null, false, {
+         nodeId: 1 as Protocol.DOM.NodeId,
+         backendNodeId: 1 as Protocol.DOM.BackendNodeId,
+         nodeType: Node.ELEMENT_NODE,
+         nodeName: 'BODY',
+         localName: 'body',
+         nodeValue: '',
+         childNodeCount: children.length,
+         children,
+         attributes: [],
+       });
+       treeOutline.rootDOMNode = rootNode;
+
+       const firstChild = model.nodeForId(2 as Protocol.DOM.NodeId)!;
+       const firstChildEl = treeOutline.findTreeElement(firstChild)!;
+       sinon.stub(firstChildEl, 'updateTitle').throws(new Error('Simulated updateTitle failure'));
+
+       for (let i = 0; i < 12; i++) {
+         model.attributeModified((i + 2) as Protocol.DOM.NodeId, 'class', 'updated');
+       }
+
+       assert.throws(() => treeOutline.runPendingUpdates(), 'Simulated updateTitle failure');
+       assert.isFalse(treeOutline.element.classList.contains('hidden'));
+
+       // Subsequent updates should not re-process the failed batch.
+       (firstChildEl.updateTitle as sinon.SinonStub).restore();
+       assert.doesNotThrow(() => treeOutline.runPendingUpdates());
+     });
 });

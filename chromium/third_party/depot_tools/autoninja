@@ -17,10 +17,16 @@ fi
 scriptdir=$(dirname -- "$0")
 python_path="${scriptdir}/python-bin/python3"
 
-# Execute whatever is printed by autoninja.py.
-# Also print it to reassure that the right settings are being used.
-"${python_path}" "${scriptdir}/autoninja.py" "$@"
-retval=$?
+if [ "$DEPOT_TOOLS_USE_VIRTUAL_BUILD_PATH" == "1" ]; then
+  # Execute under virtual path.
+  "${python_path}" "${scriptdir}/run_in_virtual_path.py" "${python_path}" "${scriptdir}/autoninja.py" "$@"
+  retval=$?
+else
+  # Execute whatever is printed by autoninja.py.
+  # Also print it to reassure that the right settings are being used.
+  "${python_path}" "${scriptdir}/autoninja.py" "$@"
+  retval=$?
+fi
 
 if [ "$retval" == "0" ] && [ "$NINJA_SUMMARIZE_BUILD" == "1" ]; then
   "${python_path}" "${scriptdir}/post_build_ninja_summary.py" "$@"

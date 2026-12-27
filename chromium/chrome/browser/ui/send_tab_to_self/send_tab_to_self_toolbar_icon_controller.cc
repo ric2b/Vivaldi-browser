@@ -10,11 +10,12 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_features.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_activation_tracker.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_util.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toasts/toast_service.h"
@@ -87,10 +88,8 @@ void SendTabToSelfToolbarIconController::DisplayNewEntries(
               l10n_util::GetStringUTF16(IDS_SEND_TAB_RECEIVE_TOAST_FOREGROUND),
               static_cast<int>(new_entries.size()),
               base::UTF8ToUTF16(new_entries[0]->GetDeviceName()));
-      browser->GetFeatures()
-          .toast_service()
-          ->toast_controller()
-          ->MaybeShowToast(std::move(params));
+      ToastService::From(browser)->toast_controller()->MaybeShowToast(
+          std::move(params));
     } else {
       // If no browser is active, record the entries as pending and wait for
       // a browser window to be activated.
@@ -173,7 +172,7 @@ void SendTabToSelfToolbarIconController::OnBrowserActivated(
     params.toast_close_callback = base::ScopedClosureRunner(
         base::BindOnce(&SendTabToSelfToolbarIconController::OnToastClosed,
                        weak_ptr_factory_.GetWeakPtr()));
-    browser->GetFeatures().toast_service()->toast_controller()->MaybeShowToast(
+    ToastService::From(browser)->toast_controller()->MaybeShowToast(
         std::move(params));
   }
 }
@@ -196,7 +195,7 @@ void SendTabToSelfToolbarIconController::ShowToolbarButton(
   CHECK(!base::FeatureList::IsEnabled(kSendTabToSelfAutoOpen));
   CHECK(browser);
   PinnedToolbarActions* controller =
-      browser->GetFeatures().pinned_toolbar_actions();
+      BrowserWindow::FromBrowser(browser)->GetPinnedToolbarActions();
   CHECK(controller);
 
   controller->ShowActionEphemerallyInToolbar(kActionSendTabToSelf, true);
@@ -226,7 +225,8 @@ void SendTabToSelfToolbarIconController::ShowBubbleWithAnchor(
   }
   send_tab_to_self::SendTabToSelfToolbarBubbleController::From(browser.get())
       ->ShowBubble(entry, anchor.value());
-  send_tab_to_self::RecordNotificationShown();
+  send_tab_to_self::RecordNotificationStatus(
+      send_tab_to_self::NotificationStatus::kShown);
 }
 
 void SendTabToSelfToolbarIconController::SwitchToLatestTabsOpenedInBackground(

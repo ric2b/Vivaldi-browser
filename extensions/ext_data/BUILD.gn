@@ -4,6 +4,18 @@ source_set("ext_data") {
     "tab_positioning_helper.h",
   ]
 
+  # Vivaldi VAB-12623: the stack/group mapper pulls in desktop-only browser UI
+  # (TabStripModel, BrowserWindowInterface, tab_list) and the desktop-only
+  # //vivaldi/extensions/helper, so it is not built for android.
+  if (!is_android) {
+    sources += [
+      "stack_group_mapping.cc",
+      "stack_group_mapping.h",
+      "stack_group_mapping_types.cc",
+      "stack_group_mapping_types.h",
+    ]
+  }
+
   public_deps = [
     "//chrome/common/extensions/api",
     "//vivaldi/components/ext_data",

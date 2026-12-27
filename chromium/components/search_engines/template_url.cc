@@ -29,6 +29,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/trace_event/memory_usage_estimator.h"
@@ -256,6 +257,53 @@ bool IsPolicySearchEngineBetterThanNonPolicyEngine(
   // user.
   return (!keyword.empty() && keyword[0] == u'@') ||
          other_engine->safe_for_autoreplace();
+}
+
+// Truncates `encoded_query` to at most `max_length` characters while ensuring
+// that percent-escape sequences (%XX) and multi-byte UTF-8 character sequences
+// are not cut mid-sequence.
+//
+// Truncation is done on the encoded value rather than the unencoded value
+// because the purpose of the truncation is to manage how much space the value
+// uses in the resulting URL, which may be limited to some total length. If we
+// truncated the pre-encoded value, the space taken in the resulting URL would
+// be variable, depending on what was encoded.
+std::string TruncateEncodedQuery(std::string_view encoded_query,
+                                 size_t max_length) {
+  if (encoded_query.length() <= max_length) {
+    return std::string(encoded_query);
+  }
+
+  std::string truncated(encoded_query.substr(0, max_length));
+
+  // Avoid cutting in the middle of a %XX escape sequence.
+  if (!truncated.empty() && truncated.back() == '%') {
+    truncated.pop_back();
+  } else if (truncated.length() >= 2 &&
+             truncated[truncated.length() - 2] == '%' &&
+             base::IsHexDigit(truncated.back())) {
+    truncated.erase(truncated.length() - 2);
+  }
+
+  // Avoid cutting in the middle of a multi-byte UTF-8 sequence. All non-ASCII
+  // bytes are escaped as %XX (>= 0x80, first hex digit >= '8'). A UTF-8
+  // character is at most 4 bytes, so at most 3 incomplete trailing bytes
+  // could be left by truncation. Trim at most 3 trailing non-ASCII %XX tokens.
+  auto is_non_ascii_escape = [](const std::string& s) {
+    return s.length() >= 3 && s[s.length() - 3] == '%' &&
+           base::IsHexDigit(s[s.length() - 2]) &&
+           base::IsHexDigit(s[s.length() - 1]) &&
+           (base::HexDigitToInt(s[s.length() - 2]) >= 8);
+  };
+
+  for (int i = 0;
+       i < 3 && is_non_ascii_escape(truncated) &&
+       !base::IsStringUTF8(base::UnescapeBinaryURLComponent(truncated));
+       ++i) {
+    truncated.erase(truncated.length() - 3);
+  }
+
+  return truncated;
 }
 
 }  // namespace
@@ -1114,6 +1162,8 @@ std::string TemplateURLRef::HandleReplacements(
     const SearchTermsData& search_terms_data,
     PostContent* post_content) const {
   TRACE_EVENT0("omnibox", "TemplateURLRef::HandleReplacement");
+  search_terms_args.is_oq_truncated.reset();
+  search_terms_args.is_q_truncated.reset();
   if (replacements_.empty()) {
     if (!post_params_.empty()) {
       EncodeFormData(post_params_, post_content);
@@ -1339,8 +1389,19 @@ std::string TemplateURLRef::HandleReplacements(
         DCHECK(!replacement.is_post_param);
         if (search_terms_args.accepted_suggestion >= 0 ||
             search_terms_args.searchbox_stats.ByteSizeLong() > 0) {
-          HandleReplacement("oq", base::UTF16ToUTF8(encoded_original_query),
-                            replacement, &url);
+          std::string original_query =
+              base::UTF16ToUTF8(encoded_original_query);
+          if (base::FeatureList::IsEnabled(omnibox::kTruncateSearchUrlOq)) {
+            const int max_length = omnibox::kTruncateSearchUrlOqLength.Get();
+            bool truncated = false;
+            if (max_length >= 0) {
+              const size_t original_length = original_query.length();
+              original_query = TruncateEncodedQuery(original_query, max_length);
+              truncated = original_query.length() < original_length;
+            }
+            search_terms_args.is_oq_truncated = truncated;
+          }
+          HandleReplacement("oq", original_query, replacement, &url);
         }
         break;
 
@@ -1562,10 +1623,24 @@ std::string TemplateURLRef::HandleReplacements(
                           &url);
         break;
 
-      case SEARCH_TERMS:
-        HandleReplacement(std::string(), base::UTF16ToUTF8(encoded_terms),
-                          replacement, &url);
+      case SEARCH_TERMS: {
+        std::string terms = base::UTF16ToUTF8(encoded_terms);
+        if (base::FeatureList::IsEnabled(omnibox::kTruncateSearchUrlQ) &&
+            (HasGoogleBaseURLs(search_terms_data) ||
+             google_util::IsGoogleHostname(GetHost(search_terms_data),
+                                           google_util::DISALLOW_SUBDOMAIN))) {
+          const int max_length = omnibox::kTruncateSearchUrlQLength.Get();
+          bool truncated = false;
+          if (max_length >= 0) {
+            const size_t original_length = terms.length();
+            terms = TruncateEncodedQuery(terms, max_length);
+            truncated = terms.length() < original_length;
+          }
+          search_terms_args.is_q_truncated = truncated;
+        }
+        HandleReplacement(std::string(), terms, replacement, &url);
         break;
+      }
 
       case GOOGLE_IMAGE_THUMBNAIL:
         HandleReplacement(std::string(),
@@ -2011,7 +2086,8 @@ std::optional<std::string_view> TemplateURL::GetBaseBuiltinResourceId() const {
         reference_builtin_engine =
             TemplateURLPrepopulateData::GetPrepopulatedEngineFromBuiltInData(
                 data().keyword(),
-                /*regional_prepopulated_engines=*/{});
+                /*regional_prepopulated_engines=*/{},
+                /*regional_variants=*/{});
 
     if (!reference_builtin_engine) {
       // 2. Attempt to identify the definition by prepopulate_id.
@@ -2022,7 +2098,8 @@ std::optional<std::string_view> TemplateURL::GetBaseBuiltinResourceId() const {
       reference_builtin_engine =
           TemplateURLPrepopulateData::GetPrepopulatedEngineFromBuiltInData(
               data().prepopulate_id,
-              /*regional_prepopulated_engines=*/{});
+              /*regional_prepopulated_engines=*/{},
+              /*regional_variants=*/{});
     }
 
     if (reference_builtin_engine &&
@@ -2484,6 +2561,11 @@ void TemplateURL::GenerateSyncGUID() {
 
 void TemplateURL::set_is_active(TemplateURLData::ActiveStatus active_status) {
   active_data().is_active = active_status;
+}
+
+bool TemplateURL::CanBeUsedForKeywordMatching() const {
+  return type() == OMNIBOX_API_EXTENSION || prepopulate_id() != 0 ||
+         is_active() == TemplateURLData::ActiveStatus::kTrue;
 }
 
 const std::optional<TemplateURLData>& TemplateURL::GetLocalData() const {

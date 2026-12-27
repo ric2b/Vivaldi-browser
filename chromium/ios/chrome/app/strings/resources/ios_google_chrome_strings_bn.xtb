@@ -1,7 +1,6 @@
 <?xml version="1.0" ?>
 <!DOCTYPE translationbundle>
 <translationbundle lang="bn">
-<translation id="1035560095760914532">যেকোনও সময় অ্যাক্সেস করতে Chrome-কে নিচের দিকে রেখে দিন</translation>
 <translation id="1076643793026027628">Chrome ছদ্মবেশী মোডে, অটোমেটিক YouTube ছদ্মবেশী লিঙ্ক খোলে।</translation>
 <translation id="1081114897601629648">এইসব পাসওয়ার্ড Google Password Manager-এ ইমপোর্ট করা হয়নি কারণ তা প্রয়োজনীয়তার সাথে মেলেনি।</translation>
 <translation id="1086486568852410168">Google Lens ব্যবহার করে সার্চ করুন</translation>
@@ -17,6 +16,7 @@
 <translation id="1237769345474105984">Chrome থেকে</translation>
 <translation id="124228879633599436">আপনার Chrome পুরনো হয়ে গেছে। নিরাপদ থাকতে এটি আপডেট করুন।</translation>
 <translation id="1258531953614971819">Chrome সম্পর্কিত পরামর্শ: আপনার হোম স্ক্রিনে Chrome সরান</translation>
+<translation id="1333577334443425318">অন্যান্য অ্যাপ থেকে লিঙ্ক কপি করার ঝামেলা এড়াতে, Chrome-কে আপনার ডিফল্ট ব্রাউজার হিসেবে সেট করুন।</translation>
 <translation id="1333745675627230582">Chrome ডাইনো গেম খেলুন</translation>
 <translation id="1343830902827845050">Chrome-এ সাইন-ইন করুন</translation>
 <translation id="1352919863522755794">Google Password Manager আপনার পাসওয়ার্ড চেক করতে পারছে না। ডিভাইসের ইন্টারনেট কানেকশন চেক করে দেখুন।</translation>
@@ -26,7 +26,6 @@
 <translation id="1493827051843127077">আপনার সব ডিভাইসে ট্যাব, পাসওয়ার্ড এবং পেমেন্টের তথ্য সিঙ্ক করতে Chrome ডিফল্ট হিসেবে সেট করুন</translation>
 <translation id="1504372625950710826">Chrome-এ আপডেট চেক করা যায়নি। ডিভাইসের ইন্টারনেট কানেকশন চেক করে দেখুন।</translation>
 <translation id="1516692594929310090">Chrome ট্যাব গ্রিড খোলে।</translation>
-<translation id="152319127067424683">আপনার iPhone-এর ডক থেকে আরও দ্রুত Chrome অ্যাক্সেস করুন।</translation>
 <translation id="1526327845902180576">চালু থাকলে:
 <ph name="BEGIN_INDENT" />  • যেসব ব্যক্তি আপনার মতো করে Chrome ব্যবহার করেন তাদের জন্য এটি আরও ভাল করতে সাহায্য করুন।<ph name="END_INDENT" />
 
@@ -39,13 +38,17 @@
 <translation id="1554731936187952550">ক্ষতিকর ওয়েবসাইটের জন্য আপনার কাছে Chrome-এর সবচেয়ে শক্তিশালী নিরাপত্তা আছে</translation>
 <translation id="155816064895200734">ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন</translation>
 <translation id="1580570086594302477">Chrome-এ নতুন ছদ্মবেশী ট্যাব খোলে।</translation>
+<translation id="1605168141396675642">কপি করার ঝামেলা এড়ান। সরাসরি Chrome-এ লিঙ্ক লঞ্চ করুন।</translation>
 <translation id="1646463005043273333">Chrome-কে ডিফল্ট ব্রাউজার হিসেবে সেট করার জন্য Chrome সেটিং খোলে।</translation>
+<translation id="1665695109862533986">একবার ট্যাপ করেই লিঙ্ক খুলতে, আপনার ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন</translation>
+<translation id="1668930590094369898">ডিফল্ট হিসেবে Chrome ব্যবহার করুন</translation>
 <translation id="1670609221633730681">Chrome সম্পর্কিত পরামর্শ: আপনার অ্যাড্রেস বারের অবস্থান বেছে নিন</translation>
 <translation id="1683863426423719967">Chrome থেকে ট্যাবের রিমাইন্ডার পেতে, iOS সেটিংসে গিয়ে বিজ্ঞপ্তি পাওয়ার বিকল্প চালু করুন।</translation>
 <translation id="1759842336958782510">Chrome</translation>
 <translation id="1784567647421309104">Chrome-এ আপনার পাসওয়ার্ড সেভ করুন</translation>
 <translation id="1790080846677398234">Chrome-এ আপনার বুকমার্কে ইনপুট করা URL যোগ করে।</translation>
 <translation id="1799920918471566157">Chrome সংক্রান্ত পরামর্শ</translation>
+<translation id="1802420021606590788">Chrome ক্লাউডের কোনও প্রাইভেট স্পেসে পৃষ্ঠার টাইটেল ও URL প্রসেস করে</translation>
 <translation id="1830634592642484976">এই ঠিকানাটি বর্তমানে Chrome-এ সেভ করা আছে। সব Google প্রোডাক্ট জুড়ে এটি ব্যবহার করতে, আপনার Google অ্যাকাউন্টে এটি সেভ করুন, <ph name="USER_EMAIL" />।</translation>
 <translation id="1891812034154776216">Chrome ছেড়ে যাওয়ার সময়, খোলা ছদ্মবেশী ট্যাব লুকান</translation>
 <translation id="1894434821386148799">আপনি এখানে Chrome সেটিংস ও আরও অনেক কিছু দেখতে পারবেন</translation>
@@ -56,6 +59,7 @@
 <translation id="1973910962341002002">"<ph name="TEXT_OF_THE_SETTINGS_MENU_ITEM" />" সেটিংস থেকে টগল করে "Chrome" চালু করুন</translation>
 <translation id="1984705450038014246">আপনার Chrome ডেটা সিঙ্ক করুন</translation>
 <translation id="1987779152850321833">Chrome ব্যবহার করার সবচেয়ে ভাল সুবিধা পেতে নিচে সাজেস্ট করা এইসব অ্যাকশন সম্পূর্ণ করুন।</translation>
+<translation id="2049569996960148258">ডিফল্ট হিসেবে Chrome ব্যবহার করুন বিকল্প লুকান</translation>
 <translation id="2055826352861631739">iPad-এর জন্য ডিফল্ট হিসেবে Chrome ব্যবহার করুন</translation>
 <translation id="2056123005618757196">সহজ, সুরক্ষিত ও এখনও পর্যন্ত উপলভ্য সবচেয়ে দ্রুত ভার্সনের Google Chrome-এর সাহায্যে আরও কাজ করুন।</translation>
 <translation id="2120238739383482109">Chrome-এর বুকমার্ক খোলে।</translation>
@@ -64,7 +68,6 @@
 <translation id="2212318912894837281">পাসফ্রেজ লিখে এই পাসওয়ার্ড সেভ করুন এবং আপনার সব ডিভাইসে Chrome ডেটা পান</translation>
 <translation id="2213327331203157297">Chrome-এ 'লকডাউন' মোড বন্ধ করতে এটি আপনার iPhone-এ বন্ধ করুন।</translation>
 <translation id="2242467532204595597">মেসেজ, ডকুমেন্ট এবং অন্যান্য অ্যাপের লিঙ্কে ট্যাপ করার সময় Chrome ব্যবহার করুন।</translation>
-<translation id="2256384876478573507">আপনি iPhone-এ ব্রাউজ করার জন্য রেডি হলে, আরও দ্রুত Chrome খুলুন।</translation>
 <translation id="2270691132923135296">আপনি এটি শুরু করার জন্য Chrome সংক্রান্ত সহায়ক প্রাথমিক তথ্য সম্পর্কে জানুন</translation>
 <translation id="2311240109311056604">Chrome ডাইনো গেম খোলে।</translation>
 <translation id="2339201583852607431">পাসওয়ার্ড আপনার Google অ্যাকাউন্টে (<ph name="EMAIL" />) সেভ করা হবে।</translation>
@@ -73,8 +76,9 @@
 <translation id="2423077901494354337">এখন আপনার ডিভাইসেই Chrome থেকে সবচেয়ে বেশি সুবিধা লাভ করতে পারবেন।</translation>
 <translation id="2427791862912929107">Chrome-এ এমন কিছু ফিচার রয়েছে যা আপনাকে ইন্টারনেট ডেটা ম্যানেজ করতে এবং অত্যন্ত দ্রুত ওয়েবপেজ লোড করতে সাহায্য করে।
 <ph name="BEGIN_LINK" />আরও জানুন<ph name="END_LINK" /></translation>
+<translation id="2450221499140985490">মেসেজ ও ডকুমেন্ট থেকে সরাসরি Chrome-এ লিঙ্ক খুলুন।</translation>
+<translation id="2459400997522001951">দ্রুত করা যায় এমন টাস্ক সম্পূর্ণ করুন এবং Chrome থেকে সবচেয়ে বেশি সুবিধা পাওয়ার উপায় জানুন:</translation>
 <translation id="2464852008153767546">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। এর মধ্যে ইতিহাস ও অটোফিল অন্তর্ভুক্ত থাকতে পারে।}one{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। এর মধ্যে ইতিহাস ও অটোফিল অন্তর্ভুক্ত থাকতে পারে।}other{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। এর মধ্যে ইতিহাস ও অটোফিল অন্তর্ভুক্ত থাকতে পারে।}}</translation>
-<translation id="2531823184391665648">আপনি iPad-এ ব্রাউজ করার জন্য রেডি হলে, আরও দ্রুত Chrome খুলুন।</translation>
 <translation id="2561231791489583059">বিপজ্জনক সাইট থেকে নিরাপদে থাকতে এবং আপনার পাসওয়ার্ড সুরক্ষিত রাখতে আপনার ডিফল্ট ব্রাউজার হিসেবে Chrome ব্যবহার করুন</translation>
 <translation id="2574249610672786438">আপনার সমস্ত ডিভাইসে সাইন-ইন করে থাকুন, যাতে আপনি যেখান থেকেই Chrome ব্যবহার করুন না কেন, সেখানেই আপনি নিজের ট্যাবগুলি দেখতে পারেন</translation>
 <translation id="2576431527583832481">Chrome আরও ভাল হয়েছে! একটি নতুন ভার্সন উপলব্ধ আছে৷</translation>
@@ -89,7 +93,6 @@
 <translation id="288992067439702510">আপনি Google Chrome-এর <ph name="LIMIT" />টি বুকমার্কের সীমায় পৌঁছে গেছেন, তাই আপনার কিছু বুকমার্ক এখনও Google অ্যাকাউন্টে সেভ করা হয়নি।
 
 আপনি কিছু বুকমার্ক না মোছা পর্যন্ত আপনার অ্যাকাউন্টে নতুন বুকমার্ক সেভ করা যাবে না। আপনি এখন সাইন-আউট করলে, সেভ না করা বুকমার্ক মুছে যাবে।</translation>
-<translation id="2901621928549457170">আপনার iPad ব্যবহারের সময় ইনস্ট্যান্ট Chrome খুলুন</translation>
 <translation id="2922914028977213693">আপনার iPad-এ Chrome-এর সবচেয়ে বেশি সুবিধা পেতে, এখানে ট্যাপ করুন।</translation>
 <translation id="292371311537977079">Chrome সেটিংস</translation>
 <translation id="2923827943290349720">আপনি Chrome বন্ধ করলে, ছদ্মবেশী ট্যাব লক হয়ে যায়</translation>
@@ -107,10 +110,10 @@
 <translation id="3140589780564632473">Chrome-এ ভিজ্যুয়াল সার্চ করুন</translation>
 <translation id="314782365035065913">হোম স্ক্রিনের ডক থেকে আরও দ্রুত Chrome অ্যাক্সেস করুন</translation>
 <translation id="3167189358072330585">আপনার অ্যাকাউন্ট Google Chrome-এ কাজ করে না৷ সাইন-ইন করার জন্য আপনার ডোমেন অ্যাডমিনিস্ট্রেটরের সঙ্গে যোগাযোগ করুন বা কোন সাধারণ Google অ্যাকাউন্ট ব্যবহার করুন৷</translation>
-<translation id="320747600144551583">Chrome সম্পর্কিত পরামর্শ: উন্নত Safe Browsing আপনার অনেক সমস্যার সমাধান করে</translation>
 <translation id="322254490661677575">আপনার Google অ্যাকাউন্টে Chrome ডেটা ব্যবহার এবং সেভ করতে, আপনার পাসফ্রেজ লিখুন।</translation>
 <translation id="3303503998967553377">iOS-এ Chrome অ্যাকশন ব্যবহার করুন</translation>
 <translation id="3348862487678490430">Chrome-এ পড়ার তালিকার আইটেম যোগ করুন</translation>
+<translation id="3350281376951945723">ডিফল্ট হিসেবে Chrome সেট করলে আরও ঝটপট লিঙ্ক খুলবে</translation>
 <translation id="3357827134511189025">অটোফিলের জন্য Chrome ব্যবহার করে এমন যেকোনও অ্যাপে সেভ করা পাসওয়ার্ড ও পাসকী দিয়ে সাইন-ইন করুন</translation>
 <translation id="3360031466389132716">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়}one{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়}other{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়}}</translation>
 <translation id="3367797402528056312">Chrome সেট-আপ করা সম্পূর্ণ করুন</translation>
@@ -131,26 +134,29 @@
 <translation id="3827545470516145620">এই ডিভাইসে আপনি স্টান্ডার্ড নিরাপত্তামূলক সুরক্ষা পাচ্ছেন</translation>
 <translation id="384394811301901750">Google Chrome এই মুহূর্তে আপনার ক্যামেরা ব্যবহার করতে পারছে না</translation>
 <translation id="3863841106411295595">Chrome-এ আপনার পড়ার তালিকাতে ইনপুট করা URL যোগ করে।</translation>
+<translation id="3878515067127964393">কপি করার ঝামেলা থেকে মুক্তি পান। Chrome-কে আপনার ডিফল্ট iOS ব্রাউজার হিসেবে সেট করুন।</translation>
 <translation id="3901001113120561395">Chrome থেকে সবচেয়ে বেশি সুবিধা পান।</translation>
 <translation id="3913386780052199712">Chrome-এ সাইন-ইন করা হয়েছে</translation>
+<translation id="3913747277937572860">আপনার ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন এবং অটোমেটিক ওয়েব কন্টেন্ট খুলুন।</translation>
 <translation id="3984746313391923992">আপনার সংস্থা আপনাকে Chrome থেকে সাইন-আউট করে থাকতে বলছে।</translation>
 <translation id="3988789688219830639">আপনার ছবি বা ভিডিওতে Google Chrome এর অ্যাক্সেস নেই। iOS সেটিংস &gt; গোপনীয়তা &gt; ফটোগুলিতে অ্যাক্সেস সক্ষম করুন।</translation>
 <translation id="4064699917955374540">আপনার Google অ্যাকাউন্টে Chrome ডেটা ব্যবহার এবং সেভ করতে, আপনার পরিচয় যাচাই করুন।</translation>
+<translation id="4093789416346364876">আপনি যেখানেই ব্রাউজ করুন না কেন, Gemini-এর থেকে ইনসাইট পেতে Chrome-কে আপনার ডিফল্ট ব্রাউজার হিসেবে সেট করুন</translation>
 <translation id="411154422556990518">প্রাইস ট্র্যাকিং আপডেট ও Chrome সম্পর্কিত সহায়ক টিপস সম্পর্কে আপডেট থাকুন।</translation>
-<translation id="4167555379306984168">Chrome-এ নতুন কী আছে তা দেখুন</translation>
 <translation id="417201473131094001">'Chrome ক্যানারি'তে এই সুবিধা পাওয়া যাবে না</translation>
 <translation id="424864128008805179">Chrome থেকে সাইন-আউট করবেন?</translation>
+<translation id="4314240881330431451">আপনি যা দেখছেন তা নিয়ে সার্চ করতে, Chrome-এ Google Lens ব্যবহার করতে পারবেন</translation>
 <translation id="4409545895715116037">এইসব পাসকী Google Password Manager-এ ইমপোর্ট করা হয়নি, কারণ এগুলি প্রয়োজনীয় শর্তাবলী পূরণ করে না।</translation>
 <translation id="4430797724889237570">Gmail, Maps, YouTube থেকে লিঙ্ক ও Chrome-এ অন্যান্য অ্যাপ খুলুন</translation>
 <translation id="447252321002412580">Chrome-এর বৈশিষ্ট্য এবং পারফরম্যান্স আরও ভালো করতে সাহায্য করুন</translation>
 <translation id="4523886039239821078">কিছু অ্যাড-অনের কারণে Chrome ক্র্যাশ করতে পারে৷ দয়া করে আনইনস্টল করুন:</translation>
 <translation id="4568024439284012497">আপনার iPhone-এর হোম স্ক্রিন থেকে আরও দ্রুত Chrome অ্যাক্সেস করুন।</translation>
 <translation id="4574806550936185355">"Chrome বন্ধ করার সময় ছদ্মবেশী ট্যাব লক করুন" বিকল্প চালু করুন</translation>
+<translation id="457825396414281646">একবার ট্যাপ করেই লিঙ্ক খুলতে, Chrome আপনার ডিফল্ট ব্রাউজার হিসেবে সেট করুন</translation>
 <translation id="4633328489441962921">কোনও আপডেট আছে কিনা, Chrome-এ তা চেক করে দেখা যাচ্ছে না</translation>
 <translation id="4636900170638246267">এই সাইট ও Chrome-এ সাইন-ইন করুন।</translation>
 <translation id="4647910807533196601">Chrome-এ 'আমার লেটেস্ট ট্যাব' খুলুন।</translation>
 <translation id="4693084815234024320">আপনি Chrome ছদ্মবেশী মোড ব্যবহার করছেন</translation>
-<translation id="4708857722625759026">আপনার iPad-এর ডক থেকে আরও দ্রুত Chrome অ্যাক্সেস করুন।</translation>
 <translation id="4713740144985377441">আপনার ফাইল আপলোড করতে Chrome-এ ফিরে যান</translation>
 <translation id="4724297637870447613">সব জায়গায় Chrome ব্যবহার করুন</translation>
 <translation id="4738647308035481133">Google Chrome পৃষ্ঠা</translation>
@@ -164,17 +170,15 @@
 <translation id="4903674399067644695">Chrome থেকে কীভাবে সবচেয়ে বেশি সুবিধা পেতে পারেন, এই কার্ড সেই ব্যাপারে আপনাকে সাজেশন দেখায়।</translation>
 <translation id="49200511069271369">আপনার সাইন-ইন করা অ্যাকাউন্ট এবং Chrome কীভাবে ব্যবহার করা হয় তা আপনার প্রতিষ্ঠান, <ph name="DOMAIN" />, ম্যানেজ করে। আপনার অ্যাডমিনিস্ট্রেটর নির্দিষ্ট ফিচার সেট-আপ বা সীমিত করতে পারেন।</translation>
 <translation id="4925322001044117929">ডিফল্ট হিসেবে, iPad-এ Chrome ব্যবহার করুন</translation>
-<translation id="4934496192263958600">আপনার সব ডেটা সাজাতে Chrome-এ সাইন-ইন করুন</translation>
 <translation id="496747131578053942">Chrome সম্পর্কিত পরামর্শ: Google Lens ব্যবহার করে যা দেখতে পান, তা সার্চ করুন</translation>
 <translation id="498985224078955265">অন্য ডিভাইসে এই ট্যাবটি পাঠাতে, দুটি ডিভাইসের Chrome-এ সাইন-ইন করুন।</translation>
 <translation id="5030102366287574140">Chrome আপনাকে ডেটার নিরাপত্তা লঙ্ঘন, ক্ষতিকর ওয়েবসাইট ও আরও অনেক কিছু থেকে সুরক্ষিত থাকতে সাহায্য করে।</translation>
 <translation id="5109169629909011627">Chrome-এর বুকমার্ক দেখুন</translation>
 <translation id="5112925986883715005">Chrome-এর পড়ার তালিকা মুছুন</translation>
+<translation id="5116239826668864748">আপনি মেসেজ, ডকুমেন্ট এবং অন্যান্য অ্যাপে থাকা বিভিন্ন লিঙ্কে ট্যাপ যেকোনও সময় Chrome ব্যবহার করতে পারবেন</translation>
 <translation id="5119391094379141756">Chrome বেছে নিন</translation>
 <translation id="5123188916260706415">Chrome-এ ভয়েসের মাধ্যমে সার্চ করুন</translation>
 <translation id="5162467219239570114">Chrome-এর এই ভার্সন পুরনো হয়ে গেছে। যদি <ph name="BEGIN_LINK" />অ্যাপ স্টোরে<ph name="END_LINK" /> কোনও আপডেট উপলভ্য না থাকে, তাহলে এমন হতে পারে যে আপনার ডিভাইস Chrome-এর নতুন ভার্সনের সাথে আর কাজ করতে পারবে না।</translation>
-<translation id="5172049865623113551">আপনার iPhone ব্যবহারের সময় ইনস্ট্যান্ট Chrome খুলুন</translation>
-<translation id="5179095426828744632">আপনার ডক থেকেও দ্রুত Chrome অ্যাক্সেস করুন</translation>
 <translation id="5184329579814168207">Chrome এ খুলুন</translation>
 <translation id="5190139289262548459">আপনার সাইন-ইন করে থাকা অ্যাকাউন্ট এবং Chrome কীভাবে ব্যবহার করা হয় তা আপনার প্রতিষ্ঠান, <ph name="DOMAIN" />, ম্যানেজ করে।</translation>
 <translation id="5209238444239954363">Chrome-এ আপডেট চেক করা যায়নি। পরে আবার চেষ্টা করুন।</translation>
@@ -238,10 +242,10 @@
 <translation id="6484712497741564393"><ph name="EMAIL" /> হিসেবে সাইন-ইন করেছেন।
 
 আপনার ডেটা পাসফ্রেজের মাধ্যমে এনক্রিপ্ট করা হয়েছে। আপনার Google অ্যাকাউন্টে Chrome সম্পর্কিত ডেটা ব্যবহার ও সেভ করতে এটি লিখুন।</translation>
-<translation id="6511034852811155835">Chrome-এ সাইন-ইন করে রাখুন</translation>
 <translation id="6533470733797826516">Chrome অটোফিলের মাধ্যমে দ্রুত সাইন-ইন করুন</translation>
 <translation id="6536544321553662809">সহজেই শেয়ার করতে ও লিঙ্ক খুলতে আপনার ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন</translation>
 <translation id="6545449117344801102">Chrome আপনাকে দিকনির্দেশ এবং স্থানীয় তথ্য দিতে ঠিকানা শনাক্ত ও Google Maps ব্যবহার করে।</translation>
+<translation id="660537754475262202">Chrome-এ ঝটপট লিঙ্ক লঞ্চ করতে, একে আপনার ডিফল্ট ব্রাউজার হিসেবে সেট করুন।</translation>
 <translation id="6611692150236062461">অন্য অ্যাপে সেভ করা পাসওয়ার্ড সহজেই পেতে, অটোফিলের জন্য Chrome বেছে নিন।</translation>
 <translation id="6636941099779251629">আপনার সংস্থার নিয়ম অনুযায়ী, আপনাকে Chrome ব্যবহার করার জন্য সাইন-ইন করতে হবে। <ph name="BEGIN_LINK" />আরও জানুন<ph name="END_LINK" /></translation>
 <translation id="6646696210740573446">সেই সাইটের URL-এর অস্পষ্ট অংশ গোপনীয়তা সার্ভারের মাধ্যমে Google-এ পাঠায়। এই সার্ভার আপনার IP অ্যাড্রেস লুকিয়ে রাখে। যদি কোনও সাইট আপনার পাসওয়ার্ড চুরি করার চেষ্টা করে বা আপনি কোনও ক্ষতিকারক ফাইল ডাউনলোড করলে, Chrome, পৃষ্ঠার কিছু কন্টেন্ট সহ URL ও হয়ত Google-এ পাঠাতে পারে।</translation>
@@ -249,7 +253,6 @@
 <translation id="6684809838922667136">Chrome-এর ব্যবহার উন্নত করুন</translation>
 <translation id="6695698548122852044">{THRESHOLD,plural, =1{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। আপনি সাইন-ইন করে থাকাকালীন শুধু এই ডিভাইসে যে ডেটা সেভ করা হয়েছিল, তা মুছে ফেলা হবে। এর মধ্যে ইতিহাস ও পাসওয়ার্ড অন্তর্ভুক্ত থাকতে পারে।}one{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। আপনি সাইন-ইন করে থাকাকালীন শুধু এই ডিভাইসে যে ডেটা সেভ করা হয়েছিল, তা মুছে ফেলা হবে। এর মধ্যে ইতিহাস ও পাসওয়ার্ড অন্তর্ভুক্ত থাকতে পারে।}other{Chrome {THRESHOLD} মিনিট ধরে ব্যবহার না করা হলে এমনটি হয়। আপনি সাইন-ইন করে থাকাকালীন শুধু এই ডিভাইসে যে ডেটা সেভ করা হয়েছিল, তা মুছে ফেলা হবে। এর মধ্যে ইতিহাস ও পাসওয়ার্ড অন্তর্ভুক্ত থাকতে পারে।}}</translation>
 <translation id="6709398533399187136">আপনার পাসওয়ার্ড কোনও হ্যাক হওয়া ডেটাবেসে প্রকাশ করা হয়েছে। Google পাসওয়ার্ড ম্যানেজার এখনই এটি পরিবর্তন করতে সাজেস্ট করছে।</translation>
-<translation id="6718973358446066955">আপনি Chrome সেট-আপ করা প্রায় শেষ করে ফেলেছেন!</translation>
 <translation id="6820553595690137150">পাসফ্রেজ এনক্রিপশনে পেমেন্ট পদ্ধতি ও ঠিকানা অন্তর্ভুক্ত হয় না।
 
 এই সেটিং পরিবর্তন করতে, <ph name="BEGIN_LINK" />আপনার অ্যাকাউন্টে থাকা Chrome ডেটা মুছে দিন<ph name="END_LINK" />।</translation>
@@ -260,13 +263,14 @@
 আপনার Chrome ব্যবহার করার অভিজ্ঞতা উন্নত করতে ডেটা ব্যবহার করে, এমন আরও বেশি সেটিংসের জন্য <ph name="BEGIN_LINK" />Google পরিষেবা<ph name="END_LINK" /> লিঙ্কে যান।</translation>
 <translation id="6922332667202044570">Chrome-এ ব্রাউজ করা ডেটা মুছুন।</translation>
 <translation id="6924922227983877439">সাধারণত Chrome-এ লিঙ্ক খুলুন</translation>
+<translation id="6926395711547387358">ডিফল্ট হিসেবে Chrome সেট করুন</translation>
 <translation id="6975725306479268850">অটোফিলের জন্য Chrome বেছে নিন</translation>
-<translation id="7001031184470316752">আপনার ডকে Chrome সরান</translation>
 <translation id="7038674195294813388">iOS-এ ডিফল্ট অ্যাপ সেটিংস খুলুন, তারপর "ব্রাউজার অ্যাপ" বিকল্পে ট্যাপ করে Chrome বেছে নিন।</translation>
 <translation id="7056826488869329999">Chrome-এ 'নিরাপত্তা সংক্রান্ত পরীক্ষা' ফিচার খুলে রান করায়।</translation>
 <translation id="7061455974939528301">Chrome আইকন প্রেস করে ধরে রাখুন ও "হোম স্ক্রিন এডিট করুন" বিকল্পে ক্লিক করুন</translation>
 <translation id="7095110968493193530"><ph name="EMAIL" />-এর Google Password Manager-এ</translation>
 <translation id="7124339256045485976">Chrome আপ-টু-ডেট রাখুন</translation>
+<translation id="7135936755418321901">ওয়েবসাইটের সাথে আপনার লোকেশন শেয়ার করতে, Chrome-কে আপনার লোকেশন ব্যবহার করার অনুমতি দিতে সেটিংসে ট্যাপ করুন।</translation>
 <translation id="7145599899567697473">Chrome-এ সেভ ও অটোফিল করুন</translation>
 <translation id="7161390184744336561">Google Chrome-এর এই ভার্সন পুরনো হয়ে গেছে</translation>
 <translation id="7165736900384873061">Google Chrome QR স্ক্যানারের ব্যবহার শুরু করুন</translation>
@@ -277,9 +281,11 @@
 <translation id="722167379782941918">Chrome উন্নত সুরক্ষা সাজেস্ট করে</translation>
 <translation id="723787869754590019">অটোফিলের জন্য Chrome ব্যবহার করুন</translation>
 <translation id="7261678641327190792">Chrome আপনার পাসওয়ার্ড চেক করতে পারছে না</translation>
+<translation id="7272091023280308138">পরের বার URL কপি না করে সরাসরি Chrome-এ লিঙ্ক খুলুন।</translation>
 <translation id="7272930098487145294">ছবি সেভ করতে, সেটিংসে ট্যাপ করুন যাতে Chrome আপনার ফটো যোগ করতে পারে</translation>
 <translation id="7275945473750112644">আপনার অ্যাকাউন্ট <ph name="HOSTED_DOMAIN" /> ম্যানেজ করে তাই এই ডিভাইস থেকে Chrome ডেটা মুছে ফেলা হবে</translation>
 <translation id="7284245284340063465">আপনি নিজের পাসফ্রেজ ভুলে গেলে অথবা এই সেটিং পরিবর্তন করতে চাইলে, <ph name="BEGIN_LINK" />আপনার অ্যাকাউন্টে থাকা Chrome ডেটা মুছে দিন<ph name="END_LINK" />।</translation>
+<translation id="7287957555760192025">আপনি কোনও সাজেশন বেছে নিলে বা এড়িয়ে গেলে, Chrome ভবিষ্যতে আপনাকে আরও প্রাসঙ্গিক সাজেশন দেখানোর জন্য নিজেকে উপযুক্ত করে নেবে।</translation>
 <translation id="7296102444587051536">iOS-এর জন্য Chrome</translation>
 <translation id="7299681342915173313">ইমেল, ডকুমেন্ট ও অন্যান্য অ্যাপের লিঙ্কে ট্যাপ করে এখন থেকে আপনি যেকোনও সময় Chrome ব্যবহার করতে পারেন।</translation>
 <translation id="7334364820047587268">আপনার Google Password Manager-এ আগে থেকেই এইসব অ্যাকাউন্টের পাসওয়ার্ড আছে। ইমপোর্ট করার জন্য আপনি নিচের যেকোনও একটি পাসওয়ার্ড বেছে নিলে, সেটি আগে থাকা পাসওয়ার্ড পরিবর্তন করে দেবে।</translation>
@@ -292,6 +298,7 @@
 <translation id="7466693328838535498">'সার্চ উইজেট' বক্সে, 'Chrome' লিখুন</translation>
 <translation id="7477056987201678345">Chrome-এর ডেটা মোছা হচ্ছে…</translation>
 <translation id="7492574581995589075">আপনার প্রতিষ্ঠান আপনার Google অ্যাকাউন্টে Chrome ডেটা ব্যবহার ও সেভ করার সুবিধা বন্ধ করে দিয়েছে। নতুন বুকমার্ক, পাসওয়ার্ড ও আরও অনেক কিছু শুধুমাত্র এই ডিভাইসে সেভ হবে।</translation>
+<translation id="752120807649195785">লিঙ্ক কপি করার পরিবর্তে একবার ট্যাপ করেই খুলতে, Chrome-কে ডিফল্ট হিসেবে সেট করুন।</translation>
 <translation id="7540272326042438331">Chrome শেয়ার করুন</translation>
 <translation id="7575971113404272499">Chrome সংক্রান্ত পরামর্শ: ডিফল্ট হিসেবে Chrome ব্যবহার করুন</translation>
 <translation id="7581063337314642333">Chrome-এর ট্যাব গ্রিডে যান</translation>
@@ -331,13 +338,13 @@
 <translation id="8245080522851805544">Chrome বন্ধ করার পরে ব্রাউজিং ব্যক্তিগত রাখতে ডিভাইস যাচাইকরণ ব্যবহার করুন</translation>
 <translation id="8248887045858762645">Chrome সম্পর্কিত পরামর্শ</translation>
 <translation id="8265730590513812063">Chrome মেনু খুলুন</translation>
+<translation id="8276803169904409881">অন্যান্য অ্যাপ থেকে ঝটপট লিঙ্ক খুলতে ডিফল্ট ব্রাউজার হিসেবে Chrome সেট করুন।</translation>
 <translation id="8284376267694582021">চাইল্ড সেফটি ফিচার পেতে, আপনি বাচ্চার জন্য সেট-আপ করা Google অ্যাকাউন্ট ব্যবহার করতে পারেন অথবা কোনও অ্যাকাউন্ট ছাড়াই Chrome ব্যবহার করতে পারেন। <ph name="BEGIN_LINK" />আরও জানুন<ph name="END_LINK" /></translation>
 <translation id="8317674518145175158">পেমেন্ট পদ্ধতি ও ঠিকানা এনক্রিপ্ট করা হবে না। Chrome-এর ব্রাউজিং ইতিহাস সিঙ্ক হবে না।
 
 এমন কোনও ব্যক্তি যার কাছে আপনার পাসফ্রেজ রয়েছে, শুধুমাত্র তিনিই আপনার এনক্রিপটেড ডেটা পড়তে পারবেন। পাসফ্রেজ, Google-এ পাঠানো বা তার মাধ্যমে সেভ করা হয় না। আপনি নিজের পাসফ্রেজ ভুলে গেলে অথবা এই সেটিং পরিবর্তন করতে চাইলে, <ph name="BEGIN_LINK" />আপনার অ্যাকাউন্টে থাকা Chrome ডেটা মুছে দিন<ph name="END_LINK" />।</translation>
 <translation id="8370517070665726704">কপিরাইট <ph name="YEAR" /> Google LLC সব স্বত্ব সংরক্ষিত আছে।</translation>
 <translation id="8371138994040262994">Chrome-এ সেটিংস খোলে।</translation>
-<translation id="8375378038757507658">মেসেজে বা অন্যান্য অ্যাপে থাকা লিঙ্ক ট্যাপ করে, যেকোনও সময় সহজে Chrome ব্যবহার করুন।</translation>
 <translation id="8387459386171870978">Chrome ব্যবহার করা চালিয়ে যান</translation>
 <translation id="8392023217086447677">Chrome ছদ্মবেশী মোডে খোলা আছে</translation>
 <translation id="840168496893712993">কিছু অ্যাড-অনের কারণে Chrome ক্র্যাশ করতে পারে৷ দয়া করে সেগুলিকে আনইনস্টল করার চেষ্টা করুন৷</translation>
@@ -352,10 +359,12 @@
 <translation id="8544583291890527417">আপনার জন্য Chrome কোনও গোপনীয়তা বা নিরাপত্তা সংক্রান্ত সমস্যা শনাক্ত করলে সতর্কতার বিজ্ঞপ্তি।</translation>
 <translation id="855027533751209304">Chrome সম্পর্কিত পরামর্শ: আপনি যা দেখছেন তাই সার্চ করুন</translation>
 <translation id="8558480467877843976">এখন থেকে আপনি চাইলে মেসেজ, ডকুমেন্ট এবং অন্যান্য অ্যাপে থাকা লিঙ্ক ব্রাউজ বা ট্যাপ করে তা যেকোনও সময় Chrome খুলতে পারেন।</translation>
+<translation id="8589791109349384456">সাজেশন বন্ধ করে দিলে, অন্যান্য ফিচারের জন্য Chrome-এর পৃষ্ঠার টাইটেল ও URL প্রসেস করার সুবিধা বন্ধ হয়ে যায় না। আপনি <ph name="BEGIN_LINK" />সিঙ্ক সেটিংস<ph name="END_LINK" /> থেকে এই ডেটার অ্যাক্সেস ম্যানেজ করতে পারবেন।</translation>
 <translation id="8603022514504485810">Google Password Manager সব পাসওয়ার্ড চেক করতে পারেনি। আগামীকাল আবার চেষ্টা করুন বা <ph name="BEGIN_LINK" />আপনার Google অ্যাকাউন্টের পাসওয়ার্ড চেক করুন।<ph name="END_LINK" /></translation>
 <translation id="8610372330814566250">Chrome-এ আপনার Safari পাসওয়ার্ড, ইতিহাস, বুকমার্ক ও ক্রেডিট কার্ড ব্যবহার করুন</translation>
 <translation id="8630122478628016441">“Chrome বন্ধ করার সময় 'ছদ্মবেশী' ট্যাব লক করুন” বিকল্প চালু করুন।</translation>
 <translation id="8673726683583791503">Google Lens দিয়ে কেনাকাটা করুন</translation>
+<translation id="869525545193934083">Chrome-কে কীভাবে ডিফল্ট ব্রাউজার হিসেবে সেট করবেন সেই সম্পর্কিত ফুল স্ক্রিন ভিডিও: iOS-এ Chrome সেটিংস খুলুন, "ডিফল্ট ব্রাউজার অ্যাপ" বিকল্পে ট্যাপ করুন এবং Chrome বেছে নিন।</translation>
 <translation id="8765470054473112089">আপনি যখন অ্যাড্রেস বার বা সার্চ বক্সে টাইপ করেন, তখন আরও ভালো পরামর্শ পেতে Chrome আপনি যা টাইপ করেন তা আপনার ডিফল্ট সার্চ ইঞ্জিনে পাঠায়। এটি ছদ্মবেশী মোডে বন্ধ আছে।</translation>
 <translation id="8772179140489533211">Chrome-এ সাইন-ইন করার প্রম্পট দেখাবে।</translation>
 <translation id="8788269841521769222">আপনার এই পাসওয়ার্ড মনে রাখার দরকার নেই। <ph name="EMAIL" />-এর Google পাসওয়ার্ড ম্যানেজারে এটি সেভ করা হবে</translation>
@@ -369,6 +378,7 @@
 <translation id="8865415417596392024">আপনার অ্যাকাউন্টের Chrome ডেটা</translation>
 <translation id="8874688701962049679">Chrome থেকে সবচেয়ে বেশি সুবিধা পাওয়া সংক্রান্ত পরামর্শ।</translation>
 <translation id="8897749957032330183">পাসওয়ার্ড এই ডিভাইসের Google Password Manager বিকল্পে সেভ করা হয়।</translation>
+<translation id="898288749595466683">URL কপি করার ঝামেলা এড়ান। সরাসরি পেজ লোড করতে Chrome-কে আপনার ডিফল্ট ব্রাউজার হিসেবে সেট করুন।</translation>
 <translation id="9004772704776174843">Chrome থেকে সাইন-আউট হয়ে গেছেন</translation>
 <translation id="9068336935206019333">Chrome ছদ্মবেশী ট্যাবে খুলুন</translation>
 <translation id="9082304295862405388">Chrome-এ আপনি আগেই যে অনুমতি দিয়ে রেখেছেন সেটির ভিত্তিতে Gemini আপনার সুনির্দিষ্ট লোকেশন ব্যবহার করতে পারে</translation>

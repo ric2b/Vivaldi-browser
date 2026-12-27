@@ -34,6 +34,7 @@ import org.chromium.chrome.browser.ui.extensions.ExtensionAction;
 import org.chromium.chrome.browser.ui.extensions.ExtensionAction.HoverCardState;
 import org.chromium.chrome.browser.ui.extensions.ExtensionActionContextMenuBridge;
 import org.chromium.chrome.browser.ui.extensions.ExtensionActionPopupContents;
+import org.chromium.chrome.browser.ui.extensions.ExtensionActionsBridge;
 import org.chromium.chrome.browser.ui.extensions.ExtensionsToolbarBridge;
 import org.chromium.chrome.browser.ui.toolbar.InvocationSource;
 import org.chromium.components.embedder_support.contextmenu.ContextMenuPopulatorFactory;
@@ -50,8 +51,10 @@ import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.ui.widget.AnchoredPopupWindow;
 import org.chromium.ui.widget.RectProvider;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 @NullMarked
@@ -68,10 +71,15 @@ class ExtensionActionListMediator implements Destroyable {
         public static final class PopupPending extends ActionState {
             private final String mActionId;
             private final ExtensionActionPopupContents mContents;
+            private final boolean mInspectWithDevTools;
 
-            public PopupPending(String actionId, ExtensionActionPopupContents contents) {
+            public PopupPending(
+                    String actionId,
+                    ExtensionActionPopupContents contents,
+                    boolean inspectWithDevTools) {
                 mActionId = actionId;
                 mContents = contents;
+                mInspectWithDevTools = inspectWithDevTools;
             }
 
             public String getActionId() {
@@ -80,6 +88,10 @@ class ExtensionActionListMediator implements Destroyable {
 
             public ExtensionActionPopupContents getContents() {
                 return mContents;
+            }
+
+            public boolean isInspectWithDevTools() {
+                return mInspectWithDevTools;
             }
         }
 
@@ -258,6 +270,10 @@ class ExtensionActionListMediator implements Destroyable {
 
         Tab currentTab = mCurrentTabSupplier.get();
         WebContents webContents = currentTab != null ? currentTab.getWebContents() : null;
+
+        // Vivaldi VAB-13631
+        pinnedActionIds =
+                retainActionsAllowedInPrivateTabs(currentTab, allActionIdsSet, pinnedActionIds);
 
         @Nullable String currentPopupActionId = null;
         if (mActionState instanceof ActionState.PopupActive activeState) {
@@ -673,14 +689,15 @@ class ExtensionActionListMediator implements Destroyable {
         }
     }
 
-    private void requestShowPopup(String actionId, long nativeHostPtr) {
+    private void requestShowPopup(
+            String actionId,
+            ExtensionActionPopupContents popupContents,
+            boolean inspectWithDevTools) {
         closeHoverCard();
         closePopup();
         closeContextMenu();
 
-        mActionState =
-                new ActionState.PopupPending(
-                        actionId, ExtensionActionPopupContents.create(nativeHostPtr));
+        mActionState = new ActionState.PopupPending(actionId, popupContents, inspectWithDevTools);
 
         requestActionVisibility(actionId, () -> showPopupOnAnchor());
     }
@@ -693,6 +710,7 @@ class ExtensionActionListMediator implements Destroyable {
         ActionState.PopupPending state = (ActionState.PopupPending) mActionState;
         String actionId = state.getActionId();
         ExtensionActionPopupContents contents = state.getContents();
+        boolean inspectWithDevTools = state.isInspectWithDevTools();
 
         ListMenuButton buttonView =
                 (ListMenuButton) mRecyclerViewDelegate.getButtonViewForId(actionId);
@@ -725,10 +743,24 @@ class ExtensionActionListMediator implements Destroyable {
                         contents,
                         mContextMenuPopulatorFactory,
                         mSelectionDropdownMenuDelegate,
-                        mTabModelSelector);
+                        mTabModelSelector,
+                        inspectWithDevTools);
         popup.loadInitialPage();
         popup.addOnDismissListener(this::closePopup);
         mActionState = new ActionState.PopupActive(popup, actionId);
+    }
+
+    // Vivaldi VAB-13580
+    boolean isPopupShowing() {
+        return mActionState instanceof ActionState.PopupActive;
+    }
+
+    // Vivaldi VAB-13872
+    void closePopupFor(String actionId) {
+        if (mActionState instanceof ActionState.PopupActive active
+                && active.getActionId().equals(actionId)) {
+            closePopup();
+        }
     }
 
     private void closePopup() {
@@ -889,8 +921,11 @@ class ExtensionActionListMediator implements Destroyable {
 
     private class ToolbarDelegate implements ExtensionsToolbarBridge.ActionListDelegate {
         @Override
-        public void triggerPopup(String actionId, long nativeHostPtr) {
-            requestShowPopup(actionId, nativeHostPtr);
+        public void triggerPopup(
+                String actionId,
+                ExtensionActionPopupContents popupContents,
+                boolean inspectWithDevTools) {
+            requestShowPopup(actionId, popupContents, inspectWithDevTools);
         }
 
         @Override
@@ -912,5 +947,25 @@ class ExtensionActionListMediator implements Destroyable {
         public boolean hasActivePopup() {
             return mActionState instanceof ActionState.PopupActive;
         }
+    }
+
+    // Vivaldi VAB-13631: this also removes them from allActionIds.
+    private String[] retainActionsAllowedInPrivateTabs(
+            @Nullable Tab currentTab, Set<String> allActionIds, String[] pinnedActionIds) {
+        if (currentTab == null || !currentTab.isIncognito()) {
+            return pinnedActionIds;
+        }
+        Set<String> allowedInPrivate =
+                new HashSet<>(
+                        Arrays.asList(
+                                ExtensionActionsBridge.getExtensionIdsAllowedInPrivateTabs(mProfile)));
+        allActionIds.retainAll(allowedInPrivate);
+        List<String> allowed = new ArrayList<>();
+        for (String actionId : pinnedActionIds) {
+            if (allowedInPrivate.contains(actionId)) {
+                allowed.add(actionId);
+            }
+        }
+        return allowed.toArray(new String[0]);
     }
 }

@@ -956,6 +956,129 @@ TEST(Centipede, UndetectedCrashingInput) {
   EXPECT_EQ(suspect_only_mock.num_inputs_triaged(), 1);
 }
 
+// Mock callback that fails on a specific attempt of an input during triage.
+class FlakyCrashingInputMock : public CentipedeCallbacks {
+ public:
+  FlakyCrashingInputMock(const Environment& env, size_t crashing_input_idx,
+                         size_t fail_on_triage_attempt)
+      : CentipedeCallbacks{env, internal_stop_condition_},
+        crashing_input_idx_(crashing_input_idx),
+        fail_on_triage_attempt_(fail_on_triage_attempt) {}
+
+  bool Execute(std::string_view binary, absl::Span<const ByteSpan> inputs,
+               BatchResult& batch_result) override {
+    batch_result.ClearAndResize(inputs.size());
+    if (first_pass_) {
+      for (const auto& input : inputs) {
+        if (input[0] == crashing_input_idx_) {
+          first_pass_ = false;
+          crashing_input_ = {input.begin(), input.end()};
+          batch_result.num_outputs_read() =
+              crashing_input_idx_ % env_.batch_size;
+          batch_result.exit_code() = 1;
+          return false;
+        }
+      }
+      return true;
+    }
+    // In triage
+    for (const auto& input : inputs) {
+      if (input == AsByteSpan(crashing_input_)) {
+        ++triage_attempts_;
+        if (triage_attempts_ == fail_on_triage_attempt_) {
+          batch_result.exit_code() = 1;
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  std::vector<Mutant> Mutate(absl::Span<const MutationInputRef> inputs,
+                             size_t num_mutants) override {
+    std::vector<Mutant> mutants;
+    mutants.reserve(num_mutants);
+    for (size_t i = 0; i < num_mutants; ++i) {
+      mutants.push_back({/*data=*/{static_cast<uint8_t>(curr_input_idx_++)},
+                         Mutant::kOriginNone});
+    }
+    return mutants;
+  }
+
+  ByteArray crashing_input() const { return crashing_input_; }
+  size_t triage_attempts() const { return triage_attempts_; }
+
+ private:
+  const size_t crashing_input_idx_;
+  const size_t fail_on_triage_attempt_;
+  size_t curr_input_idx_ = 0;
+  size_t triage_attempts_ = 0;
+  ByteArray crashing_input_ = {};
+  bool first_pass_ = true;
+  StopCondition internal_stop_condition_;
+};
+
+TEST(Centipede, ReportCrashRetriesWithReplayCrashAttempts) {
+  constexpr size_t kNumBatches = 5;
+  constexpr size_t kBatchSize = 10;
+  constexpr size_t kCrashingInputIdx = 15;
+
+  TempDir temp_dir{test_info_->name()};
+  Environment env;
+  env.workdir = temp_dir.path();
+  env.num_runs = kBatchSize * kNumBatches;
+  env.batch_size = kBatchSize;
+  env.require_pc_table = false;
+  env.exit_on_crash = true;
+  env.batch_triage_suspect_only = true;
+  env.replay_crash_attempts = 3;
+
+  FlakyCrashingInputMock mock(env, kCrashingInputIdx,
+                              /*fail_on_triage_attempt=*/2);
+  NonOwningCallbacksFactory factory(mock);
+  CentipedeMain(env, factory);
+
+  EXPECT_EQ(mock.triage_attempts(), 2);
+  const auto crashing_input_hash = Hash(mock.crashing_input());
+  const auto crasher_path =
+      std::filesystem::path{WorkDir{env}.CrashReproducerDirPaths().MyShard()} /
+      crashing_input_hash;
+  EXPECT_TRUE(std::filesystem::exists(crasher_path)) << crasher_path;
+}
+
+TEST(Centipede, SingleInputNonPersistentSkipsTriageReplay) {
+  TempDir temp_dir{test_info_->name()};
+  Environment env;
+  env.workdir = temp_dir.path();
+  env.num_runs = 5;
+  env.batch_size = 1;
+  env.persistent_mode = false;
+  env.require_pc_table = false;
+  env.exit_on_crash = true;
+
+  // Fail on first pass for input 2, and never fail in triage
+  // (`fail_on_triage_attempt = 99`).
+  FlakyCrashingInputMock mock(env, /*crashing_input_idx=*/2,
+                              /*fail_on_triage_attempt=*/99);
+  NonOwningCallbacksFactory factory(mock);
+  CentipedeMain(env, factory);
+
+  // Triage re-execution must be skipped (`triage_attempts() == 0`) and the
+  // reproducer + metadata files must still be written.
+  EXPECT_EQ(mock.triage_attempts(), 0);
+  const auto crashing_input_hash = Hash(mock.crashing_input());
+  const auto crasher_path =
+      std::filesystem::path{WorkDir{env}.CrashReproducerDirPaths().MyShard()} /
+      crashing_input_hash;
+  EXPECT_TRUE(std::filesystem::exists(crasher_path)) << crasher_path;
+  const auto metadata_dir =
+      std::filesystem::path{WorkDir{env}.CrashMetadataDirPaths().MyShard()};
+  EXPECT_TRUE(
+      std::filesystem::exists(metadata_dir / (crashing_input_hash + ".desc")));
+  EXPECT_TRUE(
+      std::filesystem::exists(metadata_dir / (crashing_input_hash + ".sig")));
+}
+
 TEST_F(CentipedeWithTemporaryLocalDir, GetsSeedInputs) {
   Environment env;
   env.binary =
@@ -963,14 +1086,8 @@ TEST_F(CentipedeWithTemporaryLocalDir, GetsSeedInputs) {
   CentipedeDefaultCallbacks callbacks(env, stop_condition);
 
   std::vector<ByteArray> seeds;
-  EXPECT_EQ(callbacks.GetSeeds(10, seeds), 10);
-  EXPECT_THAT(seeds, testing::ContainerEq(std::vector<ByteArray>{
-                         {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}}));
-  EXPECT_EQ(callbacks.GetSeeds(5, seeds), 10);
-  EXPECT_THAT(seeds, testing::ContainerEq(
-                         std::vector<ByteArray>{{0}, {1}, {2}, {3}, {4}}));
-  EXPECT_EQ(callbacks.GetSeeds(100, seeds), 10);
-  EXPECT_THAT(seeds, testing::ContainerEq(std::vector<ByteArray>{
+  callbacks.GetSeeds(10, seeds);
+  EXPECT_THAT(seeds, IsSupersetOf(std::vector<ByteArray>{
                          {0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}}));
 }
 
@@ -1277,12 +1394,13 @@ TEST_F(CentipedeWithTemporaryLocalDir, UsesProvidedCustomMutator) {
       "centipede/testing/fuzz_target_with_custom_mutator");
   CentipedeDefaultCallbacks callbacks(env, stop_condition);
 
-  const std::vector<ByteArray> inputs = {{1}, {2}, {3}, {4}, {5}, {6}};
-  const std::vector<Mutant> mutants = callbacks.Mutate(
-      GetMutationInputRefsFromDataInputs(inputs), inputs.size());
+  const std::vector<ByteArray> inputs = {{99}};
+  const std::vector<Mutant> mutants =
+      callbacks.Mutate(GetMutationInputRefsFromDataInputs(inputs), 5);
 
-  // The custom mutator just returns the original inputs as mutants.
-  EXPECT_EQ(inputs, GetDataFromMutants(mutants));
+  // The custom mutator just duplicates the original inputs as mutants.
+  EXPECT_EQ(GetDataFromMutants(mutants),
+            (std::vector<ByteArray>{{99}, {99}, {99}, {99}, {99}}));
 }
 
 TEST_F(CentipedeWithTemporaryLocalDir, FailsOnMisbehavingCustomMutator) {
@@ -1299,8 +1417,9 @@ TEST_F(CentipedeWithTemporaryLocalDir, FailsOnMisbehavingCustomMutator) {
   EXPECT_THAT(callbacks.Mutate(GetMutationInputRefsFromDataInputs(inputs),
                                inputs.size()),
               IsEmpty());
-  EXPECT_TRUE(stop_condition.EarlyStopRequested());
-  EXPECT_EQ(stop_condition.ExitCode(), EXIT_FAILURE);
+  StopCondition::StopRequest stop_request;
+  EXPECT_TRUE(stop_condition.StopRequested(&stop_request));
+  EXPECT_EQ(stop_request.exit_code, EXIT_FAILURE);
 }
 
 TEST_F(CentipedeWithTemporaryLocalDir,
@@ -1389,6 +1508,27 @@ TEST_F(CentipedeWithTemporaryLocalDir, ToleratesAsyncFailureInMutation) {
       AllOf(HasSubstr("Test binary failed to mutate inputs - cleaning up and "
                       "trying again."),
             HasSubstr("Mutate() succeeded")));
+}
+
+TEST_F(CentipedeWithTemporaryLocalDir, CentipedeMainWritesStopReason) {
+  TempCorpusDir tmp_dir{test_info_->name()};
+  Environment env;
+  env.workdir = tmp_dir.path() / "workdir";
+  env.binary =
+      absl::StrCat(GetDataDependencyFilepath(
+                       "centipede/testing/fuzz_target_with_custom_mutator")
+                       .c_str(),
+                   " --simulate_failure");
+  env.stop_reason_file = tmp_dir.path() / "stop_reason";
+  env.populate_binary_info = false;
+  fuzztest::internal::DefaultCallbacksFactory<
+      fuzztest::internal::CentipedeDefaultCallbacks>
+      callbacks;
+  const int ret = CentipedeMain(env, callbacks);
+  EXPECT_EQ(ret, EXIT_FAILURE);
+  std::string stop_reason_file_content;
+  ReadFromLocalFile(env.stop_reason_file, stop_reason_file_content);
+  EXPECT_THAT(stop_reason_file_content, HasSubstr("failed to mutate"));
 }
 
 TEST_F(CentipedeWithTemporaryLocalDir, EngineWorksInWorkerMode) {

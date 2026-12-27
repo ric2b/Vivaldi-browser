@@ -15,7 +15,6 @@ import android.content.res.Resources;
 import android.util.Pair;
 
 import androidx.test.core.app.ActivityScenario;
-import androidx.test.filters.MediumTest;
 
 import org.junit.After;
 import org.junit.Before;
@@ -25,9 +24,9 @@ import org.mockito.Mockito;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
+import org.chromium.base.BaseSwitches;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Features.DisableFeatures;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.chrome.browser.ChromeRobolectricTestRunner;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -54,13 +53,10 @@ import java.util.NoSuchElementException;
  * ChromeTabbedActivity}.
  */
 @RunWith(ChromeRobolectricTestRunner.class)
-@EnableFeatures(
-        ChromeFeatureList.ADAPTIVE_BUTTON_IN_TOP_TOOLBAR_CUSTOMIZATION_V2
-                + ":min_version_adaptive/0")
 @DisableFeatures(ChromeFeatureList.ANDROID_BOTTOM_BAR)
 @CommandLineFlags.Add({
     ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE,
-    ChromeSwitches.DISABLE_NATIVE_INITIALIZATION
+    BaseSwitches.DISABLE_NATIVE_INITIALIZATION
 })
 public class OptionalNewTabButtonControllerActivityTest {
 
@@ -122,7 +118,6 @@ public class OptionalNewTabButtonControllerActivityTest {
     }
 
     @Test
-    @MediumTest
     @Config(qualifiers = "w390dp-h820dp-land")
     public void testAlwaysShownOnPhone() {
         mActivityScenario.onActivity(
@@ -136,7 +131,6 @@ public class OptionalNewTabButtonControllerActivityTest {
     }
 
     @Test
-    @MediumTest
     @Config(qualifiers = "w600dp-h820dp")
     public void testNeverShownOnTablet() {
         mActivityScenario.onActivity(
@@ -151,7 +145,6 @@ public class OptionalNewTabButtonControllerActivityTest {
     }
 
     @Test
-    @MediumTest
     @Config(qualifiers = "w400dp-h600dp")
     public void testNightMode() {
         mActivityScenario.onActivity(
@@ -167,7 +160,6 @@ public class OptionalNewTabButtonControllerActivityTest {
     }
 
     @Test
-    @MediumTest
     @Config(qualifiers = "w400dp-h600dp")
     public void testNtp() {
         mActivityScenario.onActivity(

@@ -143,7 +143,8 @@ InstallServiceWorkItemImpl::InstallServiceWorkItemImpl(
     const base::CommandLine& com_service_cmd_line_args,
     const std::wstring& registry_path,
     const std::vector<GUID>& clsids,
-    const std::vector<GUID>& iids)
+    const std::vector<GUID>& iids,
+    base::span<const GUID> previous_iids)
     : com_registration_work_items_(WorkItem::CreateWorkItemList()),
       service_name_(service_name),
       display_name_(display_name),

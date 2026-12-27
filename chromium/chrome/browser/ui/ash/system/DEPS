@@ -28,7 +28,7 @@ include_rules = [
   "+chrome/browser/ui/ash/login",
   "+chrome/browser/ui/ash/system_web_apps/system_web_app_ui_utils.h",
   "+chrome/browser/ui/ash/system_web_apps/system_web_app_utils.h",
-  "+chrome/browser/ui/browser.h",
+  "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
   "+chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h",
   "+chrome/browser/ui/chrome_pages.h",
   "+chrome/browser/ui/managed_ui.h",
@@ -42,8 +42,6 @@ include_rules = [
   "+chrome/browser/ui/webui/ash/multidevice_setup",
   "+chrome/browser/ui/webui/ash/set_time",
   "+chrome/browser/upgrade_detector",
-  "+chrome/common",
-  "+chrome/test",
 ]
 
 specific_include_rules = {

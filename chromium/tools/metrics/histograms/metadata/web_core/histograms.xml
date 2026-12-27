@@ -63,7 +63,7 @@ chromium-metrics-reviews@google.com.
 </variants>
 
 <histogram name="WebCore.DistillabilityUs" units="microseconds"
-    expires_after="2026-12-06">
+    expires_after="2027-02-07">
   <owner>wychen@chromium.org</owner>
   <owner>gilmanmh@google.com</owner>
   <summary>
@@ -80,7 +80,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebCore.Document.execCommand" enum="MappedEditingCommands"
-    expires_after="2027-01-17">
+    expires_after="2027-03-21">
   <owner>kojii@chromium.org</owner>
   <owner>tkent@chromium.org</owner>
   <summary>
@@ -116,30 +116,6 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records how long one find-in-page task took from invocation start to end.
     Emitted when a find-in-page task finished running.
-  </summary>
-</histogram>
-
-<histogram name="WebCore.Framebust.ClickThroughPosition"
-    enum="ListItemPosition" expires_after="M110">
-  <owner>csharrison@chromium.org</owner>
-  <owner>japhet@chromium.org</owner>
-  <summary>
-    The position of the URL in the framebust UI list (desktop only) when it is
-    clicked. Note that this UI surface is shared with the tab-under
-    intervention, so elements in the list could come from either features. This
-    metric will only be logged when a URL from the framebust (3p redirect)
-    intervention is clicked.
-  </summary>
-</histogram>
-
-<histogram name="WebCore.Framebust.InterventionOutcome"
-    enum="FramebustInterventionOutcome" expires_after="M110">
-  <owner>csharrison@chromium.org</owner>
-  <owner>japhet@chromium.org</owner>
-  <summary>
-    The (android only) outcome of a particular framebust infobar. Recorded when
-    the user either closes the infobar or declines the intervention by clicking
-    the link.
   </summary>
 </histogram>
 

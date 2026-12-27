@@ -12,18 +12,16 @@
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "chrome/browser/platform_util.h"
-#include "chrome/browser/ui/browser.h"
-#include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/bubble_anchor_util.h"
 #include "chrome/browser/ui/global_error/global_error.h"
 #include "chrome/browser/ui/global_error/global_error_service.h"
 #include "chrome/browser/ui/global_error/global_error_service_factory.h"
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/browser/ui/views/elevation_icon_setter.h"
-#include "chrome/browser/ui/views/frame/app_menu_button.h"
-#include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/interaction/browser_elements_views.h"
 #include "chrome/browser/ui/views/toolbar/app_menu_control.h"
-#include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "ui/base/buildflags.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
@@ -43,7 +41,7 @@
 
 // static
 GlobalErrorBubbleViewBase* GlobalErrorBubbleViewBase::ShowStandardBubbleView(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     const base::WeakPtr<GlobalErrorWithStandardBubble>& error) {
   if (vivaldi::IsVivaldiRunning()) {
     VivaldiBrowserWindow* browserwindow =
@@ -67,11 +65,13 @@ GlobalErrorBubbleViewBase* GlobalErrorBubbleViewBase::ShowStandardBubbleView(
     return bubble_view;
   }
 
-  auto* control = BrowserView::GetBrowserViewForBrowser(browser)
-                      ->toolbar_button_provider()
-                      ->GetAppMenuControl();
+  auto* browser_elements = BrowserElementsViews::From(browser);
+  views::View* anchor_view =
+      browser_elements
+          ? browser_elements->GetView(kToolbarAppMenuButtonElementId)
+          : nullptr;
   views::BubbleAnchor anchor =
-      control ? control->GetAnchor() : views::BubbleAnchor();
+      anchor_view ? views::BubbleAnchor(anchor_view) : views::BubbleAnchor();
   GlobalErrorBubbleView* bubble_view = new GlobalErrorBubbleView(
       anchor, views::BubbleBorder::TOP_RIGHT, browser, error);
   views::BubbleDialogDelegateView::CreateBubble(bubble_view);
@@ -84,7 +84,7 @@ GlobalErrorBubbleViewBase* GlobalErrorBubbleViewBase::ShowStandardBubbleView(
 GlobalErrorBubbleView::GlobalErrorBubbleView(
     views::BubbleAnchor anchor,
     views::BubbleBorder::Arrow arrow,
-    Browser* browser,
+    BrowserWindowInterface* browser,
     const base::WeakPtr<GlobalErrorWithStandardBubble>& error)
     : BubbleDialogDelegateView(anchor,
                                arrow,
@@ -98,7 +98,7 @@ GlobalErrorBubbleView::GlobalErrorBubbleView(
   WidgetDelegate::SetShowCloseButton(error_->ShouldShowCloseButton());
   WidgetDelegate::RegisterWindowClosingCallback(base::BindOnce(
       [](base::WeakPtr<GlobalErrorWithStandardBubble> error,
-         base::WeakPtr<Browser> browser) {
+         base::WeakPtr<BrowserWindowInterface> browser) {
         if (error) {
           // The browser may have been destroyed by the time the bubble closes,
           // so `browser` can be null. Call `BubbleViewDidClose` regardless
@@ -108,7 +108,7 @@ GlobalErrorBubbleView::GlobalErrorBubbleView(
           error->BubbleViewDidClose(browser.get());
         }
       },
-      error_, browser->AsWeakPtr()));
+      error_, browser->GetWeakPtr()));
 
   SetDefaultButton(static_cast<int>(ui::mojom::DialogButton::kOk));
   SetButtons(!error_->GetBubbleViewCancelButtonLabel().empty()
@@ -125,31 +125,31 @@ GlobalErrorBubbleView::GlobalErrorBubbleView(
   // destruction.
   SetAcceptCallback(base::BindOnce(
       [](base::WeakPtr<GlobalErrorWithStandardBubble> error,
-         base::WeakPtr<Browser> browser) {
+         base::WeakPtr<BrowserWindowInterface> browser) {
         if (error && browser) {
           error->BubbleViewAcceptButtonPressed(browser.get());
         }
       },
-      error, browser->AsWeakPtr()));
+      error, browser->GetWeakPtr()));
   SetCancelCallback(base::BindOnce(
       [](base::WeakPtr<GlobalErrorWithStandardBubble> error,
-         base::WeakPtr<Browser> browser) {
+         base::WeakPtr<BrowserWindowInterface> browser) {
         if (error && browser) {
           error->BubbleViewCancelButtonPressed(browser.get());
         }
       },
-      error, browser->AsWeakPtr()));
+      error, browser->GetWeakPtr()));
 
   if (!error_->GetBubbleViewDetailsButtonLabel().empty()) {
     SetExtraView(std::make_unique<views::MdTextButton>(
         base::BindRepeating(
             [](base::WeakPtr<GlobalErrorWithStandardBubble> error,
-               base::WeakPtr<Browser> browser) {
+               base::WeakPtr<BrowserWindowInterface> browser) {
               if (error && browser) {
                 error->BubbleViewDetailsButtonPressed(browser.get());
               }
             },
-            error_, browser->AsWeakPtr()),
+            error_, browser->GetWeakPtr()),
         error_->GetBubbleViewDetailsButtonLabel()));
   }
 }

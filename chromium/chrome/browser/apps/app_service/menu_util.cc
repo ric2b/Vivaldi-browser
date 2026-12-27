@@ -27,6 +27,7 @@
 #include "third_party/blink/public/common/features.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/color/color_id.h"
 #include "ui/gfx/image/image_skia.h"
 
@@ -225,7 +226,7 @@ MenuItems CreateBrowserMenuItems(const Profile* profile) {
   MenuItems menu_items;
 
   // "Normal" windows are not allowed when incognito is enforced.
-  if (IncognitoModePrefs::GetAvailability(profile->GetPrefs()) !=
+  if (IncognitoModePrefs::GetAvailability(profile) !=
       policy::IncognitoModeAvailability::kForced) {
     AddCommandItem(ash::APP_CONTEXT_MENU_NEW_WINDOW, IDS_APP_LIST_NEW_WINDOW,
                    menu_items);
@@ -233,7 +234,7 @@ MenuItems CreateBrowserMenuItems(const Profile* profile) {
 
   // Incognito windows are not allowed when incognito is disabled.
   if (!profile->IsOffTheRecord() &&
-      IncognitoModePrefs::GetAvailability(profile->GetPrefs()) !=
+      IncognitoModePrefs::GetAvailability(profile) !=
           policy::IncognitoModeAvailability::kDisabled) {
     AddCommandItem(ash::APP_CONTEXT_MENU_NEW_INCOGNITO_WINDOW,
                    IDS_APP_LIST_NEW_INCOGNITO_WINDOW, menu_items);

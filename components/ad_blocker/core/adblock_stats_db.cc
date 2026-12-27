@@ -6,7 +6,7 @@
 #include "base/logging.h"
 #include "base/strings/to_string.h"
 #include "base/time/time.h"
-#include "components/ad_blocker/public/core/adblock_stats_data.h"
+#include "components/ad_blocker/core/adblock_stats_data_impl.h"
 #include "sql/database.h"
 #include "sql/recovery.h"
 #include "sql/statement.h"
@@ -16,8 +16,6 @@ namespace adblock_filter {
 
 namespace {
 
-// Table names use a macro instead of a const, so they can be used inline in
-// other SQL statements below.
 static constexpr base::cstring_view kAdBlockStatsTableName = "adblock_stats";
 
 // AdBlock Stats Metadata keys
@@ -45,18 +43,39 @@ bool CreateSchema(sql::Database* db) {
     LOG(ERROR) << "Failed to create schema for " << kAdBlockStatsTableName;
     return false;
   }
+
+  static constexpr base::cstring_view kSqlDeleteOldIndexHostOnStatsTable =
+      "DROP INDEX IF EXISTS adblock_stats_host_index";
+  if (!db->Execute(kSqlDeleteOldIndexHostOnStatsTable)) {
+    LOG(ERROR) << "Failed to drop old index for " << kAdBlockStatsTableName;
+  }
+
+  static constexpr base::cstring_view kSqlDeleteOldIndexOriginOnStatsTable =
+      "DROP INDEX IF EXISTS adblock_stats_origin_index";
+  if (!db->Execute(kSqlDeleteOldIndexOriginOnStatsTable)) {
+    LOG(ERROR) << "Failed to drop old index for " << kAdBlockStatsTableName;
+  }
+
   static constexpr base::cstring_view kSqlCreateIndexHostOnStatsTable =
-      "CREATE INDEX IF NOT EXISTS adblock_stats"
-      "_host_index on adblock_stats (host_name)";
+      "CREATE INDEX IF NOT EXISTS adblock_stats_host_type_time_index ON "
+      "adblock_stats (host_name, type, time ASC)";
   if (!db->Execute(kSqlCreateIndexHostOnStatsTable)) {
     LOG(ERROR) << "Failed to create index for " << kAdBlockStatsTableName;
     return false;
   }
 
   static constexpr base::cstring_view kSqlCreateIndexOriginOnStatsTable =
-      "CREATE INDEX IF NOT EXISTS adblock_stats"
-      "_origin_index on adblock_stats (origin_host)";
+      "CREATE INDEX IF NOT EXISTS adblock_stats_origin_type_time_index ON "
+      "adblock_stats (origin_host, type, time ASC)";
   if (!db->Execute(kSqlCreateIndexOriginOnStatsTable)) {
+    LOG(ERROR) << "Failed to create index for " << kAdBlockStatsTableName;
+    return false;
+  }
+
+  static constexpr base::cstring_view kSqlCreateIndexTypeOnStatsTable =
+      "CREATE INDEX IF NOT EXISTS adblock_stats_type_time_index ON "
+      "adblock_stats (type, time ASC)";
+  if (!db->Execute(kSqlCreateIndexTypeOnStatsTable)) {
     LOG(ERROR) << "Failed to create index for " << kAdBlockStatsTableName;
     return false;
   }
@@ -95,7 +114,7 @@ void AddEntryToDatabase(sql::Database* db,
                         std::string_view host_name,
                         std::string_view origin_host,
                         base::Time now,
-                        RuleGroup group) {
+                        RuleSource::Purpose purpose) {
   // Adds the new entry.
   static constexpr base::cstring_view kSqlInsert =
       "INSERT INTO adblock_stats"
@@ -107,12 +126,11 @@ void AddEntryToDatabase(sql::Database* db,
   statement_insert.BindString(0, host_name);
   statement_insert.BindString(1, origin_host);
   statement_insert.BindInt64(2, (now - base::Time()).InMicroseconds());
-  statement_insert.BindInt(
-      3, static_cast<std::underlying_type_t<RuleGroup>>(group));
+  statement_insert.BindInt(3, std::to_underlying(purpose));
   statement_insert.Run();
 }
 
-void LoadMetadata(sql::MetaTable& meta_table, StatsData* stats_data) {
+void LoadMetadata(sql::MetaTable& meta_table, StatsDataImpl* stats_data) {
   std::string reporting_start;
   if (meta_table.GetValue(kStatsMetadataReportingStart, &reporting_start)) {
     base::Time time;
@@ -122,42 +140,72 @@ void LoadMetadata(sql::MetaTable& meta_table, StatsData* stats_data) {
   }
 }
 
-template <StatsData::EntryType type>
-constexpr base::cstring_view GetStatsDataSqlForType() {
-  if constexpr (type == StatsData::EntryType::TRACKER_AND_ADS) {
-    return "SELECT host_name, COUNT(*) AS total, SUM(CASE WHEN type = 1 THEN 1 "
-           "ELSE 0 END) AS ad_count, SUM(CASE WHEN type = 0 THEN 1 ELSE 0 END) "
-           "AS tracker_count FROM adblock_stats WHERE time >= ? AND time <= ? "
-           "AND host_name != '' GROUP BY "
-           "host_name ORDER BY total DESC";
+template <StatsDataImpl::EntryType type>
+constexpr base::cstring_view GetStatsSqlForPurpose() {
+  if constexpr (type == StatsDataImpl::EntryType::kBlockedHost) {
+    return R"(
+      SELECT host_name, type, count_per_type, count_per_host
+      FROM (
+        SELECT host_name, type, COUNT(*) AS count_per_type
+          FROM adblock_stats
+          WHERE time > ? AND time < ?
+          GROUP BY host_name, type) NATURAL JOIN (
+        SELECT host_name, COUNT(*) AS count_per_host
+          FROM adblock_stats
+          WHERE time > ? AND time < ?
+          GROUP BY host_name)
+      ORDER BY count_per_host DESC, host_name, type)";
   }
-  if constexpr (type == StatsData::EntryType::WEBSITE) {
-    return "SELECT origin_host, COUNT(*) AS total, SUM(CASE WHEN type = 1 THEN "
-           "1 ELSE 0 END) AS ad_count, SUM(CASE WHEN type = 0 THEN 1 ELSE 0 "
-           "END) AS "
-           "tracker_count FROM adblock_stats WHERE time >= ? AND time <= ? AND "
-           "origin_host != '' GROUP BY "
-           "origin_host ORDER BY total DESC";
+  if constexpr (type == StatsDataImpl::EntryType::KBlockedForDomain) {
+    return R"(
+      SELECT origin_host, type, count_per_type, count_per_host
+      FROM (
+        SELECT origin_host, type, COUNT(*) AS count_per_type
+          FROM adblock_stats
+          WHERE time > ? AND time < ?
+          GROUP BY origin_host, type) NATURAL JOIN (
+        SELECT origin_host, COUNT(*) AS count_per_host
+          FROM adblock_stats
+          WHERE time > ? AND time < ?
+          GROUP BY origin_host)
+      ORDER BY count_per_host DESC, origin_host, type)";
   }
   static_assert(true, "Unknown EntryType");
 }
 
-template <StatsData::EntryType type>
+template <StatsDataImpl::EntryType type>
 void GetStatsDataFromDatabase(sql::Database* db,
-                              StatsData* stats_data,
+                              StatsDataImpl* stats_data,
                               base::Time begin_time,
                               base::Time end_time) {
-  constexpr auto query = GetStatsDataSqlForType<type>();
+  constexpr base::cstring_view query = GetStatsSqlForPurpose<type>();
 
   sql::Statement statement(db->GetUniqueStatement(query));
   statement.BindInt64(0, (begin_time - base::Time()).InMicroseconds());
   statement.BindInt64(1, (end_time - base::Time()).InMicroseconds());
+  statement.BindInt64(2, (begin_time - base::Time()).InMicroseconds());
+  statement.BindInt64(3, (end_time - base::Time()).InMicroseconds());
 
+  StatsData::Entry current_entry;
   while (statement.Step()) {
-    const auto entry =
-        StatsData::Entry{statement.ColumnString(0), statement.ColumnInt64(2),
-                         statement.ColumnInt64(3)};
-    stats_data->AddEntry(entry, type);
+    const std::string& host = statement.ColumnString(0);
+    if (host != current_entry.host) {
+      if (!current_entry.host.empty()) {
+        stats_data->AddEntry(current_entry, type);
+      }
+      current_entry = StatsData::Entry{.total_count = statement.ColumnInt64(3),
+                                       .host = host};
+    }
+    int purpose = statement.ColumnInt(1);
+
+    if (purpose >= std::to_underlying(RuleSource::Purpose::kFirst) &&
+        purpose <= std::to_underlying(RuleSource::Purpose::kLast))
+      current_entry.counts[RuleSource::Purpose(statement.ColumnInt(1))] =
+          statement.ColumnInt64(2);
+  }
+
+  if (!current_entry.host.empty()) {
+    stats_data->AddEntry(current_entry, type);
   }
 }
 
@@ -236,14 +284,14 @@ void StatsDatabase::HandleInitializationFailure() {
 void StatsDatabase::AddEntry(const GURL& url,
                              const std::string& origin_host,
                              base::Time now,
-                             RuleGroup group) {
+                             RuleSource::Purpose purpose) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   DCHECK(url.has_host());
   if (!InitDatabase()) {
     return;
   }
 
-  AddEntryToDatabase(db_.get(), url.host(), origin_host, now, group);
+  AddEntryToDatabase(db_.get(), url.host(), origin_host, now, purpose);
 }
 
 void StatsDatabase::ClearStatsData(base::Time begin_time, base::Time end_time) {
@@ -280,58 +328,39 @@ void StatsDatabase::ClearStatsData(base::Time begin_time, base::Time end_time) {
   transaction.Commit();
 }
 
-void StatsDatabase::ImportData(const StatsData& data) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!InitDatabase()) {
-    return;
-  }
-  sql::Transaction transaction(db_.get());
-  if (!transaction.Begin()) {
-    LOG(ERROR) << "Cannot begin transaction.";
-    return;
-  }
-
-  for (const auto& entry : data.TrackerEntries()) {
-    for (int i = 0; i < entry.ad_count; ++i) {
-      AddEntryToDatabase(db_.get(), entry.host, "", data.ReportingStart(),
-                         RuleGroup::kAdBlockingRules);
-    }
-    for (int i = 0; i < entry.tracker_count; ++i) {
-      AddEntryToDatabase(db_.get(), entry.host, "", data.ReportingStart(),
-                         RuleGroup::kTrackingRules);
-    }
-  }
-
-  for (const auto& entry : data.WebsiteEntries()) {
-    const std::string origin = entry.host;
-    for (int i = 0; i < entry.ad_count; ++i) {
-      AddEntryToDatabase(db_.get(), "", entry.host, data.ReportingStart(),
-                         RuleGroup::kAdBlockingRules);
-    }
-    for (int i = 0; i < entry.tracker_count; ++i) {
-      AddEntryToDatabase(db_.get(), "", entry.host, data.ReportingStart(),
-                         RuleGroup::kTrackingRules);
-    }
-  }
-
-  meta_table_.SetValue(kStatsMetadataReportingStart,
-                       base::ToString(data.ReportingStart()));
-  transaction.Commit();
-}
-
-std::unique_ptr<StatsData> StatsDatabase::GetStatsData(base::Time begin_time,
-                                                       base::Time end_time) {
+std::unique_ptr<StatsDataImpl> StatsDatabase::GetStatsData(
+    base::Time begin_time,
+    base::Time end_time) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!InitDatabase()) {
     return nullptr;
   }
 
-  auto stats_data = std::make_unique<StatsData>();
+  auto stats_data = std::make_unique<StatsDataImpl>();
 
-  GetStatsDataFromDatabase<StatsData::EntryType::TRACKER_AND_ADS>(
+  GetStatsDataFromDatabase<StatsDataImpl::EntryType::kBlockedHost>(
       db_.get(), stats_data.get(), begin_time, end_time);
-  GetStatsDataFromDatabase<StatsData::EntryType::WEBSITE>(
+  GetStatsDataFromDatabase<StatsDataImpl::EntryType::KBlockedForDomain>(
       db_.get(), stats_data.get(), begin_time, end_time);
+
+  constexpr base::cstring_view get_totals_sql = R"(
+    SELECT type, COUNT(*) AS count
+    FROM adblock_stats
+    WHERE time > ? AND time < ?
+    GROUP BY type ORDER BY type)";
+
+  sql::Statement statement(db_->GetUniqueStatement(get_totals_sql));
+  statement.BindInt64(0, (begin_time - base::Time()).InMicroseconds());
+  statement.BindInt64(1, (end_time - base::Time()).InMicroseconds());
+
+  while (statement.Step()) {
+    int purpose = statement.ColumnInt(0);
+
+    if (purpose >= std::to_underlying(RuleSource::Purpose::kFirst) &&
+        purpose <= std::to_underlying(RuleSource::Purpose::kLast))
+      stats_data->SetTotal(RuleSource::Purpose(statement.ColumnInt(0)),
+                           statement.ColumnInt64(1));
+  }
 
   LoadMetadata(meta_table_, stats_data.get());
 

@@ -57,6 +57,11 @@ if (!vivaldi_disable_sparkle) {
   schema_sources += [ "autoupdate.json" ]
 }
 
+if (is_android) {
+  schema_sources = []
+  schema_sources = [ "protonvpn.json" ]
+}
+
 uncompiled_sources = []
 
 root_namespace = "extensions::vivaldi::%(namespace)s"

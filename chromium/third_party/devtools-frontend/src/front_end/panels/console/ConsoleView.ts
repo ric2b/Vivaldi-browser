@@ -53,11 +53,11 @@ import * as Highlighting from '../../ui/components/highlighting/highlighting.js'
 import * as IssueCounter from '../../ui/components/issue_counter/issue_counter.js';
 import type * as TextEditor from '../../ui/components/text_editor/text_editor.js';
 import {createIcon} from '../../ui/kit/kit.js';
-// eslint-disable-next-line @devtools/es-modules-import
 import objectValueStyles from '../../ui/legacy/components/object_ui/objectValue.css.js';
 import * as SettingsUI from '../../ui/legacy/components/settings_ui/settings_ui.js';
 import * as Components from '../../ui/legacy/components/utils/utils.js';
 import * as UI from '../../ui/legacy/legacy.js';
+import * as Settings from '../../ui/settings/settings.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 import {AiCodeCompletionSummaryToolbar} from '../common/common.js';
 
@@ -86,7 +86,7 @@ const UIStrings = {
   /**
    * @description Text for the tooltip of the issue counter toolbar item.
    */
-  issueToolbarTooltipGeneral: 'Some problems no longer generate console messages, but are surfaced in the Issues tab.',
+  issueToolbarTooltipGeneral: 'Some problems no longer generate console messages, but are surfaced in the Issues tab',
   /**
    * @description Text for the tooltip of the issue counter toolbar item. The placeholder indicates how many issues
    * there are in the Issues tab broken down by kind.
@@ -231,7 +231,7 @@ const UIStrings = {
    * @description Tooltip text of the info icon shown next to the filter drop down
    *              in the Console panels main toolbar when the sidebar is active.
    */
-  overriddenByFilterSidebar: 'Log levels are controlled by the Console sidebar.',
+  overriddenByFilterSidebar: 'Log levels are controlled by the Console sidebar',
   /**
    * @description Label for the custom log levels option in the filter dropdown in the Console view.
    */
@@ -315,7 +315,7 @@ export class ConsoleView extends UI.Widget.VBox implements
   private readonly progressToolbarItem: UI.Toolbar.ToolbarItem;
   private readonly groupSimilarSetting: Common.Settings.Setting<boolean>;
   private readonly showCorsErrorsSetting: Common.Settings.Setting<boolean>;
-  private readonly timestampsSetting: Common.Settings.Setting<unknown>;
+  private readonly timestampsSetting: Common.Settings.Setting<boolean>;
   private readonly consoleHistoryAutocompleteSetting: Common.Settings.Setting<boolean>;
   private selfXssWarningDisabledSetting: Common.Settings.Setting<boolean>;
   readonly pinPane: ConsolePinPane;
@@ -433,10 +433,12 @@ export class ConsoleView extends UI.Widget.VBox implements
     this.showSettingsPaneButton.element.setAttribute(
         'jslog', `${VisualLogging.toggleSubpane('console-settings').track({click: true})}`);
     this.progressToolbarItem = new UI.Toolbar.ToolbarItem(document.createElement('div'));
-    this.groupSimilarSetting = Common.Settings.Settings.instance().moduleSetting('console-group-similar');
+    this.groupSimilarSetting =
+        Common.Settings.Settings.instance().resolve(Settings.ConsoleSettings.consoleGroupSimilarSettingDescriptor);
     this.groupSimilarSetting.addChangeListener(() => this.updateMessageList());
 
-    this.showCorsErrorsSetting = Common.Settings.Settings.instance().moduleSetting('console-shows-cors-errors');
+    this.showCorsErrorsSetting =
+        Common.Settings.Settings.instance().resolve(Settings.ConsoleSettings.consoleShowsCorsErrorsSettingDescriptor);
     this.showCorsErrorsSetting.addChangeListener(() => this.updateMessageList());
 
     const toolbar = this.consoleToolbarContainer.createChild('devtools-toolbar', 'console-main-toolbar');
@@ -480,10 +482,12 @@ export class ConsoleView extends UI.Widget.VBox implements
     toolbar.appendToolbarItem(this.filterStatusText);
     toolbar.appendToolbarItem(this.showSettingsPaneButton);
 
-    const monitoringXHREnabledSetting = Common.Settings.Settings.instance().moduleSetting('monitoring-xhr-enabled');
-    this.timestampsSetting = Common.Settings.Settings.instance().moduleSetting('console-timestamps-enabled');
-    this.consoleHistoryAutocompleteSetting =
-        Common.Settings.Settings.instance().moduleSetting('console-history-autocomplete');
+    const monitoringXHREnabledSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.monitoringXHREnabledSettingDescriptor);
+    this.timestampsSetting =
+        Common.Settings.Settings.instance().resolve(Settings.ConsoleSettings.consoleTimestampsEnabledSettingDescriptor);
+    this.consoleHistoryAutocompleteSetting = Common.Settings.Settings.instance().resolve(
+        Settings.ConsoleSettings.consoleHistoryAutocompleteSettingDescriptor);
     this.selfXssWarningDisabledSetting = Common.Settings.Settings.instance().createSetting(
         'disable-self-xss-warning', false, Common.Settings.SettingStorageType.SYNCED);
 
@@ -491,36 +495,38 @@ export class ConsoleView extends UI.Widget.VBox implements
     UI.ARIAUtils.setLabel(settingsPane, i18nString(UIStrings.consoleSettings));
     UI.ARIAUtils.markAsGroup(settingsPane);
 
-    const consoleEagerEvalSetting = Common.Settings.Settings.instance().moduleSetting('console-eager-eval');
-    const preserveConsoleLogSetting = Common.Settings.Settings.instance().moduleSetting('preserve-console-log');
-    const userActivationEvalSetting = Common.Settings.Settings.instance().moduleSetting('console-user-activation-eval');
+    const consoleEagerEvalSetting =
+        Common.Settings.Settings.instance().resolve(Settings.ConsoleSettings.consoleEagerEvalSettingDescriptor);
+    const preserveConsoleLogSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.preserveConsoleLogSettingDescriptor);
+    const userActivationEvalSetting =
+        Common.Settings.Settings.instance().resolve(SDK.SDKSettings.consoleUserActivationEvalSettingDescriptor);
     settingsPane.append(
         SettingsUI.SettingsUI.createSettingCheckbox(
             i18nString(UIStrings.networkMessages), this.filter.networkMessagesSetting,
-            this.filter.networkMessagesSetting.title()),
+            Settings.SettingUIRegistration.resolve(this.filter.networkMessagesSetting.descriptor()).title),
+        SettingsUI.SettingsUI.createSettingCheckbox(i18nString(UIStrings.logXMLHttpRequests),
+                                                    monitoringXHREnabledSetting),
+        SettingsUI.SettingsUI.createSettingCheckbox(i18nString(UIStrings.preserveLog), preserveConsoleLogSetting,
+                                                    i18nString(UIStrings.doNotClearLogOnPageReload)),
         SettingsUI.SettingsUI.createSettingCheckbox(
-            i18nString(UIStrings.logXMLHttpRequests), monitoringXHREnabledSetting),
-        SettingsUI.SettingsUI.createSettingCheckbox(
-            i18nString(UIStrings.preserveLog), preserveConsoleLogSetting,
-            i18nString(UIStrings.doNotClearLogOnPageReload)),
-        SettingsUI.SettingsUI.createSettingCheckbox(
-            consoleEagerEvalSetting.title(), consoleEagerEvalSetting,
+            Settings.SettingUIRegistration.resolve(consoleEagerEvalSetting.descriptor()).title, consoleEagerEvalSetting,
             i18nString(UIStrings.eagerlyEvaluateTextInThePrompt)),
+        SettingsUI.SettingsUI.createSettingCheckbox(i18nString(UIStrings.selectedContextOnly),
+                                                    this.filter.filterByExecutionContextSetting,
+                                                    i18nString(UIStrings.onlyShowMessagesFromTheCurrentContext)),
         SettingsUI.SettingsUI.createSettingCheckbox(
-            i18nString(UIStrings.selectedContextOnly), this.filter.filterByExecutionContextSetting,
-            i18nString(UIStrings.onlyShowMessagesFromTheCurrentContext)),
+            Settings.SettingUIRegistration.resolve(this.consoleHistoryAutocompleteSetting.descriptor()).title,
+            this.consoleHistoryAutocompleteSetting, i18nString(UIStrings.autocompleteFromHistory)),
         SettingsUI.SettingsUI.createSettingCheckbox(
-            this.consoleHistoryAutocompleteSetting.title(), this.consoleHistoryAutocompleteSetting,
-            i18nString(UIStrings.autocompleteFromHistory)),
+            Settings.SettingUIRegistration.resolve(this.groupSimilarSetting.descriptor()).title,
+            this.groupSimilarSetting, i18nString(UIStrings.groupSimilarMessagesInConsole)),
         SettingsUI.SettingsUI.createSettingCheckbox(
-            this.groupSimilarSetting.title(), this.groupSimilarSetting,
-            i18nString(UIStrings.groupSimilarMessagesInConsole)),
+            Settings.SettingUIRegistration.resolve(userActivationEvalSetting.descriptor()).title,
+            userActivationEvalSetting, i18nString(UIStrings.treatEvaluationAsUserActivation)),
         SettingsUI.SettingsUI.createSettingCheckbox(
-            userActivationEvalSetting.title(), userActivationEvalSetting,
-            i18nString(UIStrings.treatEvaluationAsUserActivation)),
-        SettingsUI.SettingsUI.createSettingCheckbox(
-            this.showCorsErrorsSetting.title(), this.showCorsErrorsSetting,
-            i18nString(UIStrings.showCorsErrorsInConsole)),
+            Settings.SettingUIRegistration.resolve(this.showCorsErrorsSetting.descriptor()).title,
+            this.showCorsErrorsSetting, i18nString(UIStrings.showCorsErrorsInConsole)),
     );
 
     if (!this.showSettingsPaneSetting.get()) {
@@ -601,7 +607,8 @@ export class ConsoleView extends UI.Widget.VBox implements
           onSuggestionAccepted: this.#onAiCodeCompletionSuggestionAccepted.bind(this),
           onRequestTriggered: this.#onAiCodeCompletionRequestTriggered.bind(this),
           onResponseReceived: this.#onAiCodeCompletionResponseReceived.bind(this),
-          panel: AiCodeCompletion.AiCodeCompletion.ContextFlavor.CONSOLE,
+          disclaimerTooltipId: 'console-ai-code-generation-disclaimer-tooltip',
+          disclaimerTextVariant: 'console',
         } :
         undefined;
 
@@ -678,7 +685,7 @@ export class ConsoleView extends UI.Widget.VBox implements
       citationsTooltipId: CITATIONS_TOOLTIP_ID,
       disclaimerTooltipId: DISCLAIMER_TOOLTIP_ID,
       spinnerTooltipId: SPINNER_TOOLTIP_ID,
-      panel: AiCodeCompletion.AiCodeCompletion.ContextFlavor.CONSOLE,
+      disclaimerTextVariant: 'console',
     });
     this.aiCodeCompletionSummaryToolbarContainer =
         this.element.createChild('div', 'ai-code-completion-summary-toolbar-container');
@@ -775,7 +782,7 @@ export class ConsoleView extends UI.Widget.VBox implements
   }
 
   modelRemoved(model: SDK.ConsoleModel.ConsoleModel): void {
-    if (!Common.Settings.Settings.instance().moduleSetting('preserve-console-log').get() &&
+    if (!Common.Settings.Settings.instance().resolve(SDK.SDKSettings.preserveConsoleLogSettingDescriptor).get() &&
         model.target().outermostTarget() === model.target()) {
       this.consoleCleared();
     }
@@ -915,6 +922,16 @@ export class ConsoleView extends UI.Widget.VBox implements
       this.viewport.setStickToBottom(oldStickToBottom);
       this.viewport.element.scrollTop = oldScrollTop;
     }
+  }
+
+  /**
+   * Inserts text into the console prompt (replacing any existing content)
+   * and focuses the prompt. Used by cross-panel features such as
+   * "Edit and resend as fetch".
+   */
+  insertIntoPrompt(text: string): void {
+    this.prompt.insertText(text);
+    this.focusPrompt();
   }
 
   override restoreScrollPositions(): void {
@@ -1338,7 +1355,7 @@ export class ConsoleView extends UI.Widget.VBox implements
 
     if (consoleMessage) {
       const request = Logs.NetworkLog.NetworkLog.requestForConsoleMessage(consoleMessage);
-      if (request && SDK.NetworkManager.NetworkManager.canResendRequest(request)) {
+      if (request && SDK.NetworkManager.NetworkManager.canResendRequest(request, true)) {
         contextMenu.debugSection().appendItem(i18nString(UIStrings.resend),
                                               SDK.NetworkManager.NetworkManager.replayRequest.bind(null, request),
                                               {jslogContext: 'resend'});
@@ -1855,9 +1872,10 @@ export class ConsoleViewFilter {
     this.filterChanged = filterChangedCallback;
 
     this.messageLevelFiltersSetting = ConsoleViewFilter.levelFilterSetting();
-    this.networkMessagesSetting = Common.Settings.Settings.instance().moduleSetting('network-messages');
-    this.filterByExecutionContextSetting =
-        Common.Settings.Settings.instance().moduleSetting('selected-context-filter-enabled');
+    this.networkMessagesSetting =
+        Common.Settings.Settings.instance().resolve(Settings.ConsoleSettings.networkMessagesSettingDescriptor);
+    this.filterByExecutionContextSetting = Common.Settings.Settings.instance().resolve(
+        Settings.ConsoleSettings.selectedContextFilterEnabledSettingDescriptor);
 
     this.messageLevelFiltersSetting.addChangeListener(this.onFilterChanged.bind(this));
     this.networkMessagesSetting.addChangeListener(this.onFilterChanged.bind(this));

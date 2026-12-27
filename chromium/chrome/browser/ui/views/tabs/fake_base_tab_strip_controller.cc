@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "chrome/browser/ui/tabs/tab_data.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_desktop.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "components/tab_groups/tab_group_color.h"
@@ -163,9 +164,6 @@ void FakeBaseTabStripController::OnCloseTab(
     CloseTabSource source,
     base::OnceCallback<void(CloseTabSource)> callback) {
   std::move(callback).Run(source);
-}
-
-void FakeBaseTabStripController::CloseTab(int index) {
   RemoveTab(index);
 }
 

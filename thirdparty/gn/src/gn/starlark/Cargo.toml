@@ -10,6 +10,9 @@ workspace = true
 crate-type = ["staticlib"]
 test = false
 
+[dependencies]
+ffi = { path = "crates/ffi" }
+
 [workspace]
 members = [
     ".",
@@ -27,7 +30,9 @@ members = [
 [workspace.dependencies]
 allocative = "0.3"
 anyhow = "1.0"
-cxx = "1.0"
+# cxx's C++ version must be <= GN's C++ version. This does not need to be kept
+# in sync unless you're trying to use new C++ features in the bridge.
+cxx = { version = "1.0", features = ["c++20"] }
 either = "1.16"
 starlark = "0.14"
 starlark_derive = "0.14"
@@ -87,6 +92,8 @@ ref_option = "warn"
 semicolon_if_nothing_returned = "warn"
 single_char_pattern = "warn"
 stable_sort_primitive = "warn"
+# This just isn't a particularly useful lint. We should let users be the judge.
+too_many_arguments = "allow"
 uninlined_format_args = "warn"
 unnecessary_literal_bound = "warn"
 unnecessary_semicolon = "warn"

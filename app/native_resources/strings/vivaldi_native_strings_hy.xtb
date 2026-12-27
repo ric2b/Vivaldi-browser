@@ -45,10 +45,8 @@
 <translation id="2141974047387702305">Թարմացման ֆայլերը ներբեռնելիս տեղի ունեցավ սխալ։ Խնդրում ենք ստուգել Ձեր ինտերնետի միացումն ու փորձել նորից։</translation>
 <translation id="2142146492302700970">Չհաջողվեց գտնել «encrypted_key» գրանցումն աղբյուր-պրոֆիլի համար</translation>
 <translation id="2209970441698102782">Չհաջողվեց գտնել լոկալ կարգավիճակն աղբյուր-պրոֆիլի համար</translation>
-<translation id="2225863440766607138">Հետևիչներ</translation>
 <translation id="2226825946708954262">⚠ Շարունակել տվյալների կորստով</translation>
 <translation id="2339641773402824483">Թարմացումների ստուգում…</translation>
-<translation id="2429571091666452569">Հետևյալ ցանկից.</translation>
 <translation id="2441056087170876076">Հրեշ 2</translation>
 <translation id="2443880093901730341">Հարցումը պատմության տվյալների բազայի ֆայլին ձախողվեց</translation>
 <translation id="2444387452209867610">Տեղադրել նոթ</translation>
@@ -84,7 +82,6 @@
 <translation id="3259769196742189631">Վավերացնել</translation>
 <translation id="3291915639428159043">Ինքնանվագարկումն արգելափակված է</translation>
 <translation id="3302905971452834934">Հրեշ 1</translation>
-<translation id="3308738399950580893">գովազդը</translation>
 <translation id="3334610655141903168">(անվանում չկա)</translation>
 <translation id="3372505110412186107">Vivaldi <ph name="VERSION" />-ն այս պահին հասանելի ամենանոր տարբերակն է։</translation>
 <translation id="3378346665180477942">Էջանիշերի ֆայլն անվավեր է</translation>
@@ -102,7 +99,6 @@
 <translation id="3588820906588687999">Բացել պատկերը նոր ներդիրում</translation>
 <translation id="3601066750251199488">Հրեշ 3</translation>
 <translation id="3620979700683094848">Կայքերը կարող են ավտոմատ նվագարկել տեսանյութերը</translation>
-<translation id="3650023731264842343">Հետևյալ էջը բեռնելիս՝</translation>
 <translation id="3658651522139217005">Opera GX</translation>
 <translation id="3680031241659195730">Հասանելի է Vivaldi-ի նոր տարբերակ։</translation>
 <translation id="3694122362646626770">Վեբ կայքեր</translation>
@@ -116,7 +112,6 @@
 <translation id="3822431842304177896">Նոր բաժանիչ գիծ</translation>
 <translation id="3832132597516774400">Բնապատկեր 5</translation>
 <translation id="3861977424605124250">Ցույց տալ մեկնարկի ժամանակ</translation>
-<translation id="3894751534882749287">Եթե այնուամենայնիվ ցանկանում եք դիտել էջը, կարող եք փոխել պաշտպանության մակարդակը հետևման արգելափակման մենյուից կամ սեղմել «Թույլատրել» կոճակը</translation>
 <translation id="3914946330804881301">Opera-ից ներմուծված</translation>
 <translation id="3921292902397893431">Հրեշ 8</translation>
 <translation id="3943857333388298514">Փակցնել</translation>
@@ -152,7 +147,6 @@
 <translation id="4636708767492582204">Ուղարկել փոստով</translation>
 <translation id="4677434526832593569">Գազան 8</translation>
 <translation id="4729666228450010210">Չհաջողվեց կարդալ արագ կոճակների ֆայլը</translation>
-<translation id="4736016046474602958">Հետևման արգելափակիչ</translation>
 <translation id="474217410105706308">Լռեցնել ներդիրը</translation>
 <translation id="4861715717329665002">Ավտոմատ պահպանված սեսիաներ</translation>
 <translation id="4881695831933465202">Բացել</translation>
@@ -192,7 +186,6 @@
 <translation id="6234173136417926046">Պատկերն օգտագործել որպես սկզբնական էջի ֆոն</translation>
 <translation id="630690498669249215">Opera-ի էջանիշերի ֆայլ</translation>
 <translation id="6339818817272922368">Լոկալ հաշիվ</translation>
-<translation id="6376435169746695498">Այս էջի բեռնումն արգելափակվել է համընկնող <ph name="BLOCKER_NAME" />ով</translation>
 <translation id="6398710281890660037">Պաշտպանել իմ պրոֆիլը</translation>
 <translation id="6438786710866753178">Բնապատկեր 4</translation>
 <translation id="6477028720702061455">Ընտրեք Opera-ի պրոֆիլի պանակը՝ ներմուծելու համար</translation>
@@ -215,7 +208,6 @@
 <translation id="7086554968911045110">Բնապատկեր 7</translation>
 <translation id="7099506190679014195">Անվտանգ բանալիների պահոցի թարմացում</translation>
 <translation id="7111492742514999492">Բնապատկեր 9</translation>
-<translation id="7113310725918019676">Թույլատրել <ph name="BLOCKED_TYPE" /> <ph name="DOMAIN" />-ից</translation>
 <translation id="7230790743794586907">Չհաջողվեց բացել մուտքի տվյալների բազայի ֆայլը</translation>
 <translation id="7277237102285741596">https://vivaldi.com/blog/manifest-v3-webrequest-and-ad-blockers/</translation>
 <translation id="7283555985781738399">Հյուրի ռեժիմ</translation>
@@ -223,7 +215,6 @@
 <translation id="7321500017121629018">Ակտիվ է եղել երեկ</translation>
 <translation id="7337881442233988129">Chromium</translation>
 <translation id="7382439465323652245">Չհաջողվեց գտնել «os_crypt» գրանցումն աղբյուր-պրոֆիլի համար</translation>
-<translation id="7421665776469827022">Խնայված տվյալներ</translation>
 <translation id="7454640759045234067">Արգելափակված հետևիչներ</translation>
 <translation id="7508642657131162635">Ձեր Brave-ի կարգավորումները հասանելի չեն, քանի դեռ տվյալ բրաուզերը բացված է։ Այդ կարգավորումները Vivaldi ներմուծելու համար պահպանեք Ձեր աշխատանքը և փակեք Brave-ի բոլոր պատուհանները։ Ապա սեղմեք Շարունակել։</translation>
 <translation id="7515032462649518126">Ընտրել ավատարի սեփական պատկեր</translation>
@@ -244,7 +235,6 @@
 <translation id="8034402064393340023">Մեր հանձնառությունը Ձեր գաղտնիության նկատմամբ</translation>
 <translation id="8044382196220116469">Թույլ չտալ կայքերին ավտոմատ նվագարկել տեսանյութերը</translation>
 <translation id="8099620695029051217">Պատճենել էջի հասցեն</translation>
-<translation id="8119307142152921512">հետևիչներն ու գովազդը</translation>
 <translation id="8197810018650377191">Էջը հավելել էջանիշերին</translation>
 <translation id="8248593573177859437">Գաղտնիության հաշվետվություն</translation>
 <translation id="8261506727792406068">Ջնջել</translation>
@@ -271,7 +261,6 @@
 <translation id="8894900864683381599">Հղումը հավելել վեբ վահանակին</translation>
 <translation id="8912720443398351457">Դուք իրո՞ք ցանկանում եք դուրս գալ Vivaldi-ից։</translation>
 <translation id="8924818205225323428">Պատմության ֆայլը գոյություն չունի</translation>
-<translation id="8940028675168378100">Արգելափակված է <ph name="BLOCKER_NAME" />ի կողմից</translation>
 <translation id="8947109330183116400">Ընտրեք HTML էջանիշերի ֆայլ</translation>
 <translation id="9017566390391482291">Ընտրեք Vivaldi-ի պրոֆիլի պանակը՝ ներմուծելու համար</translation>
 <translation id="9048058608784130603">Սպասում է թարմացում <ph name="VERSION" /></translation>
@@ -285,7 +274,6 @@
 <translation id="9149866541089851383">Խմբագրել…</translation>
 <translation id="9157539936604258187">Բացել հղումը</translation>
 <translation id="9169060351863393881">Opera 12.x</translation>
-<translation id="9180553614777056266">Գովազդի արգելափակիչ</translation>
 <translation id="9188210215803842004">Վեբ կայքերի և հետևիչների մանրամասներ</translation>
 <translation id="939305735877869636">Brave</translation>
 <translation id="970294721402795299">Բնապատկեր 16</translation>

@@ -370,6 +370,12 @@ void VivaldiSanitizerGuard::Insert(TabStripModel* tab_strip) {
   tab_strip->AddVivaldiSanitizerGuardRef(1);
 }
 
+void VivaldiSanitizerGuard::InsertAll() {
+  for (BrowserWindowInterface* browser : GetAllBrowserWindowInterfaces()) {
+    Insert(browser->GetTabStripModel());
+  }
+}
+
 VivaldiSanitizerGuard::~VivaldiSanitizerGuard() {
   for (TabStripModel* tab_strip : tab_strips_) {
     tab_strip->AddVivaldiSanitizerGuardRef(-1);

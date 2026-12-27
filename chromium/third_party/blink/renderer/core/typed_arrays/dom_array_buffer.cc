@@ -32,9 +32,9 @@ const WrapperTypeInfo DOMArrayBuffer::wrapper_type_info_body_{
     "ArrayBuffer",
     nullptr,
     static_cast<v8::CppHeapPointerTag>(
-        ScriptWrappableArrayTag::kDOMArrayBufferTag),
+        CppHeapPointerTag::kDOMArrayBufferTag),
     static_cast<v8::CppHeapPointerTag>(
-        ScriptWrappableArrayTag::kDOMArrayBufferTag),
+        CppHeapPointerTag::kDOMArrayBufferTag),
     WrapperTypeInfo::kWrapperTypeObjectPrototype,
     WrapperTypeInfo::kObjectClassId,
     WrapperTypeInfo::kIdlOtherType,
@@ -157,16 +157,12 @@ v8::Maybe<bool> DOMArrayBuffer::TransferDetachable(
     return v8::Just(false);
   }
 
-  if (!Content()->Data()) {
-    // We transfer an empty ArrayBuffer, we can just allocate an empty content.
-    result = ArrayBufferContents(Content()->BackingStore());
-  } else {
-    Content()->Transfer(result);
-  }
-
   v8::HandleScope handle_scope(isolate);
   v8::LocalVector<v8::ArrayBuffer> buffer_handles(isolate);
 
+  // First detach all the JS wrappers, so we (likely) would be retaining the
+  // only reference to the backing store. ArrayBufferContents needs to know
+  // that to avoid an unnecessary copy.
   bool first = true;
   bool failed = false;
   ForArrayBuffersInAllWorlds(
@@ -193,6 +189,16 @@ v8::Maybe<bool> DOMArrayBuffer::TransferDetachable(
   if (failed) {
     // Propagate an exception to the caller.
     return v8::Nothing<bool>();
+  }
+
+  if (!Content()->IsValid()) {
+    // We transfer an empty ArrayBuffer, we can just allocate an empty content.
+    result = ArrayBufferContents(
+        0, 1, ArrayBufferContents::kNotShared,
+        ArrayBufferContents::kDontInitialize,
+        ArrayBufferContents::AllocationFailureBehavior::kCrash);
+  } else {
+    Content()->TransferOrCopy(result);
   }
 
   Detach();
@@ -238,7 +244,7 @@ DOMArrayBuffer* DOMArrayBuffer::CreateOrNull(size_t num_elements,
   ArrayBufferContents contents(num_elements, element_byte_size,
                                ArrayBufferContents::kNotShared,
                                ArrayBufferContents::kZeroInitialize);
-  if (!contents.Data()) {
+  if (!contents.IsValid()) {
     return nullptr;
   }
   return Create(std::move(contents));
@@ -270,7 +276,7 @@ DOMArrayBuffer* DOMArrayBuffer::CreateUninitializedOrNull(
   ArrayBufferContents contents(num_elements, element_byte_size,
                                ArrayBufferContents::kNotShared,
                                ArrayBufferContents::kDontInitialize);
-  if (!contents.Data()) {
+  if (!contents.IsValid()) {
     return nullptr;
   }
   return Create(std::move(contents));

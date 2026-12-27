@@ -13,11 +13,8 @@ include_rules = [
   "+chrome/browser/apps/app_service",
   "+chrome/browser/ash/app_list/arc",
   "+chrome/browser/ash/arc/session",
-  "+chrome/browser/browser_process.h",
   "+chrome/browser/profiles",
-  "+chrome/browser/signin",
-  "+chrome/browser/supervised_user",
-  "+chrome/browser/ui/browser.h",
+  "+chrome/browser/ui/browser_window/public/browser_window_interface.h",
   "+chrome/browser/ui/dialogs/browser_dialogs.h",
   "+chrome/browser/ui/views/chrome_web_dialog_view.h",
   "+chrome/browser/ui/webui/ash/system_web_dialog",
@@ -28,5 +25,10 @@ include_rules = [
 specific_include_rules = {
   "add_supervision_ui\\.cc": [
     "+chrome/browser/ui/webui/theme_source.h",
+  ],
+  ".*browsertest\\.cc": [
+    "+chrome/browser/browser_process.h",
+    "+chrome/browser/global_features.h",
+    "+chrome/browser/ui/tabs/tab_strip_model.h",
   ],
 }

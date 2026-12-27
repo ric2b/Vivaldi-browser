@@ -36,7 +36,6 @@
 <translation id="1589055389569595240">Seall dearbhadh an litreachaidh is a' ghràmair</translation>
 <translation id="159359590073980872">Tasgadan nan dealbh</translation>
 <translation id="1601560923496285236">Cuir an gnìomh</translation>
-<translation id="1603914832182249871">(Incognito)</translation>
 <translation id="1627276047960621195">Tuairisgeulaichean an fhaidhle</translation>
 <translation id="166278006618318542">Fiosrachadh air iuchair phoblach na h-algairim</translation>
 <translation id="1682548588986054654">Uinneag incognito ùr</translation>
@@ -45,7 +44,6 @@
 <translation id="1729533290416704613">Tha smachd aige cuideachd air an duilleag a chì thu nuair a nì thu lorg on Omnibox.</translation>
 <translation id="174123615272205933">Gnàthaichte</translation>
 <translation id="1744108098763830590">duilleag a’ chùlaibh</translation>
-<translation id="176587472219019965">Ui&amp;nneag ùr</translation>
 <translation id="1769104665586091481">Fosgail an ceangal ann an &amp;uinneag ùr</translation>
 <translation id="1779468444204342338">As lugha</translation>
 <translation id="1805822111539868586">Sgrùd na seallaidhean</translation>
@@ -80,7 +78,6 @@
 <translation id="2318143611928805047">Meud a’ phàipeir</translation>
 <translation id="2322193970951063277">Bannan-cinn is bannan-coise</translation>
 <translation id="2326931316514688470">&amp;Ath-luchdaich an aplacaid</translation>
-<translation id="2327492829706409234">Cuir an aplacaid an comas</translation>
 <translation id="2348176352564285430">Aplacaid: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">Tagh pasgan nan leudachan.</translation>
 <translation id="2379281330731083556">Dèan clò-bhualaidh a' cleachdadh còmhradh an t-siostaim... <ph name="SHORTCUT_KEY" /></translation>
@@ -98,14 +95,12 @@
 <translation id="2653275834716714682">Cur an àite teacsa</translation>
 <translation id="265390580714150011">Luach an raoin</translation>
 <translation id="2662876636500006917">Chrome Web Store</translation>
-<translation id="2678063897982469759">Cuir an comas a-rithist</translation>
 <translation id="2719936478972253983">Chaidh na briosgaidean a leanas a bhacadh</translation>
 <translation id="2721037002783622288">&amp;Lorg an dealbh le <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Dearbh an gràmar còmhla ris an litreachadh</translation>
 <translation id="2785873697295365461">Tuairisgeulaichean an fhaidhle</translation>
 <translation id="2825758591930162672">Iuchair phoblach a’ chuspair</translation>
-<translation id="2850541429955027218">Cuir ùrlar ris</translation>
 <translation id="2881076733170862447">Nuair a bhriogas tu air an leudachan</translation>
 <translation id="2889064240420137087">Fosgail an ceangal le…</translation>
 <translation id="2902127500170292085">Cha b’ urrainn dha <ph name="EXTENSION_NAME" /> conaltradh a dhèanamh leis a’ chlò-bhualadair seo. Dèan cinnteach gu bheil an clò-bhualadair ceangailte ris is feuch ris a-rithist.</translation>
@@ -132,7 +127,6 @@
 <translation id="3241680850019875542">Tagh pasgan root an leudachain a tha ri phacadh. Gus leudachan ùrachadh, tagh faidhle na h-iuchrach phrìobhaideach a thèid ath-chleachdadh cuideachd.</translation>
 <translation id="3275778913554317645">Fosgail mar uinneag</translation>
 <translation id="3280237271814976245">Sàbhail m&amp;ar...</translation>
-<translation id="3285322247471302225">&amp;Taba ùr</translation>
 <translation id="329838636886466101">Càraich</translation>
 <translation id="33022249435934718">Làmhrachain GDI</translation>
 <translation id="3303818374450886607">Lethbhric</translation>
@@ -167,11 +161,8 @@
 <translation id="385051799172605136">Air ais</translation>
 <translation id="3861977424605124250">Seall aig àm tòiseachaidh</translation>
 <translation id="3867944738977021751">Raointean an teisteanais</translation>
-<translation id="3905761538810670789">Càirich an aplacaid</translation>
-<translation id="3908501907586732282">Cuir an leudachan an comas</translation>
 <translation id="3909701002594999354">Seall a h-uile uidheam-sma&amp;chd</translation>
 <translation id="3909791450649380159">&amp;Geàrr</translation>
-<translation id="3927932062596804919">Diùlt</translation>
 <translation id="3936390757709632190">F&amp;osgail an fhuaim ann an taba ùr</translation>
 <translation id="3943582379552582368">&amp;Air ais</translation>
 <translation id="3948116654032448504">&amp;Lorg an dealbh le <ph name="SEARCH_ENGINE" /></translation>
@@ -213,7 +204,6 @@
 <translation id="4595560905247879544">Cha ghabh aplacaidean is leudachain atharrachadh ach leis a’ mhanaidsear (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Dh’atharraich leudachan an duilleag a chì thu nuair a dh’fhosglas tu taba ùr.</translation>
 <translation id="4643612240819915418">F&amp;osgail a’ video ann an taba ùr</translation>
-<translation id="4644205769234414680">Ceadaich ann an Incognito</translation>
 <translation id="4654801841330730814">Na h-uile</translation>
 <translation id="4677772697204437347">Cuimhne a’ GPU</translation>
 <translation id="4681930562518940301">F&amp;osgail an dealbh tùsail ann an taba ùr</translation>
@@ -225,7 +215,6 @@
 <translation id="4839303808932127586">Sàbhail a’ &amp;video mar...</translation>
 <translation id="4840096453115567876">A bheil thu airson am modh incognito fhàgail co-dhiù?</translation>
 <translation id="488785315393301722">Seall am mion-fhiosrachadh</translation>
-<translation id="4895799941222633551">Cruthaich ath-&amp;ghoirid…</translation>
 <translation id="4912643508233590958">Dùisgidhean tàimh</translation>
 <translation id="49265687513387605">Cha ghabh an sgrìn a chastadh.  Dèan cinnteach gun do dh’aontaich thu co-roinneadh na sgrìn agad nuair a dh’fhaighnicheadh dhìot.</translation>
 <translation id="4927753642311223124">Chan eil sgath ri fhaicinn an-seo, cum a’ dol.</translation>
@@ -234,7 +223,6 @@
 <translation id="4988526792673242964">Duilleagan</translation>
 <translation id="49896407730300355">Cuairtich a’ d&amp;ol tuathail</translation>
 <translation id="4989966318180235467">Sgrùd duilleag a’ chùlai&amp;bh</translation>
-<translation id="5027562294707732951">Cuir leudachan ris</translation>
 <translation id="5039804452771397117">Ceadaich</translation>
 <translation id="5057110919553308744">Nuair a bhriogas tu air an leudachan</translation>
 <translation id="5059526285558225588">Co-dhùin dè rud a thèid a cho-roinneadh</translation>
@@ -257,11 +245,9 @@
 <translation id="536638840841140142">Chan eil gin</translation>
 <translation id="5370819323174483825">&amp;Ath-luchdaich</translation>
 <translation id="5398572795982417028">Reifreans duilleige a tha taobh a-muigh nan crìochan, ’s e <ph name="MAXIMUM_PAGE" /> a’ chrìoch</translation>
-<translation id="5423753908060469325">Cruthaich ath-&amp;ghoirid…</translation>
 <translation id="5425042808445046667">Lean air a luchdadh a-nuas</translation>
 <translation id="5427459444770871191">&amp;Cuairtich a’ dol deiseil</translation>
 <translation id="5431318178759467895">Dath</translation>
-<translation id="5485102783864353244">Cuir an aplacaid ris</translation>
 <translation id="5486561344817861625">Dèan ath-thòiseachadh a’ bhrabhsair mas-fhìor</translation>
 <translation id="5509693895992845810">Sàbhail m&amp;ar…</translation>
 <translation id="5542132724887566711">Pròifil</translation>
@@ -338,10 +324,8 @@
 <translation id="6886871292305414135">Fosgail an ceangal ann an &amp;taba ùr</translation>
 <translation id="6892812721183419409">Fosgail an ceangal mar <ph name="USER" /></translation>
 <translation id="6900284862687837908">Aplacaid sa chùlaibh: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Rianaich na leudachain</translation>
 <translation id="6945221475159498467">Tagh</translation>
 <translation id="6955446738988643816">Sgrùd a’ phriob-uinneag</translation>
-<translation id="6970856801391541997">Clò-bhuail duilleagan sònraichte</translation>
 <translation id="6991665348624301627">Tagh ceann-uidhe</translation>
 <translation id="7005848115657603926">Rainse duilleige nach eil dligheach, cleachd <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Marghan aig a’ bhonn</translation>
@@ -349,7 +333,6 @@
 <translation id="7070484045139057854">Tha cead aige dàta na làraich a leughadh is atharrachadh</translation>
 <translation id="708060913198414444">Dèan lethbhreac de sheòladh na f&amp;uaime</translation>
 <translation id="7121728544325372695">Strìochagan tapaidh</translation>
-<translation id="7144856456372460176">Stàla&amp;ich <ph name="APP" />…</translation>
 <translation id="7175353351958621980">Air a luchdadh o:</translation>
 <translation id="7186088072322679094">Cum air a’ bhàr-inneal</translation>
 <translation id="7288676996127329262"><ph name="HORIZONTAL_DPI" />x<ph name="VERTICAL_DPI" /> dpi</translation>
@@ -453,7 +436,6 @@ Cum am faidhle iuchrach agad ann an àite sàbhailte. Bi agad ri tionndadh ùr a
 <translation id="9170848237812810038">&amp;Neo-dhèan</translation>
 <translation id="9215293857209265904">Chaidh “<ph name="EXTENSION_NAME" />” a chur ris</translation>
 <translation id="9218430445555521422">Suidhich mar a’ bhun-roghainn</translation>
-<translation id="93766956588638423">Càirich an leudachan</translation>
 <translation id="961012016278832836">Microsoft Edge dìleabach</translation>
 <translation id="961856697154696964">Sguab an dàta brabhsaidh às</translation>
 <translation id="994289308992179865">&amp;Lùb</translation>

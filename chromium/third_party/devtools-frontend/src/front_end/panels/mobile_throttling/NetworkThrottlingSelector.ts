@@ -10,7 +10,6 @@ import * as CrUXManager from '../../models/crux-manager/crux-manager.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import * as Lit from '../../ui/lit/lit.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
-import * as PanelsCommon from '../common/common.js';
 
 import {ThrottlingManager} from './ThrottlingManager.js';
 import type {NetworkThrottlingConditionsGroup} from './ThrottlingPresets.js';
@@ -19,38 +18,38 @@ const {render, html, Directives} = Lit;
 
 const UIStrings = {
   /**
-   * @description Text to indicate something is not enabled
+   * @description Text to indicate something is not enabled.
    */
   disabled: 'Disabled',
   /**
-   * @description Title for a group of configuration options
+   * @description Title for a group of configuration options.
    */
   presets: 'Presets',
   /**
-   * @description Text in Network Throttling Selector of the Network panel
+   * @description Text in network throttling selector of the Network panel.
    */
   custom: 'Custom',
   /**
-   * @description  Title for a network throttling group containing the request blocking option
+   * @description Title for a network throttling group containing the request blocking option.
    */
   blockingGroup: 'Blocking',
   /**
-   *@description Text with two placeholders separated by a colon
-   *@example {Node removed} PH1
-   *@example {div#id1} PH2
+   * @description Text with two placeholders separated by a colon.
+   * @example {Node removed} PH1
+   * @example {div#id1} PH2
    */
   sS: '{PH1}: {PH2}',
   /**
-   *@description Accessibility label for custom add network throttling option
-   *@example {Custom} PH1
+   * @description Accessibility label for custom add network throttling option.
+   * @example {Custom} PH1
    */
   addS: 'Add {PH1}',
   /**
-   *@description Text in Throttling Manager of the Network panel
+   * @description Text in throttling manager of the Network panel.
    */
   add: 'Add…',
   /**
-   * @description Text label for a selection box showing that a specific option is recommended for CPU or Network throttling.
+   * @description Text label for a selection box showing that a specific option is recommended for CPU or network throttling.
    * @example {Fast 4G} PH1
    * @example {4x slowdown} PH1
    */
@@ -72,6 +71,8 @@ interface ViewInput {
 }
 export type ViewFunction = (input: ViewInput, output: object, target: HTMLSelectElement) => void;
 
+const optionsMap = new WeakMap<HTMLOptionElement, SDK.NetworkManager.ThrottlingConditions>();
+
 export const DEFAULT_VIEW: ViewFunction = (input, output, target) => {
   // The title is usually an i18nLazyString except for custom values that are stored in the local storage in the form of a string.
   const title = (conditions: SDK.NetworkManager.ThrottlingConditions): string =>
@@ -82,7 +83,6 @@ export const DEFAULT_VIEW: ViewFunction = (input, output, target) => {
               .item(Platform.StringUtilities.toKebabCase(
                   ('i18nTitleKey' in condition && condition.i18nTitleKey) || title(condition)))
               .track({click: true})}`;
-  const optionsMap = new WeakMap<HTMLOptionElement, SDK.NetworkManager.ThrottlingConditions>();
   let selectedConditions = input.selectedConditions;
   function onSelect(event: Event): void {
     const element = (event.target as HTMLSelectElement | null);
@@ -93,17 +93,15 @@ export const DEFAULT_VIEW: ViewFunction = (input, output, target) => {
     if (!option) {
       return;
     }
-    if (option === element.options[element.options.length - 1]) {
+    const conditions = optionsMap.get(option);
+    if (conditions) {
+      selectedConditions = conditions;
+      input.onSelect(conditions);
+    } else {
       input.onAddCustomConditions();
       event.consume(true);
       if (selectedConditions) {
         element.value = title(selectedConditions);
-      }
-    } else {
-      const conditions = optionsMap.get(option);
-      if (conditions) {
-        selectedConditions = conditions;
-        input.onSelect(conditions);
       }
     }
   }
@@ -165,8 +163,25 @@ export interface EventTypes {
   [Events.CONDITIONS_CHANGED]: SDK.NetworkManager.ThrottlingConditions;
 }
 
-export class NetworkThrottlingSelect extends Common.ObjectWrapper.eventMixin<EventTypes, typeof UI.Widget.Widget>(
-    UI.Widget.Widget) {
+/**
+ * Computes the recommended network throttling preset based on CrUX RTT field
+ * metric data. Returns null if no RTT data is available or no preset matches.
+ */
+export function getRecommendedNetworkConditions(roundTripTimeMetricData?: CrUXManager.MetricResponse):
+    SDK.NetworkManager.Conditions|null {
+  if (roundTripTimeMetricData?.percentiles) {
+    const rtt = Number(roundTripTimeMetricData.percentiles.p75);
+    return SDK.NetworkManager.getRecommendedNetworkPreset(rtt);
+  }
+  return null;
+}
+
+const NetworkThrottlingSelectBase: Common.ObjectWrapper.EventMixin<EventTypes, typeof UI.Widget.Widget> =
+    Common.ObjectWrapper.eventMixin(
+        UI.Widget.Widget,
+    );
+
+export class NetworkThrottlingSelect extends NetworkThrottlingSelectBase {
   readonly #settings: Common.Settings.Settings;
   #recommendedConditions: SDK.NetworkManager.Conditions|null = null;
   #jslogContext?: string;
@@ -192,7 +207,8 @@ export class NetworkThrottlingSelect extends Common.ObjectWrapper.eventMixin<Eve
     currentConditions?: SDK.NetworkManager.Conditions,
     includeBlocking?: true,
   } = {},
-              settings = Common.Settings.Settings.instance(), view = DEFAULT_VIEW) {
+              settings: Common.Settings.Settings = Common.Settings.Settings.instance(),
+              view: ViewFunction = DEFAULT_VIEW) {
     super(element);
     this.#settings = settings;
     SDK.NetworkManager.customUserNetworkConditionsSetting(settings).addChangeListener(this.requestUpdate, this);
@@ -251,7 +267,9 @@ export class NetworkThrottlingSelect extends Common.ObjectWrapper.eventMixin<Eve
   #updateRecommendation = (): void => {
     const cruxManager = CrUXManager.CrUXManager.instance();
     const roundTripTimeMetricData = cruxManager.getSelectedFieldMetricData('round_trip_time');
-    this.recommendedConditions = PanelsCommon.ThrottlingUtils.getRecommendedNetworkConditions(roundTripTimeMetricData);
+    this.recommendedConditions = getRecommendedNetworkConditions(
+        roundTripTimeMetricData,
+    );
   };
 
   set bindToGlobalConditions(bind: boolean) {

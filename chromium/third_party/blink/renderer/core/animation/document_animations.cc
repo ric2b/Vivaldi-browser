@@ -46,6 +46,7 @@
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/named_animation_trigger_map.h"
+#include "third_party/blink/renderer/core/dom/tree_scope.h"
 #include "third_party/blink/renderer/core/execution_context/agent.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
@@ -396,8 +397,30 @@ void DocumentAnimations::Trace(Visitor* visitor) const {
   visitor->Trace(document_);
   visitor->Trace(timelines_);
   visitor->Trace(triggers_);
-  visitor->Trace(triggered_animations_);
-  visitor->Trace(global_deferred_timelines_);
+  visitor->Trace(css_animations_needing_trigger_attachment_);
+  visitor->Trace(global_deferred_timelines_by_scope_);
+}
+
+DeferredTimeline& DocumentAnimations::GetGlobalDeferredTimeline(
+    const TreeScope& tree_scope,
+    const AtomicString& name) {
+  auto result =
+      global_deferred_timelines_by_scope_.insert(&tree_scope, nullptr);
+  if (result.is_new_entry) {
+    result.stored_value->value =
+        MakeGarbageCollected<TreeScopeDeferredTimelineMap>();
+  }
+  return *result.stored_value->value->Map().Find(*document_, name);
+}
+
+DeferredTimeline* DocumentAnimations::FindExistingGlobalDeferredTimeline(
+    const TreeScope& tree_scope,
+    const AtomicString& name) const {
+  auto it = global_deferred_timelines_by_scope_.find(&tree_scope);
+  if (it == global_deferred_timelines_by_scope_.end() || !it->value) {
+    return nullptr;
+  }
+  return it->value->Map().FindExisting(name);
 }
 
 void DocumentAnimations::GetAnimationsTargetingTreeScope(
@@ -465,8 +488,7 @@ void DocumentAnimations::RemoveReplacedAnimations(
         animations_to_remove.push_back(*anim_it);
     }
   }
-  scoped_refptr<scheduler::EventLoop> event_loop =
-      document_->GetAgent().event_loop();
+  scheduler::EventLoop* event_loop = document_->GetAgent().event_loop();
 
   // The list of animations for removal is constructed in reverse composite
   // ordering for efficiency. Flip the ordering to ensure that events are
@@ -501,8 +523,10 @@ void DocumentAnimations::UpdateAnimationTriggerAttachments() {
     return;
   }
 
-  HeapHashSet<WeakMember<CSSAnimation>> triggered_animations;
-  triggered_animations.swap(triggered_animations_);
+  HeapHashSet<WeakMember<CSSAnimation>>
+      css_animations_needing_trigger_attachment;
+  css_animations_needing_trigger_attachment.swap(
+      css_animations_needing_trigger_attachment_);
 
   TriggerScopedNameMap* global_trigger_map =
       MakeGarbageCollected<TriggerScopedNameMap>();
@@ -515,12 +539,12 @@ void DocumentAnimations::UpdateAnimationTriggerAttachments() {
     }
   }
 
-  for (CSSAnimation* animation : triggered_animations) {
+  for (CSSAnimation* animation : css_animations_needing_trigger_attachment) {
     const Member<const StyleTriggerAttachmentVector>&
         animation_trigger_attachments = animation->GetTriggerAttachments();
     TriggerAttachmentMap relevant_attachments;
     if (animation_trigger_attachments) {
-      AddTriggeredAnimation(animation);
+      AddCSSAnimationNeedingTriggerAttachment(animation);
       FindRelevantTriggerAttachments(*animation, *global_trigger_map,
                                      relevant_attachments);
     }
@@ -530,8 +554,9 @@ void DocumentAnimations::UpdateAnimationTriggerAttachments() {
   }
 }
 
-void DocumentAnimations::AddTriggeredAnimation(CSSAnimation* animation) {
-  triggered_animations_.insert(animation);
+void DocumentAnimations::AddCSSAnimationNeedingTriggerAttachment(
+    CSSAnimation* animation) {
+  css_animations_needing_trigger_attachment_.insert(animation);
 }
 
 void DocumentAnimations::RetargetAnimationsForPseudoElement(

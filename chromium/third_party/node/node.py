@@ -11,7 +11,8 @@ import os
 
 
 def GetBinaryPath():
-  return "node"
+  import shutil
+  return shutil.which("node")
 #  if platform.machine() == 'arm64':
 #    darwin_path = 'mac_arm64'
 #    darwin_name = 'node-darwin-arm64'

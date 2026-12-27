@@ -15,72 +15,58 @@
 // IWYU pragma: private
 #include "../InternalHeaderCheck.h"
 
-#if defined(EIGEN_GPU_COMPILE_PHASE)
-
-#include <cfloat>
-
-#if defined(EIGEN_CUDA_ARCH)
-#include <math_constants.h>
-#endif
-
-#if defined(EIGEN_HIP_DEVICE_COMPILE)
-#include "Eigen/src/Core/arch/HIP/hcc/math_constants.h"
-#endif
-
-#endif
-
 // Define portable (u)int{32,64} types
 #include <cstdint>
 
 namespace Eigen {
 namespace numext {
-typedef std::uint8_t uint8_t;
-typedef std::int8_t int8_t;
-typedef std::uint16_t uint16_t;
-typedef std::int16_t int16_t;
-typedef std::uint32_t uint32_t;
-typedef std::int32_t int32_t;
-typedef std::uint64_t uint64_t;
-typedef std::int64_t int64_t;
+using uint8_t = std::uint8_t;
+using int8_t = std::int8_t;
+using uint16_t = std::uint16_t;
+using int16_t = std::int16_t;
+using uint32_t = std::uint32_t;
+using int32_t = std::int32_t;
+using uint64_t = std::uint64_t;
+using int64_t = std::int64_t;
 
 template <size_t Size>
 struct get_integer_by_size {
-  typedef void signed_type;
-  typedef void unsigned_type;
+  using signed_type = void;
+  using unsigned_type = void;
 };
 template <>
 struct get_integer_by_size<1> {
-  typedef int8_t signed_type;
-  typedef uint8_t unsigned_type;
+  using signed_type = int8_t;
+  using unsigned_type = uint8_t;
 };
 template <>
 struct get_integer_by_size<2> {
-  typedef int16_t signed_type;
-  typedef uint16_t unsigned_type;
+  using signed_type = int16_t;
+  using unsigned_type = uint16_t;
 };
 template <>
 struct get_integer_by_size<4> {
-  typedef int32_t signed_type;
-  typedef uint32_t unsigned_type;
+  using signed_type = int32_t;
+  using unsigned_type = uint32_t;
 };
 template <>
 struct get_integer_by_size<8> {
-  typedef int64_t signed_type;
-  typedef uint64_t unsigned_type;
+  using signed_type = int64_t;
+  using unsigned_type = uint64_t;
 };
 }  // namespace numext
 }  // namespace Eigen
 
 namespace Eigen {
 
-typedef EIGEN_DEFAULT_DENSE_INDEX_TYPE DenseIndex;
+using DenseIndex = EIGEN_DEFAULT_DENSE_INDEX_TYPE;
 
 /**
  * \brief The Index type as used for the API.
  * \details To change this, \c \#define the preprocessor symbol \c EIGEN_DEFAULT_DENSE_INDEX_TYPE.
  * \sa \blank \ref TopicPreprocessorDirectives, StorageIndex.
  */
-typedef EIGEN_DEFAULT_DENSE_INDEX_TYPE Index;
+using Index = EIGEN_DEFAULT_DENSE_INDEX_TYPE;
 
 namespace internal {
 
@@ -110,27 +96,27 @@ using std::true_type;
 
 template <typename T>
 struct remove_all {
-  typedef T type;
+  using type = T;
 };
 template <typename T>
 struct remove_all<const T> {
-  typedef typename remove_all<T>::type type;
+  using type = typename remove_all<T>::type;
 };
 template <typename T>
 struct remove_all<T const&> {
-  typedef typename remove_all<T>::type type;
+  using type = typename remove_all<T>::type;
 };
 template <typename T>
 struct remove_all<T&> {
-  typedef typename remove_all<T>::type type;
+  using type = typename remove_all<T>::type;
 };
 template <typename T>
 struct remove_all<T const*> {
-  typedef typename remove_all<T>::type type;
+  using type = typename remove_all<T>::type;
 };
 template <typename T>
 struct remove_all<T*> {
-  typedef typename remove_all<T>::type type;
+  using type = typename remove_all<T>::type;
 };
 
 template <typename T>
@@ -164,23 +150,23 @@ using void_t = void;
 
 template <typename T>
 struct add_const_on_value_type {
-  typedef const T type;
+  using type = const T;
 };
 template <typename T>
 struct add_const_on_value_type<T&> {
-  typedef T const& type;
+  using type = const T&;
 };
 template <typename T>
 struct add_const_on_value_type<T*> {
-  typedef T const* type;
+  using type = const T*;
 };
 template <typename T>
 struct add_const_on_value_type<T* const> {
-  typedef T const* const type;
+  using type = const T* const;
 };
 template <typename T>
 struct add_const_on_value_type<T const* const> {
-  typedef T const* const type;
+  using type = const T* const;
 };
 
 template <typename T>
@@ -284,14 +270,14 @@ struct result_of;
 
 template <typename F, typename... ArgTypes>
 struct result_of<F(ArgTypes...)> {
-  typedef std::invoke_result_t<F, ArgTypes...> type1;
-  typedef remove_cvref_t<type1> type;
+  using type1 = std::invoke_result_t<F, ArgTypes...>;
+  using type = remove_cvref_t<type1>;
 };
 #else
 template <typename T>
 struct result_of {
-  typedef std::result_of_t<T> type1;
-  typedef remove_cvref_t<type1> type;
+  using type1 = std::result_of_t<T>;
+  using type = remove_cvref_t<type1>;
 };
 #endif
 
@@ -311,23 +297,19 @@ template <typename T, typename IndexType = Index, typename EnableIf = void>
 struct has_nullary_operator : std::false_type {};
 
 template <typename T, typename IndexType>
-struct has_nullary_operator<T, IndexType, std::enable_if_t<(sizeof(decltype(std::declval<const T&>()())) > 0)>>
-    : std::true_type {};
+struct has_nullary_operator<T, IndexType, void_t<decltype(std::declval<const T&>()())>> : std::true_type {};
 
 template <typename T, typename IndexType = Index, typename EnableIf = void>
 struct has_unary_operator : std::false_type {};
 
 template <typename T, typename IndexType>
-struct has_unary_operator<T, IndexType,
-                          std::enable_if_t<(sizeof(decltype(std::declval<const T&>()(IndexType(0)))) > 0)>>
-    : std::true_type {};
+struct has_unary_operator<T, IndexType, void_t<decltype(std::declval<const T&>()(IndexType(0)))>> : std::true_type {};
 
 template <typename T, typename IndexType = Index, typename EnableIf = void>
 struct has_binary_operator : std::false_type {};
 
 template <typename T, typename IndexType>
-struct has_binary_operator<
-    T, IndexType, std::enable_if_t<(sizeof(decltype(std::declval<const T&>()(IndexType(0), IndexType(0)))) > 0)>>
+struct has_binary_operator<T, IndexType, void_t<decltype(std::declval<const T&>()(IndexType(0), IndexType(0)))>>
     : std::true_type {};
 
 /** \internal Computes the least common multiple of two positive integer A and B
@@ -424,6 +406,13 @@ template <>
 constexpr EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool equal_strict(const double& x, const double& y) {
   return std::equal_to<double>()(x, y);
 }
+
+#ifndef EIGEN_GPU_COMPILE_PHASE
+template <>
+constexpr EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool equal_strict(const long double& x, const long double& y) {
+  return std::equal_to<long double>()(x, y);
+}
+#endif
 #endif
 
 /**
@@ -434,6 +423,12 @@ template <typename X>
 constexpr EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool is_exactly_zero(const X& x) {
   return equal_strict(x, typename NumTraits<X>::Literal{0});
 }
+
+// Unlike is_exactly_zero, inspect supported binary float/double encodings so DAZ cannot hide a subnormal.
+// Both signed zeros compare as zero. Other scalar types retain their usual equality semantics.
+// Defined in MathFunctions.h, after binary_floating_point_traits.
+template <typename X>
+EIGEN_DEVICE_FUNC EIGEN_STRONG_INLINE bool is_exactly_zero_no_flush(const X& x);
 
 /**
  * \internal Performs an exact comparison of x to one, e.g. to decide whether a factor needs to be multiplied.
@@ -459,6 +454,13 @@ template <>
 constexpr EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool not_equal_strict(const double& x, const double& y) {
   return std::not_equal_to<double>()(x, y);
 }
+
+#ifndef EIGEN_GPU_COMPILE_PHASE
+template <>
+constexpr EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool not_equal_strict(const long double& x, const long double& y) {
+  return std::not_equal_to<long double>()(x, y);
+}
+#endif
 #endif
 
 }  // end namespace numext

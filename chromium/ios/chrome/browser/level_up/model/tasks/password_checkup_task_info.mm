@@ -24,12 +24,11 @@ class PasswordCheckupTaskInfo : public TaskInfo {
     return l10n_util::GetStringUTF8(IDS_IOS_LEVEL_UP_FEATURE_PASSWORD_CHECKUP);
   }
   std::string GetTaskDescription() const override {
-    return "Check your saved passwords for security issues";
+    return l10n_util::GetStringUTF8(
+        IDS_IOS_LEVEL_UP_FEATURE_PASSWORD_CHECKUP_DESCRIPTION);
   }
-  std::string GetIconSymbolName() const override {
-    return base::SysNSStringToUTF8(kPasswordManagerSymbol);
-  }
-  bool IsCustomSymbol() const override { return true; }
+  Symbol GetIconSymbol() const override { return SymbolPasswordManager; }
+  bool IsMulticolorIcon() const override { return true; }
   LevelUpTaskCategory GetCategory() const override {
     return LevelUpTaskCategory::kSafety;
   }
@@ -41,11 +40,12 @@ class PasswordCheckupTaskInfo : public TaskInfo {
         IDS_IOS_LEVEL_UP_TASK_COMPLETED_PASSWORD_CHECKUP);
   }
   TaskInfo::NavigationAction GetNavigationAction() const override {
-    return base::BindRepeating(^(CommandDispatcher* dispatcher) {
-      id<PopupMenuCommands> handler =
-          HandlerForProtocol(dispatcher, PopupMenuCommands);
-      [handler showLevelUpPasswordCheckupWalkthroughIPH];
-    });
+    return base::BindRepeating(
+        ^(CommandDispatcher* dispatcher, Browser* browser) {
+          id<PopupMenuCommands> handler =
+              HandlerForProtocol(dispatcher, PopupMenuCommands);
+          [handler showLevelUpPasswordCheckupWalkthroughIPH];
+        });
   }
 };
 

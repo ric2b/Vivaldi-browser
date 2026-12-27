@@ -8,6 +8,8 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/test_future.h"
+#include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_edit_model.h"
 #include "chrome/browser/ui/omnibox/test_omnibox_view.h"
@@ -22,6 +24,8 @@
 #include "content/public/test/test_web_ui.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/models/menu_model.h"
 #include "ui/gfx/geometry/point.h"
 
@@ -34,6 +38,7 @@ class OmniboxPopupHandlerTest : public ChromeRenderViewHostTestHarness {
 
   void SetUp() override {
     ChromeRenderViewHostTestHarness::SetUp();
+    ui::TestClipboard::CreateForCurrentThread();
     web_ui_.set_web_contents(web_contents());
     omnibox_popup_ui_ = std::make_unique<OmniboxPopupUI>(&web_ui_);
     handler_ = std::make_unique<OmniboxPopupHandler>(
@@ -42,11 +47,13 @@ class OmniboxPopupHandlerTest : public ChromeRenderViewHostTestHarness {
         /*controller=*/nullptr);
     embedder_ = std::make_unique<TestEmbedder>();
     handler_->set_embedder(embedder_->GetWeakPtr());
+    page_.FlushForTesting();
   }
 
   void TearDown() override {
     handler_.reset();
     omnibox_popup_ui_.reset();
+    ui::Clipboard::DestroyClipboardForCurrentThread();
     ChromeRenderViewHostTestHarness::TearDown();
   }
 
@@ -67,9 +74,38 @@ TEST_F(OmniboxPopupHandlerTest, OnShow) {
 }
 
 TEST_F(OmniboxPopupHandlerTest, SetFocus) {
-  EXPECT_CALL(page_, SetFocus(true));
+  EXPECT_CALL(page_, SetFocus(true, false, false));
   handler_->SetFocus(true);
   page_.FlushForTesting();
+}
+
+TEST_F(OmniboxPopupHandlerTest, SetFocusWithQueryZps) {
+  EXPECT_CALL(page_, SetFocus(true, true, false));
+  handler_->SetFocus(true, /*query_zps=*/true);
+  page_.FlushForTesting();
+}
+
+TEST_F(OmniboxPopupHandlerTest, SetFocusWithSelectAll) {
+  EXPECT_CALL(page_, SetFocus(true, true, true));
+  handler_->SetFocus(true, /*query_zps=*/true, /*select_all=*/true);
+  page_.FlushForTesting();
+}
+
+TEST_F(OmniboxPopupHandlerTest, SetFocusWithoutQueryZps) {
+  EXPECT_CALL(page_, SetFocus(false, false, false));
+  handler_->SetFocus(false, /*query_zps=*/false);
+  page_.FlushForTesting();
+}
+
+TEST_F(OmniboxPopupHandlerTest, ClearPopup) {
+  EXPECT_CALL(page_, ClearPopup(testing::_))
+      .WillOnce([](omnibox_popup::mojom::Page::ClearPopupCallback callback) {
+        std::move(callback).Run();
+      });
+  base::test::TestFuture<void> future;
+  handler_->ClearPopup(future.GetCallback());
+  page_.FlushForTesting();
+  EXPECT_TRUE(future.Wait());
 }
 
 TEST_F(OmniboxPopupHandlerTest, ShowContextMenu) {
@@ -94,11 +130,24 @@ TEST_F(OmniboxPopupHandlerTest, SetInputState) {
         EXPECT_EQ(state->permanent_display_text, permanent_display_text);
         EXPECT_TRUE(state->show_full_url);
         EXPECT_TRUE(state->query_zps);
+        EXPECT_TRUE(state->is_tab_switch);
       });
   handler_->SetInputState(test_text, test_selection,
                           /*user_input_in_progress=*/true, full_url,
                           /*is_focused=*/true, permanent_display_text,
-                          show_full_url, query_zps);
+                          show_full_url, query_zps,
+                          /*keyword_model=*/nullptr,
+                          /*is_tab_switch=*/true);
+  page_.FlushForTesting();
+}
+
+TEST_F(OmniboxPopupHandlerTest, SyncsDefaultSearchProvider) {
+  EXPECT_CALL(page_, SetDefaultSearchProvider(testing::_));
+  handler_->OnTemplateURLServiceChanged();
+  page_.FlushForTesting();
+
+  EXPECT_CALL(page_, SetDefaultSearchProvider(testing::_));
+  handler_->RequestInputState();
   page_.FlushForTesting();
 }
 
@@ -118,7 +167,8 @@ TEST_F(OmniboxPopupHandlerTest, OnSelectionChangedSequenceGuard) {
   handler_->SetInputState("test", gfx::Range(0, 0),
                           /*user_input_in_progress=*/false, /*full_url=*/"",
                           /*is_focused=*/true, /*permanent_display_text=*/"",
-                          /*show_full_url=*/false, /*query_zps=*/false);
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
 
   // A call with stale sequence number 0 should be discarded.
   gfx::Range selection2(2, 6);
@@ -178,7 +228,8 @@ TEST_F(OmniboxPopupHandlerTest, OnInputClearedSequenceGuard) {
   handler_->SetInputState("test", gfx::Range(0, 0),
                           /*user_input_in_progress=*/false, /*full_url=*/"",
                           /*is_focused=*/true, /*permanent_display_text=*/"",
-                          /*show_full_url=*/false, /*query_zps=*/false);
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
   omnibox_controller->edit_model()->SetUserText(u"some text");
   test_omnibox_view->SetWindowTextAndCaretPos(u"some text", 0, false, false);
 
@@ -207,7 +258,8 @@ TEST_F(OmniboxPopupHandlerTest, RevertSequenceGuard) {
   handler_->SetInputState("test", gfx::Range(0, 0),
                           /*user_input_in_progress=*/false, /*full_url=*/"",
                           /*is_focused=*/true, /*permanent_display_text=*/"",
-                          /*show_full_url=*/false, /*query_zps=*/false);
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
   omnibox_controller->edit_model()->SetUserText(u"draft text");
 
   handler_->Revert(/*sequence_number=*/0);
@@ -238,7 +290,8 @@ TEST_F(OmniboxPopupHandlerTest, OnPasteSequenceGuard) {
   handler_->SetInputState("test", gfx::Range(0, 0),
                           /*user_input_in_progress=*/false, /*full_url=*/"",
                           /*is_focused=*/true, /*permanent_display_text=*/"",
-                          /*show_full_url=*/false, /*query_zps=*/false);
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
 
   // A call with stale sequence number 0 should be discarded.
   handler_->OnPaste("pasted text", gfx::Range(11, 11), /*sequence_number=*/0);
@@ -256,6 +309,8 @@ TEST_F(OmniboxPopupHandlerTest, OnPasteUpdatesEditModel) {
       std::make_unique<testing::NiceMock<MockOmniboxEditModel>>(
           omnibox_controller.get());
   auto* mock_edit_model_ptr = mock_edit_model.get();
+  TestOmniboxView test_view(omnibox_controller.get());
+  mock_edit_model_ptr->set_view(&test_view);
   omnibox_controller->SetEditModelForTesting(std::move(mock_edit_model));
 
   testing::NiceMock<MockOmniboxPopupPage> local_page;
@@ -266,7 +321,8 @@ TEST_F(OmniboxPopupHandlerTest, OnPasteUpdatesEditModel) {
   handler_->SetInputState("test", gfx::Range(0, 0),
                           /*user_input_in_progress=*/false, /*full_url=*/"",
                           /*is_focused=*/true, /*permanent_display_text=*/"",
-                          /*show_full_url=*/false, /*query_zps=*/false);
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
 
   // OnPaste with valid sequence number 1 should:
   // 1. Invoke model->OnPaste() (recording Omnibox.Paste histogram).
@@ -290,10 +346,228 @@ TEST_F(OmniboxPopupHandlerTest, OnPasteUpdatesEditModel) {
   handler_->OnPaste("https://example.com", gfx::Range(19, 19),
                     /*sequence_number=*/1);
   histogram_tester.ExpectBucketCount("Omnibox.Paste", 1, 1);
+  EXPECT_EQ(test_view.GetText(), u"https://example.com");
+  EXPECT_EQ(test_view.GetSelectionBounds(), gfx::Range(19, 19));
 
+  mock_edit_model_ptr->set_view(nullptr);
   // Reset the handler to avoid dangling raw_ptr to the local
   // omnibox_controller.
   handler_.reset();
+}
+
+TEST_F(OmniboxPopupHandlerTest, OnCutOrCopySequenceGuard) {
+  auto omnibox_controller = std::make_unique<OmniboxController>(
+      std::make_unique<TestOmniboxClient>());
+  testing::NiceMock<MockOmniboxPopupPage> local_page;
+  handler_ = std::make_unique<OmniboxPopupHandler>(
+      mojo::PendingReceiver<omnibox_popup::mojom::PageHandler>(),
+      local_page.BindAndGetRemote(), web_contents(), omnibox_controller.get());
+
+  handler_->SetInputState("https://example.com/", gfx::Range(0, 0),
+                          /*user_input_in_progress=*/false, /*full_url=*/"",
+                          /*is_focused=*/true, /*permanent_display_text=*/"",
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
+
+  // Stale call (sequence 0) discarded.
+  handler_->OnCutOrCopy(/*sequence_number=*/0, /*is_cut=*/false,
+                        "https://example.com/",
+                        /*selection=*/gfx::Range(0, 20));
+
+  // Active call (sequence 1) accepted.
+  handler_->OnCutOrCopy(/*sequence_number=*/1, /*is_cut=*/true,
+                        "https://example.com/",
+                        /*selection=*/gfx::Range(0, 20));
+
+  handler_.reset();
+}
+
+TEST_F(OmniboxPopupHandlerTest, OnCutUpdatesEditModel) {
+  auto omnibox_controller = std::make_unique<OmniboxController>(
+      std::make_unique<TestOmniboxClient>());
+  auto mock_edit_model =
+      std::make_unique<testing::NiceMock<MockOmniboxEditModel>>(
+          omnibox_controller.get());
+  auto* mock_edit_model_ptr = mock_edit_model.get();
+  TestOmniboxView test_view(omnibox_controller.get());
+  mock_edit_model_ptr->set_view(&test_view);
+  omnibox_controller->SetEditModelForTesting(std::move(mock_edit_model));
+
+  testing::NiceMock<MockOmniboxPopupPage> local_page;
+  handler_ = std::make_unique<OmniboxPopupHandler>(
+      mojo::PendingReceiver<omnibox_popup::mojom::PageHandler>(),
+      local_page.BindAndGetRemote(), web_contents(), omnibox_controller.get());
+
+  handler_->SetInputState("https://example.com/", gfx::Range(0, 0),
+                          /*user_input_in_progress=*/false, /*full_url=*/"",
+                          /*is_focused=*/true, /*permanent_display_text=*/"",
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
+
+  // OnCut (is_cut = true) cutting "example" (range 8-15) from
+  // "https://example.com/" should pass text_differs = true, just_deleted_text =
+  // true, new_selection = (8, 8).
+  std::u16string expected_new_text = u"https://.com/";
+  EXPECT_CALL(
+      *mock_edit_model_ptr,
+      OnAfterPossibleChange(
+          testing::AllOf(
+              testing::Field(&OmniboxView::StateChanges::text_differs, true),
+              testing::Field(&OmniboxView::StateChanges::just_deleted_text,
+                             true),
+              testing::Field(&OmniboxView::StateChanges::new_selection,
+                             gfx::Range(8, 8)),
+              testing::Field(&OmniboxView::StateChanges::new_text,
+                             testing::Pointee(expected_new_text))),
+          /*allow_keyword_ui_change=*/true))
+      .WillOnce(testing::Return(true));
+  EXPECT_CALL(*mock_edit_model_ptr, OnChanged()).Times(1);
+
+  handler_->OnCutOrCopy(/*sequence_number=*/1, /*is_cut=*/true,
+                        "https://example.com/",
+                        /*selection=*/gfx::Range(8, 15));
+
+  EXPECT_EQ(test_view.GetText(), expected_new_text);
+  EXPECT_EQ(test_view.GetSelectionBounds(), gfx::Range(8, 8));
+
+  mock_edit_model_ptr->set_view(nullptr);
+  handler_.reset();
+}
+
+TEST_F(OmniboxPopupHandlerTest, OnCopyUpdatesEditModel) {
+  base::HistogramTester histogram_tester;
+  auto omnibox_controller = std::make_unique<OmniboxController>(
+      std::make_unique<TestOmniboxClient>());
+  auto mock_edit_model =
+      std::make_unique<testing::NiceMock<MockOmniboxEditModel>>(
+          omnibox_controller.get());
+  auto* mock_edit_model_ptr = mock_edit_model.get();
+  omnibox_controller->SetEditModelForTesting(std::move(mock_edit_model));
+
+  testing::NiceMock<MockOmniboxPopupPage> local_page;
+  handler_ = std::make_unique<OmniboxPopupHandler>(
+      mojo::PendingReceiver<omnibox_popup::mojom::PageHandler>(),
+      local_page.BindAndGetRemote(), web_contents(), omnibox_controller.get());
+
+  handler_->SetInputState("https://example.com/", gfx::Range(0, 0),
+                          /*user_input_in_progress=*/false, /*full_url=*/"",
+                          /*is_focused=*/true, /*permanent_display_text=*/"",
+                          /*show_full_url=*/false, /*query_zps=*/false,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
+
+  // Set focus on edit model to record last_omnibox_focus timestamp.
+  mock_edit_model_ptr->OnSetFocus(/*control_down=*/false);
+
+  // OnCopy (is_cut = false) select all (range 0-20) should pass text_differs =
+  // false, just_deleted_text = false, new_selection = (0, 20), and log cut/copy
+  // histogram.
+  std::u16string expected_text = u"https://example.com/";
+  EXPECT_CALL(
+      *mock_edit_model_ptr,
+      OnAfterPossibleChange(
+          testing::AllOf(
+              testing::Field(&OmniboxView::StateChanges::text_differs, false),
+              testing::Field(&OmniboxView::StateChanges::just_deleted_text,
+                             false),
+              testing::Field(&OmniboxView::StateChanges::new_selection,
+                             gfx::Range(0, 20)),
+              testing::Field(&OmniboxView::StateChanges::new_text,
+                             testing::Pointee(expected_text))),
+          /*allow_keyword_ui_change=*/true))
+      .WillOnce(testing::Return(true));
+
+  handler_->OnCutOrCopy(/*sequence_number=*/1, /*is_cut=*/false,
+                        "https://example.com/",
+                        /*selection=*/gfx::Range(0, 20));
+
+  histogram_tester.ExpectBucketCount(
+      OmniboxEditModel::kCutOrCopyAllTextHistogram, 1, 1);
+  histogram_tester.ExpectTotalCount("Omnibox.FocusToCutOrCopyAllTextTime", 1);
+  histogram_tester.ExpectTotalCount(
+      "Omnibox.FocusToCutOrCopyAllTextTime.ByPageContext.OTHER", 1);
+  histogram_tester.ExpectTotalCount(
+      "Omnibox.FocusToCutOrCopyAllTextTime.TypedSuggest", 1);
+  histogram_tester.ExpectTotalCount(
+      "Omnibox.FocusToCutOrCopyAllTextTime.TypedSuggest.ByPageContext.OTHER",
+      1);
+
+  handler_.reset();
+}
+
+TEST_F(OmniboxPopupHandlerTest, OnCopyZeroSuggestUpdatesEditModel) {
+  base::HistogramTester histogram_tester;
+  auto omnibox_controller = std::make_unique<OmniboxController>(
+      std::make_unique<TestOmniboxClient>());
+  auto mock_edit_model =
+      std::make_unique<testing::NiceMock<MockOmniboxEditModel>>(
+          omnibox_controller.get());
+  auto* mock_edit_model_ptr = mock_edit_model.get();
+  omnibox_controller->SetEditModelForTesting(std::move(mock_edit_model));
+
+  testing::NiceMock<MockOmniboxPopupPage> local_page;
+  handler_ = std::make_unique<OmniboxPopupHandler>(
+      mojo::PendingReceiver<omnibox_popup::mojom::PageHandler>(),
+      local_page.BindAndGetRemote(), web_contents(), omnibox_controller.get());
+
+  handler_->SetInputState("https://example.com/", gfx::Range(0, 0),
+                          /*user_input_in_progress=*/false, /*full_url=*/"",
+                          /*is_focused=*/true, /*permanent_display_text=*/"",
+                          /*show_full_url=*/false, /*query_zps=*/true,
+                          /*keyword_model=*/nullptr, /*is_tab_switch=*/false);
+
+  // Set focus on edit model to record last_omnibox_focus timestamp.
+  mock_edit_model_ptr->OnSetFocus(/*control_down=*/false);
+
+  // Start ZeroSuggest input on autocomplete controller to make IsZeroSuggest()
+  // true.
+  AutocompleteInput zero_suggest_input(
+      u"", metrics::OmniboxEventProto::NTP,
+      ChromeAutocompleteSchemeClassifier(profile()));
+  zero_suggest_input.set_focus_type(
+      metrics::OmniboxFocusType::INTERACTION_FOCUS);
+  omnibox_controller->autocomplete_controller()->Start(zero_suggest_input);
+
+  std::u16string expected_text = u"https://example.com/";
+  EXPECT_CALL(
+      *mock_edit_model_ptr,
+      OnAfterPossibleChange(
+          testing::AllOf(
+              testing::Field(&OmniboxView::StateChanges::text_differs, false),
+              testing::Field(&OmniboxView::StateChanges::just_deleted_text,
+                             false),
+              testing::Field(&OmniboxView::StateChanges::new_selection,
+                             gfx::Range(0, 20)),
+              testing::Field(&OmniboxView::StateChanges::new_text,
+                             testing::Pointee(expected_text))),
+          /*allow_keyword_ui_change=*/true))
+      .WillOnce(testing::Return(true));
+
+  handler_->OnCutOrCopy(/*sequence_number=*/1, /*is_cut=*/false,
+                        "https://example.com/",
+                        /*selection=*/gfx::Range(0, 20));
+
+  histogram_tester.ExpectBucketCount(
+      OmniboxEditModel::kCutOrCopyAllTextHistogram, 1, 1);
+  histogram_tester.ExpectTotalCount("Omnibox.FocusToCutOrCopyAllTextTime", 1);
+  histogram_tester.ExpectTotalCount(
+      "Omnibox.FocusToCutOrCopyAllTextTime.ZeroSuggest", 1);
+  histogram_tester.ExpectTotalCount(
+      "Omnibox.FocusToCutOrCopyAllTextTime.ZeroSuggest.ByPageContext.OTHER", 1);
+
+  handler_.reset();
+}
+
+TEST_F(OmniboxPopupHandlerTest, SetEditHistoryState) {
+  EXPECT_FALSE(handler_->can_undo());
+  EXPECT_FALSE(handler_->can_redo());
+
+  handler_->SetEditHistoryState(/*can_undo=*/true, /*can_redo=*/false);
+  EXPECT_TRUE(handler_->can_undo());
+  EXPECT_FALSE(handler_->can_redo());
+
+  handler_->SetEditHistoryState(/*can_undo=*/true, /*can_redo=*/true);
+  EXPECT_TRUE(handler_->can_undo());
+  EXPECT_TRUE(handler_->can_redo());
 }
 
 }  // namespace

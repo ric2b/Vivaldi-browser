@@ -12,6 +12,7 @@ source_set("download") {
   public_deps = [
     "//base",
     "//chrome/browser:browser_public_dependencies",
+    "//chrome/browser/ui:unload_controller",
     "//components/download/public/common:public",
     "//components/offline_items_collection/core",
     "//content/public/browser",
@@ -31,6 +32,7 @@ source_set("download") {
     "//chrome/browser/ui/hats",
     "//chrome/browser/ui/views:layout_provider",
     "//chrome/browser/ui/views/accessibility",
+    "//chrome/browser/ui/views/frame:browser_view_header",
     "//components/constrained_window",
     "//components/safe_browsing/core/common:features",
     "//components/safe_browsing/core/common:safe_browsing_prefs",
@@ -45,6 +47,7 @@ source_set("download") {
       # Download bubble UI is not used on ChromeOS.
       "bubble/download_bubble_contents_view.cc",
       "bubble/download_bubble_contents_view.h",
+      "bubble/download_bubble_mode.h",
       "bubble/download_bubble_navigation_handler.h",
       "bubble/download_bubble_partial_view.cc",
       "bubble/download_bubble_partial_view.h",
@@ -102,5 +105,8 @@ source_set("download") {
       "//components/safe_browsing/core/common:safe_browsing_prefs",
       "//ui/strings:ui_strings_grit",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
+    }
   }
 }

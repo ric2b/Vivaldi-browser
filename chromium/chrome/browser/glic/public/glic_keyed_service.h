@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_PUBLIC_GLIC_KEYED_SERVICE_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_PUBLIC_GLIC_KEYED_SERVICE_H_
 #define CHROME_BROWSER_GLIC_PUBLIC_GLIC_KEYED_SERVICE_H_
 
 #include <memory>
@@ -18,7 +18,9 @@
 #include "build/build_config.h"
 #include "chrome/browser/glic/common/local_hotkey_manager.h"
 #include "chrome/browser/glic/glic_metrics.h"
+#include "chrome/browser/glic/glic_warming_checks.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "chrome/browser/glic/host/glic_warming_scheduler.h"
 #include "chrome/browser/glic/host/glic_web_client_access.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
@@ -50,6 +52,7 @@ namespace glic {
 
 class AuthController;
 class ContextualCueingService;
+class GlicActivityManager;
 class GlicActorPolicyChecker;
 class GlicEnabling;
 class GlicMetrics;
@@ -58,10 +61,8 @@ class GlicShareImageHandler;
 class GlicTabDataObserver;
 class GlicTabFaviconObserver;
 class GlicInstanceCoordinator;
-
-#if !BUILDFLAG(IS_ANDROID)
 class GlicExperimentalOptInController;
-#endif
+class GlicExperimentalTriggeringTransportHandlerFactory;
 
 enum class GlicPrewarmingChecksResult;
 
@@ -102,14 +103,23 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
   // KeyedService
   void Shutdown() override;
 
+  // Show, summon or activate the panel. If `bwi` is non-null, attach the panel
+  // to its Browser.
+  virtual void ShowUI(BrowserWindowInterface* bwi,
+                      mojom::InvocationSource source);
+
   // Show, summon or activate the panel, or close it if it's already active and
   // prevent_close is false. If `bwi` is non-null, attach the panel to its
   // Browser.
-  // TODO(b:448888544): remove `prevent_close` in favor of a Show method.
+  // TODO(b:448888544): remove `prevent_close` in favor of ShowUI.
 
   virtual void ToggleUI(BrowserWindowInterface* bwi,
                         bool prevent_close,
                         mojom::InvocationSource source);
+
+  // Returns whether `ToggleUI(bwi, /*prevent_close=*/false, ...)` would close a
+  // panel rather than open one.
+  virtual bool WouldToggleUIClose(BrowserWindowInterface* bwi) const;
 
   // Invokes Glic with the given options and automatically submits the prompt.
   // Access is restricted to authorized callers via InvokeWithAutoSubmitPasskey.
@@ -138,9 +148,9 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
   GlicEnabling& enabling() { return *enabling_.get(); }
 
   GlicMetrics* metrics() { return metrics_.get(); }
-#if !BUILDFLAG(IS_ANDROID)
+
   virtual GlicExperimentalOptInController& opt_in_controller();
-#endif
+
   virtual GlicInstanceCoordinator& instance_coordinator() const;
 
   // Return a `GlicActiveInstanceSharingManager` which tracks the sharing state
@@ -204,12 +214,13 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
                          content::RenderFrameHost* frame,
                          const ::GURL& src_url);
 
-  AuthController& GetAuthController() { return *auth_controller_; }
+  // Null when IsGlicNoWebviewEnabled() is true.
+  AuthController* GetAuthController() { return auth_controller_.get(); }
 
   void AddPreloadCallback(base::OnceCallback<void()> callback);
 
-  virtual void TryPreload();
-  void TryPreloadAfterDelay();
+  virtual void TryPreload(GlicWarmingTrigger trigger);
+  void TryPreloadAfterDelay(GlicWarmingTrigger trigger);
   void Reload(content::RenderFrameHost* render_frame_host);
   // Close the active embedder for an instance associated with this render frame
   // host.
@@ -221,6 +232,11 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
 
   // Used only for testing purposes.
   void reset_profile_for_test() { profile_ = nullptr; }
+  void ShowExperimentalOptInDialogForTesting(
+      content::WebContents* web_contents);
+  GlicWarmingScheduler& GetColdWarmingSchedulerForTesting() {
+    return cold_warming_scheduler_;
+  }
 
   base::WeakPtr<GlicKeyedService> GetWeakPtr();
 
@@ -245,6 +261,8 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
 
   bool HasActorPolicyChecker() const { return !!actor_policy_checker_; }
 
+  GlicActivityManager& activity_manager();
+
  private:
   // A helper function to route GetZeroStateSuggestionsForFocusedTabCallback
   // callbacks.
@@ -254,11 +272,10 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
           GetZeroStateSuggestionsForFocusedTabCallback callback,
       std::vector<std::string> returned_suggestions);
 
-  bool MaybeInvoke(BrowserWindowInterface* bwi, mojom::InvocationSource source);
-
   void InitializeAfterConstruction();
 
-  void FinishPreload(GlicPrewarmingChecksResult reason);
+  void FinishPreload(GlicWarmingTrigger trigger,
+                     GlicPrewarmingChecksResult reason);
 
   void OnExperimentalTriggeringStateChanged();
 
@@ -280,19 +297,22 @@ class GlicKeyedService : public KeyedService, public base::SupportsUserData {
 
   std::unique_ptr<GlicEnabling> enabling_;
   std::unique_ptr<GlicMetrics> metrics_;
-#if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<GlicExperimentalOptInController> opt_in_controller_;
-#endif
   // Is a GlicInstanceCoordinatorImpl.
   std::unique_ptr<GlicInstanceCoordinator> instance_coordinator_;
+  std::unique_ptr<GlicActivityManager> activity_manager_;
   std::unique_ptr<GlicShareImageHandler> share_image_handler_;
 
   std::unique_ptr<AuthController> auth_controller_;
+
+  GlicWarmingScheduler cold_warming_scheduler_;
 
   base::OnceCallback<void()> preload_callback_;
 
   std::unique_ptr<GlicTabDataObserver> tab_data_observer_;
   std::unique_ptr<GlicTabFaviconObserver> tab_favicon_observer_;
+  std::unique_ptr<GlicExperimentalTriggeringTransportHandlerFactory>
+      experimental_triggering_transport_handler_factory_;
 
   base::CallbackListSubscription experimental_triggering_state_subscription_;
 

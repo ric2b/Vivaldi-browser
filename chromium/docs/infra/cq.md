@@ -86,11 +86,36 @@ The Chromium CQ supports a variety of options that can change what it checks.
   want to risk accidentally submitting it via the CQ. The CQ will immediately
   stop processing the change if it contains this option.
 
+* `Cq-Exclude-Trybots: <trybots>`
+
+    This flag allows you to specify trybots to exclude from running on this CL,
+    even if they would otherwise be triggered by default or by directory-based
+    rules (location filters). The format for the list of trybots is
+    "bucket:trybot1,trybot2;bucket2:trybot3".
+
 * `Cq-Include-Trybots: <trybots>`
 
   This flag allows you to specify some additional bots to run for this CL, in
   addition to the default bots. The format for the list of trybots is
   "bucket:trybot1,trybot2;bucket2:trybot3".
+
+* `Cq-No-Rebase: true`
+
+  Instructs trybots to check out the patch ref directly without rebasing it
+  onto the target branch tip (passes `gerrit_no_rebase_patch_ref=True` to
+  `bot_update`). This is intended for testing multi-parent merge CLs (such as
+  automated downstream syncs) where auto-rebasing the merged history onto the
+  branch tip would attempt to cherry-pick all merged commits individually.
+
+  **Restrictions:**
+  * **CQ Dry Runs only**: In CV, this footer is only supported during CQ Dry
+    Runs (`CQ+1`). Full CQ runs (`CQ+2`) containing this footer will fail
+    immediately.
+  * **No build reuse**: Builds executed with this footer are marked as reusable
+    only by other dry runs, and cannot be reused by subsequent Full Runs
+    (`CQ+2`).
+  * **Manual tryjobs**: Supported when triggering tryjobs directly outside CV
+    (e.g. via `git cl try` or `bb add`).
 
 * `Disable-Retries: true`
 

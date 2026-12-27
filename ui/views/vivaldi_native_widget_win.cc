@@ -8,6 +8,10 @@
 #include "ui/views/vivaldi_desktop_window_tree_host_win.h"
 #include "ui/vivaldi_browser_window.h"
 
+namespace views {
+class NativeWidget;
+}
+
 namespace {
 
 class VivaldiDesktopNativeWidgetWin : public views::DesktopNativeWidgetAura {
@@ -16,11 +20,15 @@ class VivaldiDesktopNativeWidgetWin : public views::DesktopNativeWidgetAura {
       : views::DesktopNativeWidgetAura(window->GetWidget()), window_(window) {
     GetNativeWindow()->SetName("VivaldiWindowAura");
   }
-  ~VivaldiDesktopNativeWidgetWin() override = default;
+  ~VivaldiDesktopNativeWidgetWin() override {
+    // Avoid re-entry in OnHostWorkspaceChanged.
+    window_ = nullptr;
+  }
 
   VivaldiDesktopNativeWidgetWin(const VivaldiDesktopNativeWidgetWin&) = delete;
   VivaldiDesktopNativeWidgetWin& operator=(
       const VivaldiDesktopNativeWidgetWin&) = delete;
+
 
   // views::DesktopNativeWidgetAura overrides
 
@@ -33,12 +41,15 @@ class VivaldiDesktopNativeWidgetWin : public views::DesktopNativeWidgetAura {
   void OnHostWorkspaceChanged(aura::WindowTreeHost* host) override {
     views::DesktopNativeWidgetAura::OnHostWorkspaceChanged(host);
 
-    // Browser* might be gone on exit.
-    if (window_->browser()) {
+    if (window_) {
       chrome::SaveWindowWorkspace(window_->browser(), GetWorkspace());
       chrome::SaveWindowVisibleOnAllWorkspaces(
           window_->browser(), window_->IsVisibleOnAllWorkspaces());
     }
+  }
+  void SetVivaldiBrowserWindow(VivaldiBrowserWindow* window) {
+    // Avoid re-entry in OnHostWorkspaceChanged.
+    window_ = window;
   }
 
  private:
@@ -53,4 +64,12 @@ class VivaldiDesktopNativeWidgetWin : public views::DesktopNativeWidgetAura {
 std::unique_ptr<views::NativeWidget> CreateVivaldiNativeWidget(
     VivaldiBrowserWindow* window) {
   return std::make_unique<VivaldiDesktopNativeWidgetWin>(window);
+}
+
+void SetVivaldiBrowserWindow(views::NativeWidget* widget,
+                             VivaldiBrowserWindow* window) {
+
+  static_cast<VivaldiDesktopNativeWidgetWin*>(widget)
+      ->SetVivaldiBrowserWindow(window);
+
 }

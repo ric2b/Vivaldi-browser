@@ -45,8 +45,8 @@
 
 namespace dawn::native {
 
-MaybeError ValidateColorAttachmentFormat(const DeviceBase* device,
-                                         wgpu::TextureFormat textureFormat) {
+MaybeValError ValidateColorAttachmentFormat(const DeviceBase* device,
+                                            wgpu::TextureFormat textureFormat) {
     DAWN_TRY(ValidateTextureFormat(textureFormat));
     const Format* format = nullptr;
     DAWN_TRY_ASSIGN(format, device->GetInternalFormat(textureFormat));
@@ -55,10 +55,10 @@ MaybeError ValidateColorAttachmentFormat(const DeviceBase* device,
     return {};
 }
 
-MaybeError ValidateDepthStencilAttachmentFormat(const DeviceBase* device,
-                                                wgpu::TextureFormat textureFormat,
-                                                bool depthReadOnly,
-                                                bool stencilReadOnly) {
+MaybeValError ValidateDepthStencilAttachmentFormat(const DeviceBase* device,
+                                                   wgpu::TextureFormat textureFormat,
+                                                   bool depthReadOnly,
+                                                   bool stencilReadOnly) {
     DAWN_TRY(ValidateTextureFormat(textureFormat));
     const Format* format = nullptr;
     DAWN_TRY_ASSIGN(format, device->GetInternalFormat(textureFormat));
@@ -67,8 +67,19 @@ MaybeError ValidateDepthStencilAttachmentFormat(const DeviceBase* device,
     return {};
 }
 
-MaybeError ValidateRenderBundleEncoderDescriptor(DeviceBase* device,
-                                                 const RenderBundleEncoderDescriptor* descriptor) {
+ResultOrValError<UnpackedPtr<RenderBundleEncoderDescriptor>> ValidateRenderBundleEncoderDescriptor(
+    DeviceBase* device,
+    const RenderBundleEncoderDescriptor* descriptor) {
+    UnpackedPtr<RenderBundleEncoderDescriptor> unpacked;
+    DAWN_TRY_ASSIGN(unpacked, ValidateAndUnpack(descriptor));
+
+    if (auto* rt = unpacked.Get<RenderBundleEncoderResourceTable>()) {
+        DAWN_INVALID_IF(rt->usesResourceTable &&
+                            !device->HasFeature(Feature::ChromiumExperimentalSamplingResourceTable),
+                        "Resource table used without the %s feature enabled.",
+                        wgpu::FeatureName::ChromiumExperimentalSamplingResourceTable);
+    }
+
     DAWN_INVALID_IF(!IsValidSampleCount(descriptor->sampleCount),
                     "Sample count (%u) is not supported.", descriptor->sampleCount);
 
@@ -105,11 +116,12 @@ MaybeError ValidateRenderBundleEncoderDescriptor(DeviceBase* device,
             "No color or depthStencil attachments specified. At least one is required.");
     }
 
-    return {};
+    return unpacked;
 }
 
-RenderBundleEncoder::RenderBundleEncoder(DeviceBase* device,
-                                         const RenderBundleEncoderDescriptor* descriptor)
+RenderBundleEncoder::RenderBundleEncoder(
+    DeviceBase* device,
+    const UnpackedPtr<RenderBundleEncoderDescriptor>& descriptor)
     : RenderEncoderBase(device,
                         descriptor->label,
                         &mBundleEncodingContext,
@@ -118,6 +130,14 @@ RenderBundleEncoder::RenderBundleEncoder(DeviceBase* device,
                         descriptor->stencilReadOnly),
       mBundleEncodingContext(device, this) {
     GetObjectTrackingList()->Track(this);
+
+    // Gather the resource table information.
+    if (auto* rt = descriptor.Get<RenderBundleEncoderResourceTable>()) {
+        mUsesResourceTable = rt->usesResourceTable;
+        if (mUsesResourceTable) {
+            mCommandBufferState.SetRenderBundleHasResourceTable();
+        }
+    }
 }
 
 RenderBundleEncoder::RenderBundleEncoder(DeviceBase* device, ErrorTag errorTag, StringView label)
@@ -129,16 +149,19 @@ RenderBundleEncoder::~RenderBundleEncoder() {
 }
 
 void RenderBundleEncoder::DestroyImpl(DestroyReason reason) {
-    mIndirectDrawMetadata.ClearIndexedIndirectBufferValidationInfo();
     mCommandBufferState.End();
-    RenderEncoderBase::DestroyImpl(reason);
+    // Resource usages contain raw_ptrs to resources held by recorded commands. Clear them
+    // before releasing references in mIndirectDrawMetadata or commands to avoid dangling raw_ptrs.
+    mUsages = {};
+    mIndirectDrawMetadata.ClearIndexedIndirectBufferValidationInfo();
     mBundleEncodingContext.Destroy();
+    RenderEncoderBase::DestroyImpl(reason);
 }
 
 // static
 Ref<RenderBundleEncoder> RenderBundleEncoder::Create(
     DeviceBase* device,
-    const RenderBundleEncoderDescriptor* descriptor) {
+    const UnpackedPtr<RenderBundleEncoderDescriptor>& descriptor) {
     return AcquireRef(new RenderBundleEncoder(device, descriptor));
 }
 
@@ -175,6 +198,10 @@ RenderBundleBase* RenderBundleEncoder::APIFinish(const RenderBundleDescriptor* d
     return ReturnToAPI(std::move(result));
 }
 
+bool RenderBundleEncoder::UsesResourceTable() const {
+    return mUsesResourceTable;
+}
+
 ResultOrError<Ref<RenderBundleBase>> RenderBundleEncoder::Finish(
     const RenderBundleDescriptor* descriptor) {
     mCommandBufferState.End();
@@ -193,7 +220,7 @@ ResultOrError<Ref<RenderBundleBase>> RenderBundleEncoder::Finish(
 }
 
 MaybeError RenderBundleEncoder::ValidateFinish(const RenderPassResourceUsage& usages) const {
-    TRACE_EVENT0(GetDevice()->GetPlatform(), Validation, "RenderBundleEncoder::ValidateFinish");
+    TRACE_EVENT(DAWN_TRACE_CATEGORY("validation"), "RenderBundleEncoder::ValidateFinish");
     DAWN_TRY(GetDevice()->ValidateObject(this));
     DAWN_TRY(ValidateProgrammableEncoderEnd());
     DAWN_TRY(ValidateSyncScopeResourceUsage(usages));

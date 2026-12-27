@@ -18,6 +18,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/bookmarks/bookmark_bar_controller.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_context.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_tab_params.h"
@@ -47,6 +49,7 @@
 
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/ui/blocked_content/popunder_preventer.h"
+#include "chrome/browser/ui/browser_command_controller.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
 #if BUILDFLAG(SAFE_BROWSING_AVAILABLE)
@@ -68,8 +71,13 @@ bool IsAnotherScreen(const WebContents& web_contents,
 
 }  // namespace
 
-FullscreenController::FullscreenController(ExclusiveAccessManager* manager)
-    : ExclusiveAccessControllerBase(manager) {}
+FullscreenController::FullscreenController(
+    ExclusiveAccessManager* manager,
+    chrome::BrowserCommandController* browser_command_controller,
+    BookmarkBarController* bookmark_bar_controller)
+    : ExclusiveAccessControllerBase(manager),
+      browser_command_controller_(browser_command_controller),
+      bookmark_bar_controller_(bookmark_bar_controller) {}
 
 FullscreenController::~FullscreenController() = default;
 
@@ -412,6 +420,28 @@ void FullscreenController::WindowFullscreenStateChanged() {
     popunder_preventer_.reset();
   }
 #endif  // !BUILDFLAG(IS_ANDROID)
+
+#if !BUILDFLAG(IS_ANDROID)
+  if (browser_command_controller_) {
+    browser_command_controller_->FullscreenStateChanged();
+  }
+#endif
+  if (bookmark_bar_controller_) {
+    bookmark_bar_controller_->UpdateBookmarkBarState(
+        BookmarkBarController::StateChangeReason::kToggleFullscreen);
+  }
+}
+
+void FullscreenController::FullscreenTopUIStateChanged() {
+#if !BUILDFLAG(IS_ANDROID)
+  if (browser_command_controller_) {
+    browser_command_controller_->FullscreenStateChanged();
+  }
+#endif
+  if (bookmark_bar_controller_) {
+    bookmark_bar_controller_->UpdateBookmarkBarState(
+        BookmarkBarController::StateChangeReason::kToolbarOptionChange);
+  }
 }
 
 void FullscreenController::RunOrDeferUntilTransitionIsComplete(
@@ -578,6 +608,7 @@ void FullscreenController::EnterFullscreenModeInternal(
                       requesting_frame) !=
               blink::mojom::PermissionStatus::GRANTED) {
         display_id = display::kInvalidDisplayId;
+        fullscreen_tab_params.display_id = display::kInvalidDisplayId;
       } else if (entering_tab_fullscreen) {
         display_id_prior_to_tab_fullscreen_ = current_display;
       }
@@ -654,12 +685,15 @@ bool FullscreenController::MaybeToggleFullscreenWithinTab(
   }
 
   if (enter_fullscreen) {
+    // Vivaldi VAB-13466
+#if !BUILDFLAG(IS_ANDROID)
     if (web_contents->IsBeingVisiblyCaptured()) {
       FullscreenWithinTabHelper::CreateForWebContents(web_contents);
       FullscreenWithinTabHelper::FromWebContents(web_contents)
           ->SetIsFullscreenWithinTab(true);
       return true;
     }
+#endif
   } else {
     if (IsFullscreenWithinTab(web_contents)) {
       FullscreenWithinTabHelper::RemoveForWebContents(web_contents);

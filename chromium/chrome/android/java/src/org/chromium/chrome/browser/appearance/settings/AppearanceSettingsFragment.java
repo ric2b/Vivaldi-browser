@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener;
 import android.os.Bundle;
 
+import androidx.annotation.StringRes;
 import androidx.preference.Preference;
 
 import org.chromium.base.Callback;
@@ -22,9 +23,8 @@ import org.chromium.chrome.R;
 import org.chromium.chrome.browser.bookmarks.bar.BookmarkBarConstants;
 import org.chromium.chrome.browser.bookmarks.bar.BookmarkBarUtils;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
-import org.chromium.chrome.browser.night_mode.NightModeMetrics.ThemeSettingsEntry;
 import org.chromium.chrome.browser.night_mode.NightModeUtils;
-import org.chromium.chrome.browser.night_mode.settings.ThemeSettingsFragment;
+import org.chromium.chrome.browser.preferences.ChromePreferenceKeys;
 import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -32,6 +32,8 @@ import org.chromium.chrome.browser.settings.ChromeBaseSettingsFragment;
 import org.chromium.chrome.browser.settings.ChromeManagedPreferenceDelegate;
 import org.chromium.chrome.browser.settings.search.ChromeBaseSearchIndexProvider;
 import org.chromium.chrome.browser.toolbar.adaptive.AdaptiveToolbarStatePredictor;
+import org.chromium.chrome.browser.ui.vertical_tabs.VerticalTabUtils;
+import org.chromium.components.bookmarks.BookmarkBarVisibilityState;
 import org.chromium.components.browser_ui.settings.ChromeSwitchPreference;
 import org.chromium.components.browser_ui.settings.CustomDividerFragment;
 import org.chromium.components.browser_ui.settings.SettingsUtils;
@@ -48,6 +50,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     public static final String PREF_BOOKMARK_BAR_SWITCH = "bookmark_bar_switch";
     public static final String PREF_TOOLBAR_SHORTCUT = "toolbar_shortcut";
     public static final String PREF_UI_THEME = "ui_theme";
+    public static final String PREF_TAB_POSITION = "tab_position";
 
     private final SettableMonotonicObservableSupplier<String> mPageTitle =
             ObservableSuppliers.createMonotonic();
@@ -56,6 +59,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
     private @Nullable PrefChangeRegistrar mPrefChangeRegistrar;
     private @Nullable PrefObserver mPrefObserver;
     private @Nullable OnSharedPreferenceChangeListener mDevicePrefsListener;
+    private @Nullable OnSharedPreferenceChangeListener mTabPositionListener;
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
@@ -67,7 +71,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         mUseProfileUserPrefs = DeviceInfo.isDesktop();
         initBookmarkBarPref();
         initToolbarShortcutPref();
-        initUiThemePref();
+        initTabPositionPref();
     }
 
     @Override
@@ -76,7 +80,10 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         super.onDestroy();
 
         if (mPrefChangeRegistrar != null) {
-            mPrefChangeRegistrar.removeObserver(Pref.SHOW_BOOKMARK_BAR);
+            mPrefChangeRegistrar.removeObserver(
+                    shouldShowSubpage()
+                            ? Pref.BOOKMARK_BAR_VISIBILITY_STATE
+                            : Pref.SHOW_BOOKMARK_BAR);
             mPrefChangeRegistrar.destroy();
             mPrefChangeRegistrar = null;
         }
@@ -85,6 +92,11 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                     .unregisterOnSharedPreferenceChangeListener(mDevicePrefsListener);
             mDevicePrefsListener = null;
         }
+        if (mTabPositionListener != null) {
+            ContextUtils.getAppSharedPreferences()
+                    .unregisterOnSharedPreferenceChangeListener(mTabPositionListener);
+            mTabPositionListener = null;
+        }
     }
 
     @Override
@@ -92,6 +104,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         super.onStart();
         updateBookmarkBarPref();
         updateUiThemePref();
+        updateTabPositionPref();
     }
 
     @Override
@@ -121,6 +134,21 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
 
         if (shouldShowSubpage()) {
             removePreference(PREF_BOOKMARK_BAR_SWITCH);
+            if (mUseProfileUserPrefs) {
+                mPrefChangeRegistrar = PrefServiceUtil.createFor(getProfile());
+                mPrefObserver = this::updateBookmarkBarPref;
+                mPrefChangeRegistrar.addObserver(Pref.BOOKMARK_BAR_VISIBILITY_STATE, mPrefObserver);
+            } else {
+                mDevicePrefsListener =
+                        (sharedPreferences, key) -> {
+                            if (BookmarkBarConstants.BOOKMARK_BAR_BOOKMARK_BAR_VISIBILITY_STATE
+                                    .equals(key)) {
+                                updateBookmarkBarPref();
+                            }
+                        };
+                ContextUtils.getAppSharedPreferences()
+                        .registerOnSharedPreferenceChangeListener(mDevicePrefsListener);
+            }
             return;
         }
 
@@ -130,25 +158,38 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
         assert bookmarkBarSwitch != null;
         bookmarkBarSwitch.setManagedPreferenceDelegate(
                 new ChromeManagedPreferenceDelegate(getProfile()) {
-                    // If true, the helper methods in ManagedPreferencesUtils will disable the
-                    // switch and show the "managed by your organization"
-                    // text with the business icon.
+                    // If true, helper methods in ManagedPreferencesUtils will disable the switch
+                    // and display the text "Managed by your organization" with the business icon.
                     @Override
                     public boolean isPreferenceControlledByPolicy(Preference preference) {
-                        return BookmarkBarUtils.isBookmarkBarManagedByPolicy(getProfile());
+                        return BookmarkBarUtils.isUserPrefsShowBookmarkBarManagedByPolicy(
+                                getProfile());
                     }
 
+                    // If true, helper methods in ManagedPreferencesUtils will display the text
+                    // "Recommended by your organization" with the business icon.
                     @Override
                     public @Nullable Boolean isPreferenceRecommendation(Preference preference) {
-                        if (!BookmarkBarUtils.isBookmarkBarRecommended(getProfile())) {
+                        if (!BookmarkBarUtils.isUserPrefsShowBookmarkBarRecommended(getProfile())) {
                             // No recommendation exists.
                             return null;
                         }
 
-                        // Return true if the user's setting matches the recommendation, which
-                        // shows the icon & text. Return false if it doesn't match, which hides
-                        // the icon & text.
-                        return BookmarkBarUtils.isFollowingBookmarkBarRecommendation(getProfile());
+                        // On tablets, we use device-specific SharedPreferences. This requires
+                        // special treatment for enterprise policies; which are UserPrefs bound. If
+                        // a user has set a SharedPreference value, we must compare that value to
+                        // the UserPrefs policy's recommended value directly.
+                        if (BookmarkBarUtils.hasUserSetDevicePrefShowBookmarksBar()) {
+                            return BookmarkBarUtils.isDevicePrefShowBookmarksBarEnabled(
+                                            getProfile())
+                                    == BookmarkBarUtils.getUserPrefsShowBookmarkBarRecommendedValue(
+                                            getProfile());
+                        }
+
+                        // In the user has not set a SharedPreferences value (which is always the
+                        // case on Desktop), we can simply follow the standard UserPrefs flow.
+                        return BookmarkBarUtils.isUserPrefsShowBookmarkBarFollowingRecommendation(
+                                getProfile());
                     }
                 });
 
@@ -221,9 +262,7 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                 .setOnPreferenceChangeListener(
                         (pref, newValue) -> {
                             BookmarkBarUtils.setDevicePrefShowBookmarksBar(
-                                    getProfile(),
-                                    (boolean) newValue,
-                                    /* fromKeyboardShortcut= */ false);
+                                    (boolean) newValue, /* fromKeyboardShortcut= */ false);
                             return true;
                         });
     }
@@ -237,22 +276,18 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                 });
     }
 
-    private void initUiThemePref() {
-        // LINT.IfChange(InitPrefUiTheme)
-        findPreference(PREF_UI_THEME)
-                .getExtras()
-                .putInt(
-                        ThemeSettingsFragment.KEY_THEME_SETTINGS_ENTRY,
-                        ThemeSettingsEntry.SETTINGS);
-        // LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/settings/MainSettings.java:InitPrefUiTheme)
-    }
-
     private void removePreference(String prefKey) {
         getPreferenceScreen().removePreference(findPreference(prefKey));
     }
 
     private void updateBookmarkBarPref() {
         if (!shouldShowBookmarkPref(getContext())) {
+            return;
+        }
+
+        Preference bookmarkBarPref = findPreference(PREF_BOOKMARK_BAR);
+        if (bookmarkBarPref != null) {
+            bookmarkBarPref.setSummary(getBookmarkBarVisibilityStateSummaryRes(getProfile()));
             return;
         }
 
@@ -276,6 +311,37 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                                 getContext(), NightModeUtils.getThemeSetting()));
     }
 
+    /** Initializes the tab position preference row and listens for state changes. */
+    @SuppressWarnings("UseSharedPreferencesManagerFromChromeCheck")
+    private void initTabPositionPref() {
+        if (!VerticalTabUtils.isVerticalTabsEligible(getContext())) {
+            removePreference(PREF_TAB_POSITION);
+            return;
+        }
+        mTabPositionListener =
+                (sharedPreferences, key) -> {
+                    if (ChromePreferenceKeys.VERTICAL_TABS_ENABLED.equals(key)) {
+                        updateTabPositionPref();
+                    }
+                };
+        ContextUtils.getAppSharedPreferences()
+                .registerOnSharedPreferenceChangeListener(mTabPositionListener);
+    }
+
+    /** Updates the summary text on the tab position preference row based on current state. */
+    private void updateTabPositionPref() {
+        Context context = getContext();
+        if (!VerticalTabUtils.isVerticalTabsEligible(context)) {
+            return;
+        }
+        Preference tabPositionPref = findPreference(PREF_TAB_POSITION);
+        if (tabPositionPref != null) {
+            boolean isVertical = VerticalTabUtils.isVerticalTabsEnabled(context);
+            tabPositionPref.setSummary(
+                    isVertical ? R.string.tab_position_vertical : R.string.tab_position_horizontal);
+        }
+    }
+
     @Override
     public @AnimationType int getAnimationType() {
         return AnimationType.PROPERTY;
@@ -288,6 +354,24 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
 
     @Nullable PrefObserver getPrefObserverForTesting() {
         return mPrefObserver;
+    }
+
+    static @StringRes int getBookmarkBarVisibilityStateSummaryRes(Profile profile) {
+        @BookmarkBarVisibilityState
+        int state =
+                BookmarkBarUtils.shouldUseProfileUserPrefs()
+                        ? BookmarkBarUtils.getUserPrefsBookmarkBarVisibilityState(profile)
+                        : BookmarkBarUtils.getDevicePrefBookmarkBarVisibilityState(profile);
+
+        return switch (state) {
+            case BookmarkBarVisibilityState.ALWAYS_SHOW ->
+                    R.string.bookmark_bar_setting_always_show;
+            case BookmarkBarVisibilityState.ONLY_SHOW_ON_NTP ->
+                    R.string.bookmark_bar_setting_only_show_bookmarks_bar_on_ntp;
+            case BookmarkBarVisibilityState.ALWAYS_HIDE ->
+                    R.string.bookmark_bar_setting_always_hide;
+            default -> R.string.bookmark_bar_setting_always_hide;
+        };
     }
 
     static boolean shouldShowBookmarkPref(Context context) {
@@ -324,8 +408,16 @@ public class AppearanceSettingsFragment extends ChromeBaseSettingsFragment
                         indexData.removeEntryForKey(prefFragment, PREF_BOOKMARK_BAR_SWITCH);
                     } else if (shouldShowSubpage()) {
                         indexData.removeEntryForKey(prefFragment, PREF_BOOKMARK_BAR_SWITCH);
+                        indexData.updateEntrySummaryForKey(
+                                prefFragment,
+                                PREF_BOOKMARK_BAR,
+                                getBookmarkBarVisibilityStateSummaryRes(profile));
                     } else {
                         indexData.removeEntryForKey(prefFragment, PREF_BOOKMARK_BAR);
+                    }
+
+                    if (!VerticalTabUtils.isVerticalTabsEligible(context)) {
+                        indexData.removeEntryForKey(prefFragment, PREF_TAB_POSITION);
                     }
 
                     shouldShowToolbarShortcutPrefAsync(

@@ -28,6 +28,10 @@ update_target("//components/input:input") {
 }
 
 update_target("//chrome/browser/ui:ui") {
+  if (!defined(sources)) {
+    sources = []
+  }
+
   sources += [
     "//vivaldi/components/user_agent/vivaldi_url_loader_throttle.cc",
     "//vivaldi/components/user_agent/vivaldi_url_loader_throttle.h",
@@ -118,10 +122,6 @@ update_target("//chrome/browser/ui:ui") {
       "//vivaldi/ui/views/vivaldi_desktop_window_tree_host_win.h",
       "//vivaldi/ui/views/vivaldi_native_widget_win.cc",
       "//vivaldi/ui/vivaldi_browser_window_win.cc",
-    ]
-    sources -= [
-      "views/upgrade_notification_controller.cc",
-      "views/upgrade_notification_controller.h",
     ]
   }
 

@@ -41,6 +41,8 @@ namespace dawn {
 
 class SharedTextureMemoryTestBackend {
   public:
+    virtual ~SharedTextureMemoryTestBackend() = default;
+
     virtual void SetUp(const wgpu::Device& device) {}
     virtual void TearDown() {}
 
@@ -61,10 +63,6 @@ class SharedTextureMemoryTestBackend {
     virtual std::vector<std::vector<wgpu::SharedTextureMemory>>
     CreatePerDeviceSharedTextureMemories(const std::vector<wgpu::Device>& devices,
                                          int layerCount) = 0;
-
-    // Import `fence` which may have been created on some other device, onto `importingDevice`.
-    wgpu::SharedFence ImportFenceTo(const wgpu::Device& importingDevice,
-                                    const wgpu::SharedFence& fence);
 
     // Shorthand version of `CreatePerDeviceSharedTextureMemories` that creates memories on a single
     // device.

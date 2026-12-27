@@ -39,14 +39,15 @@ namespace internal {
 template <typename RealScalar_>
 class bdcsvd_impl {
  public:
-  typedef RealScalar_ RealScalar;
-  typedef typename NumTraits<RealScalar>::Literal Literal;
-  typedef Matrix<RealScalar, Dynamic, Dynamic, ColMajor> MatrixXr;
-  typedef Matrix<RealScalar, Dynamic, 1> VectorType;
-  typedef Array<RealScalar, Dynamic, 1> ArrayXr;
-  typedef Array<Index, 1, Dynamic> ArrayXi;
-  typedef Ref<ArrayXr> ArrayRef;
-  typedef Ref<ArrayXi> IndicesRef;
+  using RealScalar = RealScalar_;
+  using Literal = typename NumTraits<RealScalar>::Literal;
+  using MatrixXr = Matrix<RealScalar, Dynamic, Dynamic, ColMajor>;
+  using VectorType = Matrix<RealScalar, Dynamic, 1>;
+  using ArrayXr = Array<RealScalar, Dynamic, 1>;
+  using ArrayXi = Array<Index, 1, Dynamic>;
+  using ArrayRef = Ref<ArrayXr>;
+  using ConstArrayRef = Ref<const ArrayXr>;
+  using IndicesRef = Ref<ArrayXi>;
 
   bdcsvd_impl() : m_algoswap(16), m_compU(false), m_compV(false), m_numIters(0), m_info(Success) {}
 
@@ -54,6 +55,9 @@ class bdcsvd_impl {
 
   /** Entry point for the divide-and-conquer phase. */
   void divide(Index firstCol, Index lastCol, Index firstRowW, Index firstColW, Index shift);
+
+  /** Zeroes sub-diagonal entries of the stored bidiagonal that are negligible for the matrix as a whole. */
+  void splitNegligibleSuperdiagonal(Index n);
 
   MatrixXr& naiveU() { return m_naiveU; }
   const MatrixXr& naiveU() const { return m_naiveU; }
@@ -69,7 +73,7 @@ class bdcsvd_impl {
  private:
   void computeSVDofM(Index firstCol, Index n, MatrixXr& U, VectorType& singVals, MatrixXr& V);
   void computeSingVals(const ArrayRef& col0, const ArrayRef& diag, const IndicesRef& perm, VectorType& singVals,
-                       ArrayRef shifts, ArrayRef mus);
+                       ArrayRef shifts, ArrayRef mus, ArrayRef workspace);
   void perturbCol0(const ArrayRef& col0, const ArrayRef& diag, const IndicesRef& perm, const VectorType& singVals,
                    const ArrayRef& shifts, const ArrayRef& mus, ArrayRef zhat);
   void computeSingVecs(const ArrayRef& zhat, const ArrayRef& diag, const IndicesRef& perm, const VectorType& singVals,
@@ -78,8 +82,12 @@ class bdcsvd_impl {
   void deflation44(Index firstColu, Index firstColm, Index firstRowW, Index firstColW, Index i, Index j, Index size);
   void deflation(Index firstCol, Index lastCol, Index k, Index firstRowW, Index firstColW, Index shift);
   void structured_update(Block<MatrixXr, Dynamic, Dynamic> A, const MatrixXr& B, Index n1);
-  static RealScalar secularEq(RealScalar x, const ArrayRef& col0, const ArrayRef& diag, const IndicesRef& perm,
-                              const ArrayRef& diagShifted, RealScalar shift);
+  static EIGEN_STRONG_INLINE RealScalar productOfQuotients(RealScalar firstNumerator, RealScalar firstDenominator,
+                                                           RealScalar secondNumerator, RealScalar secondDenominator);
+  static EIGEN_STRONG_INLINE RealScalar sequentialQuotient(RealScalar numerator, RealScalar firstDenominator,
+                                                           RealScalar secondDenominator);
+  static RealScalar secularEq(RealScalar x, const ConstArrayRef& col0, const ConstArrayRef& diag,
+                              const ConstArrayRef& diagShifted, RealScalar shift);
   template <typename SVDType>
   void computeBaseCase(SVDType& svd, Index n, Index firstCol, Index firstRowW, Index firstColW, Index shift);
 
@@ -121,6 +129,24 @@ void bdcsvd_impl<RealScalar_>::allocate(Index diagSize, bool compU, bool compV) 
   else
     m_workspace.resize(5 * diagSize);
   m_workspaceI.resize(3 * diagSize);
+}
+
+// LAPACK's xBDSDC normalizes the bidiagonal by its largest entry and splits wherever a superdiagonal entry falls
+// below eps, so a run of rounding noise never becomes a sub-problem. Eigen scales the input matrix but has no such
+// split: every threshold in deflation() is formed from the sub-problem's own maximum, so a block whose entries are
+// uniformly tiny looks well scaled from the inside and gets resolved for its own relative accuracy. Zeroing here
+// costs one pass and leaves the perturbation within the eps * ||B|| the SVD already carries.
+template <typename RealScalar_>
+void bdcsvd_impl<RealScalar_>::splitNegligibleSuperdiagonal(Index n) {
+  if (n < 2) return;
+  // xBDSDC scales d and e by DLANST('M', n, d, e), the largest entry of either, and then splits at
+  // 0.9 * DLAMCH('E'). DLAMCH('E') is the unit roundoff, i.e. half of NumTraits::epsilon(), so the
+  // same threshold unscaled is 0.45 * epsilon * ||B||_max.
+  const RealScalar norm = numext::maxi(m_computed.topRows(n).diagonal().cwiseAbs().maxCoeff(),
+                                       m_computed.topRows(n).template diagonal<-1>().cwiseAbs().maxCoeff());
+  const RealScalar threshold = RealScalar(0.45) * NumTraits<RealScalar>::epsilon() * norm;
+  for (Index i = 0; i + 1 < n; ++i)
+    if (numext::abs(m_computed(i + 1, i)) < threshold) m_computed(i + 1, i) = RealScalar(0);
 }
 
 /** \internal
@@ -351,7 +377,9 @@ void bdcsvd_impl<RealScalar_>::computeSVDofM(Index firstCol, Index n, MatrixXr& 
   Map<ArrayXr> zhat(m_workspace.data() + 3 * n, n);
 
   // Compute singVals, shifts, and mus
-  computeSingVals(col0, diag, perm, singVals, shifts, mus);
+  // U is filled by computeSingVecs below; reuse its storage to pack the active secular terms.
+  Map<ArrayXr> secularWorkspace(U.data(), 2 * n);
+  computeSingVals(col0, diag, perm, singVals, shifts, mus, secularWorkspace);
 
   // Compute zhat
   perturbCol0(col0, diag, perm, singVals, shifts, mus, zhat);
@@ -377,25 +405,46 @@ void bdcsvd_impl<RealScalar_>::computeSVDofM(Index firstCol, Index n, MatrixXr& 
 }
 
 template <typename RealScalar_>
-typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularEq(RealScalar mu, const ArrayRef& col0,
-                                                                                  const ArrayRef& diag,
-                                                                                  const IndicesRef& perm,
-                                                                                  const ArrayRef& diagShifted,
+EIGEN_STRONG_INLINE typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::productOfQuotients(
+    RealScalar firstNumerator, RealScalar firstDenominator, RealScalar secondNumerator, RealScalar secondDenominator) {
+  // Keep the divisions separate: combining their denominators can underflow even when the final product is finite.
+  RealScalar firstQuotient = firstNumerator / firstDenominator;
+  RealScalar secondQuotient = secondNumerator / secondDenominator;
+#if defined(__FAST_MATH__) || EIGEN_COMP_NVHPC
+  // NVHPC does not expose a preprocessor macro for -fast, so retain the barriers in all NVHPC builds.
+  EIGEN_OPTIMIZATION_BARRIER(firstQuotient)
+  EIGEN_OPTIMIZATION_BARRIER(secondQuotient)
+#endif
+  return firstQuotient * secondQuotient;
+}
+
+template <typename RealScalar_>
+EIGEN_STRONG_INLINE typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::sequentialQuotient(
+    RealScalar numerator, RealScalar firstDenominator, RealScalar secondDenominator) {
+  RealScalar firstQuotient = numerator / firstDenominator;
+#if defined(__FAST_MATH__) || EIGEN_COMP_NVHPC
+  EIGEN_OPTIMIZATION_BARRIER(firstQuotient)
+#endif
+  return firstQuotient / secondDenominator;
+}
+
+template <typename RealScalar_>
+typename bdcsvd_impl<RealScalar_>::RealScalar bdcsvd_impl<RealScalar_>::secularEq(RealScalar mu,
+                                                                                  const ConstArrayRef& col0,
+                                                                                  const ConstArrayRef& diag,
+                                                                                  const ConstArrayRef& diagShifted,
                                                                                   RealScalar shift) {
-  Index m = perm.size();
   RealScalar res = Literal(1);
-  for (Index i = 0; i < m; ++i) {
-    Index j = perm(i);
-    // The following expression could be rewritten to involve only a single division,
-    // but this would make the expression more sensitive to overflow.
-    res += (col0(j) / (diagShifted(j) - mu)) * (col0(j) / (diag(j) + shift + mu));
+  for (Index i = 0; i < col0.size(); ++i) {
+    res += productOfQuotients(col0(i), diagShifted(i) - mu, col0(i), diag(i) + shift + mu);
   }
   return res;
 }
 
 template <typename RealScalar_>
 void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const ArrayRef& diag, const IndicesRef& perm,
-                                               VectorType& singVals, ArrayRef shifts, ArrayRef mus) {
+                                               VectorType& singVals, ArrayRef shifts, ArrayRef mus,
+                                               ArrayRef workspace) {
   // See Ren-Cang Li, "Solving Secular Equations Stably and Efficiently",
   // LAPACK Working Note 89 (1994), and LAPACK's xLASD4/xLASD5 for the
   // stability rationale behind pole-relative shifts and safeguarded steps.
@@ -403,6 +452,18 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
   using std::swap;
 
   Index n = col0.size();
+  const Index m = perm.size();
+  // perm is strictly increasing, so its last entry identifies a contiguous prefix.
+  const bool contiguous = m == 0 || perm(m - 1) == m - 1;
+  if (!contiguous) {
+    for (Index i = 0; i < m; ++i) {
+      workspace(i) = col0(perm(i));
+      workspace(m + i) = diag(perm(i));
+    }
+  }
+  // Bind the views once for the repeated secularEq evaluations.
+  const ConstArrayRef activeCol0 = Map<const ArrayXr>(contiguous ? col0.data() : workspace.data(), m);
+  const ConstArrayRef activeDiag = Map<const ArrayXr>(contiguous ? diag.data() : workspace.data() + m, m);
   Index actual_n = n;
   // Note that here actual_n is computed based on col0(i)==0 instead of diag(i)==0 as above
   // because 1) we have diag(i)==0 => col0(i)==0 and 2) if col0(i)==0, then diag(i) is already a singular value.
@@ -437,23 +498,24 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
 
     // first decide whether it's closer to the left end or the right end
     RealScalar mid = left + (right - left) / Literal(2);
-    RealScalar fMid = secularEq(mid, col0, diag, perm, diag, Literal(0));
+    RealScalar fMid = secularEq(mid, activeCol0, activeDiag, activeDiag, Literal(0));
     RealScalar shift = (k == actual_n - 1 || fMid > Literal(0)) ? left : right;
 
     // measure everything relative to shift
-    Map<ArrayXr> diagShifted(m_workspace.data() + 4 * n, n);
-    diagShifted = diag - shift;
+    Map<ArrayXr> diagShifted(m_workspace.data() + 4 * n, m);
+    const ConstArrayRef shiftedRef(diagShifted);
+    diagShifted = activeDiag - shift;
 
     if (k != actual_n - 1) {
       // check that after the shift, f(mid) is still negative:
       RealScalar midShifted = (right - left) / RealScalar(2);
       // we can test exact equality here, because shift comes from `... ? left : right`
       if (numext::equal_strict(shift, right)) midShifted = -midShifted;
-      RealScalar fMidShifted = secularEq(midShifted, col0, diag, perm, diagShifted, shift);
+      RealScalar fMidShifted = secularEq(midShifted, activeCol0, activeDiag, shiftedRef, shift);
       if (fMidShifted > 0) {
         // fMid was erroneous, fix it:
         shift = fMidShifted > Literal(0) ? left : right;
-        diagShifted = diag - shift;
+        diagShifted = activeDiag - shift;
       }
     }
 
@@ -471,16 +533,20 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
       muCur = -(right - left) * RealScalar(0.5);
     }
 
-    RealScalar fPrev = secularEq(muPrev, col0, diag, perm, diagShifted, shift);
-    RealScalar fCur = secularEq(muCur, col0, diag, perm, diagShifted, shift);
+    RealScalar fPrev = secularEq(muPrev, activeCol0, activeDiag, shiftedRef, shift);
+    RealScalar fCur = secularEq(muCur, activeCol0, activeDiag, shiftedRef, shift);
     if (abs(fPrev) < abs(fCur)) {
       swap(fPrev, fCur);
       swap(muPrev, muCur);
     }
 
-    // rational interpolation: fit a function of the form a / mu + b through the two previous
-    // iterates and use its zero to compute the next iterate
-    bool useBisection = fPrev * fCur > Literal(0);
+    // Fit a / mu + b through the two previous iterates. Equal signs permit extrapolation; flat fits and
+    // samples whose reciprocals may overflow stay on bisection. The interval and residual checks below
+    // safeguard each interpolation step.
+    const RealScalar minNormal = (std::numeric_limits<RealScalar>::min)();
+    bool useBisection = fPrev * fCur > Literal(0) && !(abs(fCur - fPrev) > NumTraits<RealScalar>::epsilon() &&
+                                                       abs(fPrev) <= (std::numeric_limits<RealScalar>::max)() &&
+                                                       abs(muPrev) >= minNormal && abs(muCur) >= minNormal);
     while (!numext::is_exactly_zero(fCur) &&
            abs(muCur - muPrev) >
                Literal(8) * NumTraits<RealScalar>::epsilon() * numext::maxi<RealScalar>(abs(muCur), abs(muPrev)) &&
@@ -492,7 +558,7 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
       RealScalar b = fCur - a / muCur;
       // And find mu such that f(mu)==0:
       RealScalar muZero = -a / b;
-      RealScalar fZero = secularEq(muZero, col0, diag, perm, diagShifted, shift);
+      RealScalar fZero = secularEq(muZero, activeCol0, activeDiag, shiftedRef, shift);
 
       muPrev = muCur;
       fPrev = fCur;
@@ -518,7 +584,7 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
 
         // check that we did it right:
         eigen_internal_assert(
-            (numext::isfinite)((col0(k) / leftShifted) * (col0(k) / (diag(k) + shift + leftShifted))));
+            (numext::isfinite)(productOfQuotients(col0(k), leftShifted, col0(k), diag(k) + shift + leftShifted)));
         rightShifted = (k == actual_n - 1)
                            ? right
                            : ((right - left) * RealScalar(0.51));  // theoretically we can take 0.5, but let's be safe
@@ -531,14 +597,14 @@ void bdcsvd_impl<RealScalar_>::computeSingVals(const ArrayRef& col0, const Array
         else
           rightShifted = -(std::numeric_limits<RealScalar>::min)();
       }
-      RealScalar fLeft = secularEq(leftShifted, col0, diag, perm, diagShifted, shift);
+      RealScalar fLeft = secularEq(leftShifted, activeCol0, activeDiag, shiftedRef, shift);
       eigen_internal_assert(fLeft < Literal(0));
 
       if (fLeft < Literal(0)) {
         while (rightShifted - leftShifted > Literal(2) * NumTraits<RealScalar>::epsilon() *
                                                 numext::maxi<RealScalar>(abs(leftShifted), abs(rightShifted))) {
           RealScalar midShifted = (leftShifted + rightShifted) / Literal(2);
-          fMid = secularEq(midShifted, col0, diag, perm, diagShifted, shift);
+          fMid = secularEq(midShifted, activeCol0, activeDiag, shiftedRef, shift);
           eigen_internal_assert((numext::isfinite)(fMid));
 
           if (fLeft * fMid < Literal(0)) {
@@ -606,7 +672,7 @@ void bdcsvd_impl<RealScalar_>::perturbCol0(const ArrayRef& col0, const ArrayRef&
           Index j = i < k ? i : perm(l - 1);
           diff = shifts(j) - dk;
           EIGEN_OPTIMIZATION_BARRIER(diff)
-          prod *= ((singVals(j) + dk) / ((diag(i) + dk))) * ((mus(j) + diff) / ((diag(i) - dk)));
+          prod *= productOfQuotients(singVals(j) + dk, diag(i) + dk, mus(j) + diff, diag(i) - dk);
         }
       }
       // This product is non-negative in exact arithmetic. As in LAPACK's
@@ -632,14 +698,20 @@ void bdcsvd_impl<RealScalar_>::computeSingVecs(const ArrayRef& zhat, const Array
     } else {
       U.col(k).setZero();
       if (m_compV) V.col(k).setZero();
+      const RealScalar shift = shifts(k);
+      const RealScalar mu = mus(k);
+      const RealScalar singularValue = singVals(k);
       for (Index l = 0; l < m; ++l) {
         Index i = perm(l);
-        RealScalar diff = diag(i) - shifts(k);
+        const RealScalar diagonal = diag(i);
+        const RealScalar z = zhat(i);
+        RealScalar diff = diagonal - shift;
         EIGEN_OPTIMIZATION_BARRIER(diff)
-        diff -= mus(k);
+        diff -= mu;
         EIGEN_OPTIMIZATION_BARRIER(diff)
-        U(i, k) = zhat(i) / diff / ((diag(i) + singVals[k]));
-        if (m_compV && l > 0) V(i, k) = diag(i) * zhat(i) / diff / ((diag(i) + singVals[k]));
+        const RealScalar sum = diagonal + singularValue;
+        U(i, k) = sequentialQuotient(z, diff, sum);
+        if (m_compV && l > 0) V(i, k) = sequentialQuotient(diagonal * z, diff, sum);
       }
       U(n, k) = Literal(0);
       // LAPACK's xLASD3 normalizes these vectors with xNRM2. Use the scaled

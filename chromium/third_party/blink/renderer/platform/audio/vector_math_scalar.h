@@ -17,21 +17,17 @@ namespace blink {
 namespace vector_math {
 namespace scalar {
 
-ALWAYS_INLINE static void Conv(const float* source_p,
-                               int source_stride,
+ALWAYS_INLINE static void Conv(base::span<const float> source,
                                const float* filter_p,
-                               int filter_stride,
-                               float* dest_p,
-                               int dest_stride,
+                               base::span<float> dest,
                                size_t frames_to_process,
                                size_t filter_size,
                                const AudioFloatArray* /*prepared_filter*/) {
+  const float* source_p = source.data();
+  float* dest_p = dest.data();
   // Only contiguous convolution is implemented. Correlation (positive
   // |filter_stride|) and support for non-contiguous vectors are not
   // implemented.
-  DCHECK_EQ(1, source_stride);
-  DCHECK_EQ(-1, filter_stride);
-  DCHECK_EQ(1, dest_stride);
 
   size_t i = 0;
 
@@ -312,8 +308,9 @@ ALWAYS_INLINE static void Conv(const float* source_p,
 ALWAYS_INLINE static void Vadd(base::span<const float> source1,
                                base::span<const float> source2,
                                base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   for (size_t i = 0; i < dest.size(); ++i) {
     dest[i] = source1[i] + source2[i];
   }
@@ -322,8 +319,9 @@ ALWAYS_INLINE static void Vadd(base::span<const float> source1,
 ALWAYS_INLINE static void Vsub(base::span<const float> source1,
                                base::span<const float> source2,
                                base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   for (size_t i = 0; i < dest.size(); ++i) {
     dest[i] = source1[i] - source2[i];
   }
@@ -333,88 +331,68 @@ ALWAYS_INLINE static void Vclip(base::span<const float> source,
                                 float low_threshold,
                                 float high_threshold,
                                 base::span<float> dest) {
-  DCHECK_EQ(source.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
   for (size_t i = 0; i < dest.size(); ++i) {
     dest[i] = ClampTo(source[i], low_threshold, high_threshold);
   }
 }
 
-ALWAYS_INLINE static void Vmaxmgv(const float* source_p,
-                                  int source_stride,
-                                  float* max_p,
-                                  size_t frames_to_process) {
-  while (frames_to_process > 0u) {
-    *max_p = std::max(*max_p, std::abs(*source_p));
-    UNSAFE_TODO(source_p += source_stride);
-    --frames_to_process;
+ALWAYS_INLINE static float Vmaxmgv(base::span<const float> source) {
+  float max = 0;
+  for (float sample : source) {
+    max = std::max(max, std::abs(sample));
   }
+  return max;
 }
 
 ALWAYS_INLINE static void Vmul(base::span<const float> source1,
                                base::span<const float> source2,
                                base::span<float> dest) {
-  DCHECK_EQ(source1.size(), dest.size());
-  DCHECK_EQ(source2.size(), dest.size());
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source1.size(), dest.size());
+  CHECK_EQ(source2.size(), dest.size());
   for (size_t i = 0; i < dest.size(); ++i) {
     dest[i] = source1[i] * source2[i];
   }
 }
 
-ALWAYS_INLINE static void Vsma(const float* source_p,
-                               int source_stride,
-                               const float* scale,
-                               float* dest_p,
-                               int dest_stride,
-                               size_t frames_to_process) {
-  const float k = *scale;
-  while (frames_to_process > 0u) {
-    *dest_p += k * *source_p;
-    UNSAFE_TODO(source_p += source_stride);
-    UNSAFE_TODO(dest_p += dest_stride);
-    --frames_to_process;
+ALWAYS_INLINE static void Vsma(base::span<const float> source,
+                               float scale,
+                               base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  for (size_t i = 0; i < dest.size(); ++i) {
+    dest[i] += scale * source[i];
   }
 }
 
-ALWAYS_INLINE static void Vsmul(const float* source_p,
-                                int source_stride,
-                                const float* scale,
-                                float* dest_p,
-                                int dest_stride,
-                                size_t frames_to_process) {
-  const float k = *scale;
-  while (frames_to_process > 0u) {
-    *dest_p = k * *source_p;
-    UNSAFE_TODO(source_p += source_stride);
-    UNSAFE_TODO(dest_p += dest_stride);
-    --frames_to_process;
+ALWAYS_INLINE static void Vsmul(base::span<const float> source,
+                                float scale,
+                                base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  for (size_t i = 0; i < dest.size(); ++i) {
+    dest[i] = scale * source[i];
   }
 }
 
-ALWAYS_INLINE static void Vsadd(const float* source_p,
-                                int source_stride,
-                                const float* addend,
-                                float* dest_p,
-                                int dest_stride,
-                                size_t frames_to_process) {
-  const float k = *addend;
-  while (frames_to_process > 0u) {
-    *dest_p = *source_p + k;
-    UNSAFE_TODO(source_p += source_stride);
-    UNSAFE_TODO(dest_p += dest_stride);
-    --frames_to_process;
+ALWAYS_INLINE static void Vsadd(base::span<const float> source,
+                                float addend,
+                                base::span<float> dest) {
+  // CHECK allows the compiler to elide bounds checks (docs/unsafe_buffers.md).
+  CHECK_EQ(source.size(), dest.size());
+  for (size_t i = 0; i < dest.size(); ++i) {
+    dest[i] = source[i] + addend;
   }
 }
 
-ALWAYS_INLINE static void Vsvesq(const float* source_p,
-                                 int source_stride,
-                                 float* sum_p,
-                                 size_t frames_to_process) {
-  while (frames_to_process > 0u) {
-    const float sample = *source_p;
-    *sum_p += sample * sample;
-    UNSAFE_TODO(source_p += source_stride);
-    --frames_to_process;
+ALWAYS_INLINE static float Vsvesq(base::span<const float> source) {
+  float sum = 0;
+  for (float sample : source) {
+    sum += sample * sample;
   }
+  return sum;
 }
 
 ALWAYS_INLINE static void Zvmul(const float* real1p,

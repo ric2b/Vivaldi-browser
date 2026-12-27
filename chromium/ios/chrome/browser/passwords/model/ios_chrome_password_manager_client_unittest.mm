@@ -8,6 +8,7 @@
 
 #import <memory>
 
+#import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
 #import "components/autofill/ios/browser/autofill_client_ios.h"
 #import "components/autofill/ios/browser/test_autofill_client_ios.h"
@@ -28,17 +29,21 @@
 #import "components/signin/public/base/consent_level.h"
 #import "components/signin/public/identity_manager/account_info.h"
 #import "components/sync/test/test_sync_service.h"
+#import "components/ukm/test_ukm_recorder.h"
 #import "ios/chrome/browser/autofill/ui_bundled/chrome_autofill_client_ios.h"
 #import "ios/chrome/browser/enterprise/connectors/reporting/ios_realtime_reporting_client.h"
 #import "ios/chrome/browser/enterprise/connectors/reporting/ios_realtime_reporting_client_factory.h"
 #import "ios/chrome/browser/enterprise/connectors/reporting/ios_reporting_event_router_factory.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
+#import "ios/chrome/browser/intelligence/actor/model/actor_tab_helper.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_control_state.h"
 #import "ios/chrome/browser/passwords/model/features.h"
 #import "ios/chrome/browser/passwords/model/password_controller.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/public/commands/command_dispatcher.h"
 #import "ios/chrome/browser/shared/public/commands/credential_provider_promo_commands.h"
+#import "ios/chrome/browser/shared/public/commands/promos_manager_commands.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
 #import "ios/chrome/browser/sync/model/test_sync_service_utils.h"
 #import "ios/chrome/browser/web/model/chrome_web_client.h"
@@ -46,12 +51,15 @@
 #import "ios/web/public/test/scoped_testing_web_client.h"
 #import "ios/web/public/test/web_state_test_util.h"
 #import "ios/web/public/test/web_task_environment.h"
+#import "services/metrics/public/cpp/metrics_utils.h"
+#import "services/metrics/public/cpp/ukm_builders.h"
 #import "testing/gmock/include/gmock/gmock.h"
 #import "testing/gtest/include/gtest/gtest.h"
 #import "testing/platform_test.h"
 #import "third_party/ocmock/OCMock/OCMock.h"
 #import "url/gurl.h"
 
+using ::actor::ActorControlState;
 using ::password_manager::MockPasswordFormManagerForUI;
 using ::password_manager::PasswordFormManager;
 using ::password_manager::PasswordFormManagerForUI;
@@ -137,7 +145,8 @@ class IOSChromePasswordManagerClientTest : public PlatformTest {
 
   IOSChromeScopedTestingLocalState scoped_testing_local_state_;
   web::ScopedTestingWebClient web_client_;
-  web::WebTaskEnvironment task_environment_;
+  web::WebTaskEnvironment task_environment_{
+      web::WebTaskEnvironment::TimeSource::MOCK_TIME};
   std::unique_ptr<TestProfileIOS> profile_;
   std::unique_ptr<Browser> browser_;
   std::unique_ptr<web::WebState> web_state_;
@@ -173,22 +182,21 @@ TEST_F(IOSChromePasswordManagerClientTest, PasswordManagerEnabledPolicyTest) {
 }
 
 // Tests that `NotifySuccessfulLoginWithExistingPassword` dispatches
-// `CredentialProviderPromoCommands`.
+// `PromosManagerCommands`.
 TEST_F(IOSChromePasswordManagerClientTest,
        NotifySuccessfulLoginWithExistingPasswordTest) {
   // Create a dispatcher for the client, register the command handler for
-  // `CredentialProviderPromoCommands`
-  id credential_provider_promo_commands_handler_mock =
-      OCMStrictProtocolMock(@protocol(CredentialProviderPromoCommands));
+  // `PromosManagerCommands`
+  id promos_manager_commands_handler_mock =
+      OCMStrictProtocolMock(@protocol(PromosManagerCommands));
 
   id dispatcher = [[CommandDispatcher alloc] init];
-  [dispatcher
-      startDispatchingToTarget:credential_provider_promo_commands_handler_mock
-                   forProtocol:@protocol(CredentialProviderPromoCommands)];
+  [dispatcher startDispatchingToTarget:promos_manager_commands_handler_mock
+                           forProtocol:@protocol(PromosManagerCommands)];
   passwordController_.dispatcher = dispatcher;
 
   // Expect the call with correct trigger type.
-  [[credential_provider_promo_commands_handler_mock expect]
+  [[promos_manager_commands_handler_mock expect]
       showCredentialProviderPromoWithTrigger:
           CredentialProviderPromoTrigger::SuccessfulLoginUsingExistingPassword];
 
@@ -204,7 +212,7 @@ TEST_F(IOSChromePasswordManagerClientTest,
       ->NotifySuccessfulLoginWithExistingPassword(std::move(manager));
 
   // Verify.
-  [credential_provider_promo_commands_handler_mock verify];
+  [promos_manager_commands_handler_mock verify];
 
   passwordController_.dispatcher = nil;
 }
@@ -317,7 +325,7 @@ TEST_F(IOSChromePasswordManagerClientTest, AutomaticPasswordSaveTest) {
       SyncServiceFactory::GetForProfile(profile_.get()));
   CoreAccountInfo account_info;
   account_info.email = "user@example.com";
-  sync_service->SetSignedIn(signin::ConsentLevel::kSync, account_info);
+  sync_service->SetSignedIn(signin::ConsentLevel::kSignin, account_info);
 
   InfoBarManagerImpl::CreateForWebState(web_state());
   PasswordManagerClient* client = passwordController_.passwordManagerClient;
@@ -326,7 +334,7 @@ TEST_F(IOSChromePasswordManagerClientTest, AutomaticPasswordSaveTest) {
   auto mock_form_manager =
       std::make_unique<password_manager::MockPasswordFormManagerForUI>();
   EXPECT_CALL(*mock_form_manager, GetPendingCredentials())
-      .WillOnce(ReturnRef(form));
+      .WillRepeatedly(ReturnRef(form));
 
   client->AutomaticPasswordSave(std::move(mock_form_manager),
                                 /*is_update_confirmation=*/false);
@@ -348,7 +356,7 @@ TEST_F(IOSChromePasswordManagerClientTest, AutomaticPasswordSaveTest_Disabled) {
       SyncServiceFactory::GetForProfile(profile_.get()));
   CoreAccountInfo account_info;
   account_info.email = "user@example.com";
-  sync_service->SetSignedIn(signin::ConsentLevel::kSync, account_info);
+  sync_service->SetSignedIn(signin::ConsentLevel::kSignin, account_info);
 
   InfoBarManagerImpl::CreateForWebState(web_state());
   PasswordManagerClient* client = passwordController_.passwordManagerClient;
@@ -379,4 +387,187 @@ TEST_F(IOSChromePasswordManagerClientTest,
   infobars::InfoBarManager* infobar_manager =
       InfoBarManagerImpl::FromWebState(web_state());
   EXPECT_EQ(infobar_manager->infobars().size(), 0u);
+}
+
+// Tests that `NotifyOnSuccessfulLogin` records Touch to Fill submission metrics
+// when submission is successful within the time threshold.
+TEST_F(IOSChromePasswordManagerClientTest,
+       TestTouchToFillSuccessfulSubmissionWasObserved) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  const std::u16string username = u"test_user";
+
+  client->StartSubmissionTrackingAfterTouchToFill(username);
+  task_environment_.FastForwardBy(base::Seconds(5));
+  client->NotifyOnSuccessfulLogin(username);
+
+  histogram_tester.ExpectUniqueSample(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, true, 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      kTouchToFillTimeToSuccessfulLoginHistogram, base::Seconds(5), 1);
+
+  const auto entries = test_ukm_recorder.GetEntriesByName(
+      ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName);
+  ASSERT_EQ(entries.size(), 1u);
+  ukm::TestAutoSetUkmRecorder::ExpectEntryMetric(
+      entries[0],
+      ukm::builders::TouchToFill_TimeToSuccessfulLogin::
+          kTimeToSuccessfulLoginName,
+      ukm::GetExponentialBucketMinForUserTiming(5000));
+
+  // Subsequent reset should not record duplicate metrics.
+  client->ResetSubmissionTrackingAfterTouchToFill();
+  histogram_tester.ExpectTotalCount(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, 1);
+}
+
+// Tests that `ResetSubmissionTrackingAfterTouchToFill` records false for
+// `SuccessfulSubmissionWasObserved` and resets tracking.
+TEST_F(IOSChromePasswordManagerClientTest,
+       TestTouchToFillResetSubmissionTracking) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  const std::u16string username = u"test_user";
+
+  client->StartSubmissionTrackingAfterTouchToFill(username);
+  client->ResetSubmissionTrackingAfterTouchToFill();
+
+  histogram_tester.ExpectUniqueSample(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, false, 1);
+  histogram_tester.ExpectTotalCount(kTouchToFillTimeToSuccessfulLoginHistogram,
+                                    0);
+  EXPECT_TRUE(
+      test_ukm_recorder
+          .GetEntriesByName(
+              ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName)
+          .empty());
+
+  // Subsequent reset does not record again.
+  client->ResetSubmissionTrackingAfterTouchToFill();
+  histogram_tester.ExpectTotalCount(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, 1);
+}
+
+// Tests that `NotifyOnSuccessfulLogin` resets tracking when submitted username
+// does not match the filled username.
+TEST_F(IOSChromePasswordManagerClientTest, TestTouchToFillUsernameMismatch) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  client->StartSubmissionTrackingAfterTouchToFill(u"filled_user");
+  client->NotifyOnSuccessfulLogin(u"different_user");
+
+  histogram_tester.ExpectUniqueSample(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, false, 1);
+  histogram_tester.ExpectTotalCount(kTouchToFillTimeToSuccessfulLoginHistogram,
+                                    0);
+  EXPECT_TRUE(
+      test_ukm_recorder
+          .GetEntriesByName(
+              ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName)
+          .empty());
+}
+
+// Tests that `NotifyOnSuccessfulLogin` treats login after more than 1 minute
+// as unrelated and records false for `SuccessfulSubmissionWasObserved`.
+TEST_F(IOSChromePasswordManagerClientTest, TestTouchToFillSubmissionTimeout) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  const std::u16string username = u"test_user";
+
+  client->StartSubmissionTrackingAfterTouchToFill(username);
+  task_environment_.FastForwardBy(base::Minutes(2));
+  client->NotifyOnSuccessfulLogin(username);
+
+  histogram_tester.ExpectUniqueSample(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, false, 1);
+  histogram_tester.ExpectTotalCount(kTouchToFillTimeToSuccessfulLoginHistogram,
+                                    0);
+  EXPECT_TRUE(
+      test_ukm_recorder
+          .GetEntriesByName(
+              ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName)
+          .empty());
+}
+
+// Tests that `NotifyOnSuccessfulLogin` does nothing when Touch to Fill tracking
+// was never started.
+TEST_F(IOSChromePasswordManagerClientTest, TestTouchToFillNoTracking) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  client->NotifyOnSuccessfulLogin(u"some_user");
+
+  histogram_tester.ExpectTotalCount(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, 0);
+  histogram_tester.ExpectTotalCount(kTouchToFillTimeToSuccessfulLoginHistogram,
+                                    0);
+  EXPECT_TRUE(
+      test_ukm_recorder
+          .GetEntriesByName(
+              ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName)
+          .empty());
+}
+
+// Tests that starting Touch to Fill tracking while a session is already pending
+// overwrites the previous session without logging, matching Android.
+TEST_F(IOSChromePasswordManagerClientTest, TestTouchToFillConsecutiveFills) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  client->StartSubmissionTrackingAfterTouchToFill(u"user_1");
+
+  // Second fill before submission of user_1 overwrites tracking.
+  client->StartSubmissionTrackingAfterTouchToFill(u"user_2");
+  histogram_tester.ExpectTotalCount(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, 0);
+  histogram_tester.ExpectTotalCount(kTouchToFillTimeToSuccessfulLoginHistogram,
+                                    0);
+
+  // Submitting user_2 should now succeed and record true.
+  task_environment_.FastForwardBy(base::Seconds(3));
+  client->NotifyOnSuccessfulLogin(u"user_2");
+
+  histogram_tester.ExpectUniqueSample(
+      kTouchToFillSuccessfulSubmissionWasObservedHistogram, true, 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      kTouchToFillTimeToSuccessfulLoginHistogram, base::Seconds(3), 1);
+
+  const auto entries = test_ukm_recorder.GetEntriesByName(
+      ukm::builders::TouchToFill_TimeToSuccessfulLogin::kEntryName);
+  ASSERT_EQ(entries.size(), 1u);
+  ukm::TestAutoSetUkmRecorder::ExpectEntryMetric(
+      entries[0],
+      ukm::builders::TouchToFill_TimeToSuccessfulLogin::
+          kTimeToSuccessfulLoginName,
+      ukm::GetExponentialBucketMinForUserTiming(3000));
+}
+
+// Tests that `IsActorTaskActive` reflects the actuation state of the tab's
+// `ActorTabHelper`.
+TEST_F(IOSChromePasswordManagerClientTest, TestIsActorTaskActive) {
+  PasswordManagerClient* client = passwordController_.passwordManagerClient;
+  EXPECT_FALSE(client->IsActorTaskActive());
+
+  ActorTabHelper::CreateForWebState(web_state());
+  ActorTabHelper* actor_tab_helper = ActorTabHelper::FromWebState(web_state());
+  ASSERT_TRUE(actor_tab_helper);
+
+  actor_tab_helper->SetControlState(ActorControlState::kInactive);
+  EXPECT_FALSE(client->IsActorTaskActive());
+
+  actor_tab_helper->SetControlState(ActorControlState::kActorControlled);
+  EXPECT_TRUE(client->IsActorTaskActive());
+
+  actor_tab_helper->SetControlState(ActorControlState::kInactive);
+  EXPECT_FALSE(client->IsActorTaskActive());
 }

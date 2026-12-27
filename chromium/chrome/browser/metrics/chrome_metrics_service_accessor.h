@@ -17,6 +17,7 @@
 #include "components/variations/synthetic_trials.h"
 
 class BrowserProcessImpl;
+class BrowserWindowInterface;
 class CampaignsManagerClientImpl;
 class ChromeMetricsServiceClient;
 class ChromePasswordManagerClient;
@@ -40,10 +41,6 @@ class ChromeSyncClient;
 namespace subscription_eligibility {
 class SubscriptionEligibilityMetricsProvider;
 }  // namespace subscription_eligibility
-
-namespace supervised_user {
-class MetricsServiceAccessorDelegateImpl;
-}
 
 class ChromeDomainReliabilityDelegate;
 namespace domain_reliability {
@@ -70,10 +67,6 @@ class ChromeOSPerUserMetricsBrowserTestBase;
 class UkmConsentParamBrowserTest;
 class CrOSPreChoiceMetricsManagerTest;
 }  // namespace metrics
-
-namespace multistep_filter {
-class MultistepFilterServiceFactory;
-}  // namespace multistep_filter
 
 namespace optimization_guide {
 class ChromeOnDeviceModelServiceController;
@@ -180,16 +173,14 @@ class ChromeMetricsServiceAccessor : public metrics::MetricsServiceAccessor {
   friend class ChromePasswordManagerClient;
   friend class NavigationMetricsRecorder;
   friend class ChromeBrowserMainExtraPartsGpu;
-  friend class Browser;
+  friend class BrowserWindowInterface;
   friend class BrowserProcessImpl;
   friend class GlobalFeatures;
   friend class subscription_eligibility::SubscriptionEligibilityMetricsProvider;
-  friend class supervised_user::MetricsServiceAccessorDelegateImpl;
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
   friend class glic::GlicMetricsProvider;
   friend class glic::GlicSyntheticTrialManager;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
-  friend class multistep_filter::MultistepFilterServiceFactory;
   friend class OptimizationGuideKeyedService;
   friend class optimization_guide::ChromeOnDeviceModelServiceController;
   friend class WebUITabStripFieldTrial;

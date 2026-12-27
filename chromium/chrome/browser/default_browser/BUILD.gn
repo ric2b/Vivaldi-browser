@@ -53,6 +53,8 @@ source_set("default_browser") {
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/toasts",
     "//chrome/browser/ui/toasts/api:toasts",
+    "//components/tabs:public",
+    "//components/vector_icons",
     "//ui/base",
     "//ui/base/unowned_user_data",
     "//ui/message_center/public/cpp",
@@ -70,6 +72,7 @@ source_set("default_browser") {
   } else {
     sources += [ "default_browser_monitor_stub.cc" ]
   }
+  check_includes_strict = CHECK_INCLUDES_STRICT_PUBLIC_INCLUDES_PRIVATE
 }
 
 source_set("test_support") {
@@ -110,6 +113,7 @@ source_set("unit_tests") {
     "//chrome/browser:global_features",
     "//chrome/browser:shell_integration",
     "//chrome/test:test_support",
+    "//chrome/test/base:testing_browser_process",
     "//content/test:test_support",
     "//ui/base/unowned_user_data",
     "//url",
@@ -137,6 +141,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui/toasts/api:toasts",
     "//chrome/test:test_support",
     "//chrome/test:test_support_ui",
+    "//chrome/test/base:testing_browser_process",
     "//content/test:test_support",
     "//ui/base",
   ]

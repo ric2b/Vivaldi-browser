@@ -30,8 +30,6 @@
 #include "components/lens/proto/server/lens_overlay_response.pb.h"
 #include "net/base/backoff_entry.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
-#include "third_party/lens_server_proto/added_inputs.pb.h"
-#include "third_party/lens_server_proto/aim_communication.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_cluster_info.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_request_id.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_server.pb.h"
@@ -44,6 +42,8 @@ class TemplateURLService;
 
 namespace lens {
 enum class RequestIdUpdateMode;
+class AddedInputs;
+class ClientToAimMessage;
 class ImageData;
 class LensOverlayClientContext;
 }  // namespace lens
@@ -87,6 +87,34 @@ class ComposeboxQueryController
   };
   // LINT.ThenChange(//tools/metrics/histograms/metadata/lens/histograms.xml:ComposeboxImageUploadType)
 
+  // LINT.IfChange(LensComposeboxClusterInfoStatus)
+  enum class ClusterInfoStatus {
+    kSuccess = 0,
+    kHttpError = 1,
+    kProtoParseError = 2,
+    kBackgrounded = 3,
+    kMaxRetriesReached = 4,
+    kMaxValue = kMaxRetriesReached,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/lens/enums.xml:LensComposeboxClusterInfoStatus)
+
+  // LINT.IfChange(ContextUploadTerminalStatus)
+  enum class ContextUploadTerminalStatus {
+    kSuccess = 0,
+    kHttpError = 1,
+    kNeverIssued = 2,
+    kResponseAfterFileInfoDestroyed = 3,
+    kPendingChunkerRetry = 4,
+    kInFlightAtTeardown = 5,
+    kCancelled = 6,
+    kMaxValue = kCancelled,
+  };
+  // LINT.ThenChange(//tools/metrics/histograms/metadata/lens/enums.xml:ContextUploadTerminalStatus)
+
+  using GetAuthHeadersCallback = base::RepeatingCallback<void(
+      std::optional<size_t>,
+      base::OnceCallback<void(std::vector<std::string>)>)>;
+
   ComposeboxQueryController(
       signin::IdentityManager* identity_manager,
       scoped_refptr<network::SharedURLLoaderFactory> url_loader_factory,
@@ -96,7 +124,8 @@ class ComposeboxQueryController
       variations::VariationsClient* variations_client,
       std::unique_ptr<
           contextual_search::ContextualSearchContextController::ConfigParams>
-          config_params);
+          config_params,
+      GetAuthHeadersCallback get_auth_headers_callback);
   ~ComposeboxQueryController() override;
 
   // ContextualSearchContextController:
@@ -124,7 +153,13 @@ class ComposeboxQueryController
       const base::UnguessableToken& file_token) override;
   std::vector<raw_ptr<const contextual_search::FileInfo>> GetFileInfoList()
       override;
+  void SetAuthUserIndex(size_t auth_user_index) override;
   base::WeakPtr<ContextualSearchContextController> AsWeakPtr() override;
+  std::string search_session_id() const override;
+  std::optional<lens::LensOverlayVisualSearchInteractionData>
+  GetVisualSearchInteractionData(
+      const base::UnguessableToken& file_token,
+      const std::optional<std::string>& query_text) override;
 
   // Returns a request id to use for the viewport image upload request for the
   // given file info, setting the viewport request id on the file info if it is
@@ -146,12 +181,19 @@ class ComposeboxQueryController
 
   static bool HasC2paMetadata(base::span<const uint8_t> bytes);
 
+  // Checks if the MIME type matches a supported C2PA MIME type (JPEG, PNG,
+  // WebP, HEIC, HEIF).
+  static bool IsSupportedC2paMimeType(
+      std::optional<std::string_view> mime_type);
+
   // Computes whether the image qualifies for C2PA bypass based on feature
-  // flags, dimensions, and metadata. Returns an ImageData proto if successful.
+  // flags, MIME type, dimensions, and metadata. Returns an ImageData proto if
+  // successful.
   static std::optional<lens::ImageData> MaybeCreateC2paBypassImageData(
       base::span<const uint8_t> original_image_bytes,
       int width,
-      int height);
+      int height,
+      std::optional<std::string_view> mime_type_string = std::nullopt);
 
   uint16_t get_num_context_uploading() {
     return static_cast<uint16_t>(pending_context_uploads_.size());
@@ -188,6 +230,11 @@ class ComposeboxQueryController
     kClusterInfoInvalid = 3,
   };
 
+  void set_get_auth_headers_callback_for_testing(
+      GetAuthHeadersCallback callback) {
+    get_auth_headers_callback_ = std::move(callback);
+  }
+
  protected:
   // Struct containing information about an individual network request.
   // TODO(crbug.com/441351005): Make this struct private and rename it.
@@ -208,6 +255,11 @@ class ComposeboxQueryController
     std::unique_ptr<lens::LensOverlayServerRequest> request_body;
     // The endpoint fetcher used for the request.
     std::unique_ptr<endpoint_fetcher::EndpointFetcher> endpoint_fetcher_;
+    // The current terminal status for this request. Initialized to kNeverIssued
+    // and updated as the request transitions through its lifecycle. Logged
+    // exactly once to UMA upon destruction.
+    ContextUploadTerminalStatus terminal_status =
+        ContextUploadTerminalStatus::kNeverIssued;
   };
 
   // Struct containing file information for a file upload.
@@ -216,6 +268,9 @@ class ComposeboxQueryController
    public:
     FileInfo();
     ~FileInfo() override;
+
+    // Marks this file and all its upload requests as cancelled.
+    void MarkAsCancelled();
 
     // Gets the request ID for this request for testing.
     std::optional<lens::LensOverlayRequestId> GetRequestIdForTesting() const {
@@ -231,6 +286,9 @@ class ComposeboxQueryController
     friend class contextual_search::ComposeboxQueryControllerTest;
     friend class ComposeboxQueryController;
     friend class ComposeboxQueryControllerIOS;
+
+    // Whether this file upload was explicitly cancelled.
+    bool is_cancelled_ = false;
 
     // The request ID for the viewport associated with this request, if it is
     // different from the request ID. Set by StartFileUploadFlow() when
@@ -304,6 +362,7 @@ class ComposeboxQueryController
       std::optional<std::string> page_title,
       std::optional<std::string> file_name,
       UploadImageType image_type,
+      std::optional<std::string> mime_type_string,
       RequestBodyProtoCreatedCallback callback);
 
   // Returns the EndpointFetcher to use with the given params. Protected to
@@ -340,6 +399,13 @@ class ComposeboxQueryController
       std::optional<lens::LensOverlaySelectionType> lens_overlay_selection_type,
       base::OnceCallback<void(lens::LensOverlayInteractionResponse)>
           interaction_response_callback);
+
+  // Handles the response from an upload request. Protected to allow access from
+  // tests.
+  void HandleUploadResponse(
+      const base::UnguessableToken& file_token,
+      size_t request_index,
+      std::unique_ptr<endpoint_fetcher::EndpointResponse> response);
 
   // The internal state of the query controller. Protected to allow tests to
   // access the state. Do not modify this state directly, use
@@ -440,7 +506,8 @@ class ComposeboxQueryController
   using OAuthHeadersCreatedCallback =
       base::OnceCallback<void(std::vector<std::string>)>;
   std::unique_ptr<signin::PrimaryAccountAccessTokenFetcher>
-  CreateOAuthHeadersAndContinue(OAuthHeadersCreatedCallback callback);
+  CreateAuthHeadersAndContinue(std::optional<size_t> auth_user_index,
+                               OAuthHeadersCreatedCallback callback);
 
   // Gets an OAuth token for the cluster info request and proceeds with sending
   // a LensOverlayServerClusterInfoRequest to get the cluster info.
@@ -480,6 +547,7 @@ class ComposeboxQueryController
       std::optional<std::string> page_title,
       std::optional<std::string> file_name,
       UploadImageType image_type,
+      std::optional<std::string> mime_type_string,
       scoped_refptr<base::RefCountedData<std::vector<uint8_t>>>
           original_image_data,
       const SkBitmap& bitmap);
@@ -549,12 +617,6 @@ class ComposeboxQueryController
       const base::UnguessableToken& file_token,
       size_t request_index,
       std::unique_ptr<endpoint_fetcher::EndpointFetcher> endpoint_fetcher);
-
-  // Handles the response from an upload request.
-  void HandleUploadResponse(
-      const base::UnguessableToken& file_token,
-      size_t request_index,
-      std::unique_ptr<endpoint_fetcher::EndpointResponse> response);
 
   // Performs the fetch request.
   void PerformFetchRequest(
@@ -650,6 +712,9 @@ class ComposeboxQueryController
   // The number of times fetching cluster info has failed.
   int cluster_info_retries_ = 0;
 
+  // The timestamp when the cluster info fetch was started.
+  std::optional<base::TimeTicks> cluster_info_fetch_start_time_;
+
   // The endpoint fetcher used for the cluster info request.
   std::unique_ptr<endpoint_fetcher::EndpointFetcher>
       cluster_info_endpoint_fetcher_;
@@ -680,6 +745,8 @@ class ComposeboxQueryController
 
   // Owned by the Profile, and thus guaranteed to outlive this instance.
   const raw_ptr<TemplateURLService> template_url_service_;
+
+  GetAuthHeadersCallback get_auth_headers_callback_;
 
   // Owned by the Profile, and thus guaranteed to outlive this instance.
   const raw_ptr<variations::VariationsClient> variations_client_;
@@ -734,6 +801,9 @@ class ComposeboxQueryController
   // `IsValidContextUploadStatusForMultimodalRequest()`, whereas
   // this tracks which of those active files are still uploading.
   std::set<base::UnguessableToken> pending_context_uploads_;
+
+  // The multi-login account index to use when fetching 1P auth headers.
+  size_t auth_user_index_ = 0;
 
   base::WeakPtrFactory<ComposeboxQueryController> weak_ptr_factory_{this};
 };

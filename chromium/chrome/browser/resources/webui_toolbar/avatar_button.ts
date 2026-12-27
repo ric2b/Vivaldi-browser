@@ -15,9 +15,18 @@ import {AvatarToolbarButtonState} from '/shared/toolbar_ui_api_data_model.mojom-
 import {getCss} from './avatar_button.css.js';
 import {getHtml} from './avatar_button.html.js';
 import {BrowserProxyImpl} from './browser_proxy.js';
-import {HelpBubbleAnchorMixin} from './toolbar_button.js';
+import {OverflowableButtonMixin} from './overflowable_button.js';
+import {BUTTON_LEFT, HelpBubbleAnchorMixin, setHasHelpBubble} from './toolbar_button.js';
+import type {ToolbarChipButtonElement} from './toolbar_chip_button.js';
 
-const AvatarButtonElementBase = HelpBubbleAnchorMixin(CrLitElement);
+export interface AvatarButtonElement {
+  $: {
+    button: ToolbarChipButtonElement,
+  };
+}
+
+const AvatarButtonElementBase =
+    HelpBubbleAnchorMixin(OverflowableButtonMixin(CrLitElement));
 
 export class AvatarButtonElement extends AvatarButtonElementBase {
   static get is() {
@@ -39,15 +48,35 @@ export class AvatarButtonElement extends AvatarButtonElementBase {
     };
   }
 
+  override connectedCallback() {
+    super.connectedCallback();
+    this.classList.add('initial-load');
+    this.registerHelpBubble('kToolbarAvatarButtonElementId', this.$.button, {
+      onHighlightChanged: (highlighted: boolean) => {
+        this.classList.toggle('anchor-highlight', highlighted);
+      },
+      onHelpBubbleShown: () => setHasHelpBubble(this, true),
+      onHelpBubbleHidden: () => setHasHelpBubble(this, false),
+    });
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    this.unregisterHelpBubble('kToolbarAvatarButtonElementId');
+  }
+
   override updated(changedProperties: PropertyValues<this>) {
     super.updated(changedProperties);
     if (changedProperties.has('hasHelpBubble')) {
       BrowserProxyImpl.getInstance()
           .toolbarUIHandler.setAvatarButtonIphPromoShowing(this.hasHelpBubble);
     }
+    if (changedProperties.has('state')) {
+      this.toggleAttribute('has-label', !!this.state.text);
+    }
   }
 
-  protected accessor state: AvatarControlState = {
+  override accessor state: AvatarControlState = {
     state: AvatarToolbarButtonState.kNormal,
     icon: {handleId: 0n},
     text: '',
@@ -68,24 +97,40 @@ export class AvatarButtonElement extends AvatarButtonElementBase {
   }
 
   protected getButtonClass_(): string {
-    if (!this.state.text) {
-      return '';
+    const classes = [];
+    if (this.hasHelpBubble) {
+      classes.push('help-anchor-highlight');
     }
-    switch (this.state.state) {
-      case AvatarToolbarButtonState.kSyncError:
-        return 'highlight-sync-error';
-      case AvatarToolbarButtonState.kGuestSession:
-        return 'highlight-guest';
-      case AvatarToolbarButtonState.kIncognitoProfile:
-        return 'highlight-incognito';
-      default:
-        return 'highlight-default';
+    if (this.state.text) {
+      switch (this.state.state) {
+        case AvatarToolbarButtonState.kSyncError:
+          classes.push('highlight-sync-error');
+          break;
+        case AvatarToolbarButtonState.kGuestSession:
+          classes.push('highlight-guest');
+          break;
+        case AvatarToolbarButtonState.kIncognitoProfile:
+          classes.push('highlight-incognito');
+          break;
+        default:
+          classes.push('highlight-default');
+          break;
+      }
     }
+    return classes.join(' ');
   }
 
-  protected onClick_(_: Event) {
+  protected onClick_(e: PointerEvent) {
     // TODO(behamilton): Log an error if this fails.
-    BrowserProxyImpl.getInstance().toolbarUIHandler.showAvatarMenu();
+    BrowserProxyImpl.getInstance().toolbarUIHandler.showAvatarMenu(
+        e.pointerType !== '');
+  }
+
+  protected onPointerdown_(e: PointerEvent) {
+    if (e.button === BUTTON_LEFT) {
+      BrowserProxyImpl.getInstance()
+          .toolbarUIHandler.onAvatarButtonMousePressed();
+    }
   }
 
   protected onMouseenter_() {

@@ -29,7 +29,9 @@ class SavedpasswordsGetListFunction
   // PasswordStoreConsumer
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override;
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override;
 
   base::WeakPtrFactory<SavedpasswordsGetListFunction> weak_ptr_factory_{this};
 };
@@ -50,7 +52,9 @@ class SavedpasswordsRemoveFunction
   // PasswordStoreConsumer
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override;
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override;
 
   size_t id_to_remove_;
   scoped_refptr<password_manager::PasswordStoreInterface> password_store_;
@@ -83,7 +87,9 @@ class SavedpasswordsGetFunction
 
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override;
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override;
 
   std::string username_;
 

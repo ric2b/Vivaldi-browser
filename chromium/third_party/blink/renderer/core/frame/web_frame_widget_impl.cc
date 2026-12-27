@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -97,6 +98,7 @@
 #include "third_party/blink/renderer/core/editing/ime/input_method_controller.h"
 #include "third_party/blink/renderer/core/editing/ime/stylus_writing_gesture.h"
 #include "third_party/blink/renderer/core/editing/position_with_affinity.h"
+#include "third_party/blink/renderer/core/editing/reveal_selection_scope.h"
 #include "third_party/blink/renderer/core/editing/selection_template.h"
 #include "third_party/blink/renderer/core/editing/visible_selection.h"
 #include "third_party/blink/renderer/core/events/clipboard_event.h"
@@ -109,7 +111,7 @@
 #include "third_party/blink/renderer/core/exported/web_settings_impl.h"
 #include "third_party/blink/renderer/core/exported/web_view_impl.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
-#include "third_party/blink/renderer/core/frame/local_frame_ukm_aggregator.h"
+#include "third_party/blink/renderer/core/frame/local_frame_metrics_aggregator.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
 #include "third_party/blink/renderer/core/frame/remote_frame_client.h"
 #include "third_party/blink/renderer/core/frame/screen.h"
@@ -120,8 +122,6 @@
 #include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/html/anchor_element_viewport_position_tracker.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
-#include "third_party/blink/renderer/core/html/fenced_frame/document_fenced_frames.h"
-#include "third_party/blink/renderer/core/html/fenced_frame/html_fenced_frame_element.h"
 #include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/html/html_frame_owner_element.h"
@@ -129,6 +129,7 @@
 #include "third_party/blink/renderer/core/html/plugin_document.h"
 #include "third_party/blink/renderer/core/input/context_menu_allowed_scope.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
+#include "third_party/blink/renderer/core/input/event_handling_util.h"
 #include "third_party/blink/renderer/core/input/touch_action_util.h"
 #include "third_party/blink/renderer/core/layout/hit_test_location.h"
 #include "third_party/blink/renderer/core/layout/hit_test_request.h"
@@ -151,13 +152,14 @@
 #include "third_party/blink/renderer/core/page/validation_message_client.h"
 #include "third_party/blink/renderer/core/page/viewport_description.h"
 #include "third_party/blink/renderer/core/paint/timing/first_meaningful_paint_detector.h"
-#include "third_party/blink/renderer/core/paint/timing/paint_timing_detector.h"
+#include "third_party/blink/renderer/core/paint/timing/paint_timing.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition.h"
+#include "third_party/blink/renderer/core/view_transition/view_transition_skip_reason.h"
 #include "third_party/blink/renderer/core/view_transition/view_transition_utils.h"
 #include "third_party/blink/renderer/platform/graphics/animation_worklet_mutator_dispatcher_impl.h"
 #include "third_party/blink/renderer/platform/graphics/color_space_gamut.h"
@@ -295,18 +297,6 @@ void ForEachRemoteFrameChildrenControlledByWidget(
       // controlled by another widget.
       if (!local_frame->IsLocalRoot()) {
         ForEachRemoteFrameChildrenControlledByWidget(local_frame, callback);
-      }
-    }
-  }
-
-  if (auto* local_frame = DynamicTo<LocalFrame>(frame)) {
-    if (Document* document = local_frame->GetDocument()) {
-      // Iterate on any fenced frames owned by a local frame.
-      if (auto* fenced_frames = DocumentFencedFrames::Get(*document)) {
-        for (HTMLFencedFrameElement* fenced_frame :
-             fenced_frames->GetFencedFrames()) {
-          callback(To<RemoteFrame>(fenced_frame->ContentFrame()));
-        }
       }
     }
   }
@@ -706,7 +696,7 @@ void WebFrameWidgetImpl::DragTargetDragLeave(
                      screen_point, operations_allowed_,
                      /*force_default_action=*/false);
 
-  GetPage()->GetDragController().DragExited(&drag_data,
+  GetPage()->GetDragController().DragExited(drag_data,
                                             *local_root_->GetFrame());
 
   // FIXME: why is the drag scroll timer not stopped here?
@@ -749,7 +739,7 @@ void WebFrameWidgetImpl::DragTargetDrop(const WebDragData& web_drag_data,
                      ViewportToRootFrame(point_in_viewport), screen_point,
                      operations_allowed_, web_drag_data.ForceDefaultAction());
   GetPage()->GetDragController().PerformDrop(
-      &drag_data, *local_root_->GetFrame(), drag_operation_);
+      drag_data, *local_root_->GetFrame(), drag_operation_);
   // Drops that initiated in the browser get reported via `DragSourceEndedAt`.
   if (!GetPage()->GetDragController().did_initiate_drag()) {
     local_root_->GetFrame()->GetEventHandler().ReportDragEnd();
@@ -896,7 +886,9 @@ void WebFrameWidgetImpl::NotifyClearedDisplayedGraphics() {
   // Skip any incoming cross document transitions here.
   if (ViewTransition* transition =
           ViewTransitionUtils::GetIncomingCrossDocumentTransition(document)) {
-    transition->SkipTransition();
+    transition->SkipTransition(
+        ViewTransition::PromiseResponse::kRejectInvalidState,
+        ViewTransitionSkipReason::kPageAlreadyRevealed);
   }
 }
 
@@ -934,7 +926,10 @@ void WebFrameWidgetImpl::UpdateRenderThrottlingStatusForSubFrame(
     bool is_throttled,
     bool subtree_throttled,
     bool display_locked) {
-  DCHECK(ForSubframe());
+  // Note: This Mojo message is received by OOPIF subframes as well as
+  // embedded main frames (GuestView, SurfaceEmbed) via
+  // RenderWidgetHostViewChildFrame.
+  DCHECK(LocalRootImpl() && LocalRootImpl()->GetFrameView());
   // TODO(szager,vmpstr): The parent render process currently rolls up
   // display_locked into the value of subtree throttled here; display_locked
   // should be maintained as a separate bit and transmitted between render
@@ -1370,7 +1365,6 @@ WebInputEventResult WebFrameWidgetImpl::HandleGestureEvent(
         }
       }
       event_result = WebInputEventResult::kHandledSystem;
-      DidHandleGestureEvent(event);
       return event_result;
     default:
       break;
@@ -1472,7 +1466,6 @@ WebInputEventResult WebFrameWidgetImpl::HandleGestureEvent(
     default:
       NOTREACHED();
   }
-  DidHandleGestureEvent(event);
   return event_result;
 }
 
@@ -1585,7 +1578,7 @@ void WebFrameWidgetImpl::DragTargetDragEnterOrOver(
                      /*force_default_action=*/false);
 
   drag_operation_ = GetPage()->GetDragController().DragEnteredOrUpdated(
-      &drag_data, *local_root_->GetFrame());
+      drag_data, *local_root_->GetFrame());
 
   // Mask the drag operation against the drag source's allowed
   // operations.
@@ -1663,6 +1656,7 @@ void WebFrameWidgetImpl::NotifyLatchedScrollMarkerGroup(
 void WebFrameWidgetImpl::UpdateCompositorScrollState(
     const cc::CompositorCommitData& commit_data) {
   is_scroll_gesture_active_ = commit_data.is_scroll_active;
+  scroll_latched_element_id_ = commit_data.scroll_latched_element_id;
   if (WebDevToolsAgentImpl* devtools =
           LocalRootImpl()->DevToolsAgentImpl(/*create_if_necessary=*/false)) {
     devtools->SetPageIsScrolling(is_scroll_gesture_active_);
@@ -1707,6 +1701,10 @@ void WebFrameWidgetImpl::UpdateAnimatedImageState(
 
 bool WebFrameWidgetImpl::IsScrollGestureActive() const {
   return is_scroll_gesture_active_;
+}
+
+cc::ElementId WebFrameWidgetImpl::ScrollLatchedElementId() const {
+  return scroll_latched_element_id_;
 }
 
 void WebFrameWidgetImpl::RequestViewportScreenshot(
@@ -1890,6 +1888,17 @@ void WebFrameWidgetImpl::MarkConditional(const AtomicString& name,
   animation_frame_timing_monitor_->MarkConditional(name, start_time);
 }
 
+void WebFrameWidgetImpl::MeasureConditional(const AtomicString& name,
+                                            const AtomicString& start_mark,
+                                            const AtomicString& end_mark,
+                                            base::TimeTicks end_time) {
+  if (!animation_frame_timing_monitor_) {
+    return;
+  }
+  animation_frame_timing_monitor_->MeasureConditional(name, start_mark,
+                                                      end_mark, end_time);
+}
+
 void WebFrameWidgetImpl::DidBeginMainFrame() {
   LocalFrame* local_root_frame = LocalRootImpl()->GetFrame();
   CHECK(local_root_frame);
@@ -2048,17 +2057,30 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
         visual_properties.min_size_for_auto_resize,
         visual_properties.max_size_for_auto_resize,
         visual_properties.screen_infos.current().device_scale_factor);
+    if (View() && View()->GetPage()) {
+      View()->GetPage()->SetAlwaysOnTop(visual_properties.always_on_top);
+    }
   }
 
   if (!View()->AutoResizeMode()) {
     // This needs to run before ApplyVisualPropertiesSizing below,
     // which updates the current set of screen_infos from visual properties.
     if (DidChangeFullscreenState(visual_properties)) {
+      const bool was_fullscreen_granted = is_fullscreen_granted_;
       is_fullscreen_granted_ = visual_properties.is_fullscreen_granted;
-      if (is_fullscreen_granted_)
+      fullscreen_grant_count_ = visual_properties.fullscreen_grant_count;
+      if (is_fullscreen_granted_) {
         View()->DidEnterFullscreen();
-      else
-        View()->DidExitFullscreen();
+      } else {
+        if (!was_fullscreen_granted) {
+          // If a `false -> true -> false` transition was coalesced while
+          // waiting for an ack, fullscreen was not granted, so reject any
+          // pending request.
+          View()->DidFailToEnterFullscreen();
+        } else {
+          View()->DidExitFullscreen();
+        }
+      }
     }
   }
 
@@ -2141,11 +2163,23 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
           active_element, DocumentUpdateReason::kJavaScript);
       gfx::Rect bounds;
       if (auto* layout_object = active_element->GetLayoutObject()) {
-        bounds = layout_object->AbsoluteBoundingBoxRect();
+        bounds = layout_object->AbsoluteBoundingBoxRectForUnboundedElement();
+        if (auto* frame = active_element->GetDocument().GetFrame()) {
+          if (auto* view = frame->View()) {
+            bounds = view->FrameToViewport(bounds);
+            if (auto* widget = frame->GetWidgetForLocalRoot()) {
+              bounds = gfx::ToRoundedRect(
+                  widget->BlinkSpaceToDIPs(gfx::RectF(bounds)));
+            }
+          }
+        }
       }
-      if (!bounds.IsEmpty()) {
-        unbounded_surface_state_->host_->UpdateBounds(bounds);
-      }
+      // Unbounded elements must have a minimum size of 1x1 to prevent
+      // empty-bounds compositor and platform window issues.
+      bounds.set_width(std::max(1, bounds.width()));
+      bounds.set_height(std::max(1, bounds.height()));
+      active_element->SetLastSentUnboundedBounds(bounds);
+      unbounded_surface_state_->host_->UpdateBounds(bounds);
     }
   }
 }
@@ -2231,8 +2265,10 @@ void WebFrameWidgetImpl::ApplyVisualPropertiesSizing(
 
 bool WebFrameWidgetImpl::DidChangeFullscreenState(
     const VisualProperties& visual_properties) const {
-  if (visual_properties.is_fullscreen_granted != is_fullscreen_granted_)
+  if (visual_properties.is_fullscreen_granted != is_fullscreen_granted_ ||
+      visual_properties.fullscreen_grant_count > fullscreen_grant_count_) {
     return true;
+  }
   // If changing fullscreen from one display to another, the fullscreen
   // granted state will not change, but we still need to resolve promises
   // by considering this a change.
@@ -2877,36 +2913,78 @@ WebFrameWidgetImpl::GetOrCreateUnboundedSurfaceState(
   return unbounded_surface_state_.Get();
 }
 
-void WebFrameWidgetImpl::UnboundedContextDestroyed() {
+void WebFrameWidgetImpl::DismissUnboundedSurfaceState(
+    UnboundedDismissReason reason) {
   CHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
   if (!unbounded_surface_state_) {
     return;
   }
-  if (auto* resolver =
-          unbounded_surface_state_->unbounded_element_resolver_.Get()) {
-    if (auto* context = resolver->GetExecutionContext()) {
+  auto state = unbounded_surface_state_;
+
+  if (state->active_element_) {
+    UnboundedEvents events =
+        (reason == UnboundedDismissReason::kTeardown)
+            ? UnboundedEvents::kSuppress
+            : ((reason == UnboundedDismissReason::kInteractive)
+                   ? UnboundedEvents::kFireCancelable
+                   : UnboundedEvents::kFireNonCancelable);
+    if (!state->active_element_->SetUnboundedElementActive(false, events)) {
+      // beforetoggle was canceled - notify host and do not dismiss.
+      if (state->host_.is_bound()) {
+        state->host_->DidCancelDismissal();
+      }
+      return;
+    }
+  }
+
+  unbounded_surface_state_ = nullptr;
+
+  if (auto* resolver = state->unbounded_element_resolver_.Get()) {
+    auto reject_promise = [](ScriptPromiseResolver<IDLUndefined>* resolver) {
+      resolver->Reject(MakeGarbageCollected<DOMException>(
+          DOMExceptionCode::kAbortError,
+          "The unbounded element was dismissed."));
+    };
+    if (reason != UnboundedDismissReason::kTeardown) {
+      reject_promise(resolver);
+    } else if (auto* context = resolver->GetExecutionContext()) {
       context->GetTaskRunner(TaskType::kInternalDefault)
           ->PostTask(FROM_HERE,
-                     BindOnce(
-                         [](ScriptPromiseResolver<IDLUndefined>* resolver) {
-                           resolver->Reject(MakeGarbageCollected<DOMException>(
-                               DOMExceptionCode::kAbortError,
-                               "The unbounded element context was destroyed."));
-                         },
-                         WrapPersistent(resolver)));
+                     BindOnce(reject_promise, WrapPersistent(resolver)));
     }
-    unbounded_surface_state_->unbounded_element_resolver_ = nullptr;
+    state->unbounded_element_resolver_ = nullptr;
   }
-  if (unbounded_surface_state_->active_element_) {
-    // The context is being destroyed, so we should suppress event dispatch
-    // to avoid executing script during teardown.
-    unbounded_surface_state_->active_element_->SetUnboundedElementActive(
-        false, UnboundedEvents::kSuppress);
-  }
-  unbounded_surface_state_ = nullptr;
+
   if (auto* host = LayerTreeHost()) {
     host->DismissUnboundedFrameSink();
   }
+
+  if (reason == UnboundedDismissReason::kTeardown) {
+    state->host_.reset();
+    state->client_receiver_.reset();
+  } else {
+    if (auto* host = LayerTreeHost()) {
+      host->SetNeedsCommitWithForcedRedraw();
+    }
+    if (state->host_.is_bound()) {
+      NotifyPresentationTime(BindOnce(
+          [](mojo::PendingAssociatedRemote<mojom::blink::UnboundedSurfaceHost>
+                 pending_host,
+             const viz::FrameTimingDetails&) {
+            if (pending_host.is_valid()) {
+              mojo::AssociatedRemote<mojom::blink::UnboundedSurfaceHost> host(
+                  std::move(pending_host));
+              host->DidPresentFrameAfterDismissal();
+            }
+          },
+          state->host_.Unbind()));
+    }
+    state->client_receiver_.reset();
+  }
+}
+
+void WebFrameWidgetImpl::UnboundedContextDestroyed() {
+  DismissUnboundedSurfaceState(UnboundedDismissReason::kTeardown);
 }
 
 HTMLElement* WebFrameWidgetImpl::GetActiveUnboundedElement() const {
@@ -2924,9 +3002,6 @@ void WebFrameWidgetImpl::RegisterActiveUnboundedElement(
         host_remote,
     ScriptPromiseResolver<IDLUndefined>* resolver) {
   CHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
-  // TODO(crbug.com/508672616): Add support for unbounded element when
-  // TreesInViz is enabled.
-  CHECK(!base::FeatureList::IsEnabled(::features::kTreesInViz));
   // Dismiss any existing active unbounded element to ensure only one is
   // active at a time.
   if (unbounded_surface_state_) {
@@ -2966,43 +3041,59 @@ void WebFrameWidgetImpl::OnSurfaceAllocated(
     state->frame_sink_id_ = frame_sink_id;
     state->local_surface_id_ = local_surface_id;
 
-    mojo::PendingRemote<viz::mojom::blink::CompositorFrameSink>
-        blink_sink_remote;
-    auto blink_sink_receiver =
-        blink_sink_remote.InitWithNewPipeAndPassReceiver();
-
-    mojo::PendingReceiver<viz::mojom::blink::CompositorFrameSinkClient>
-        blink_client_receiver;
-    auto blink_client_remote =
-        blink_client_receiver.InitWithNewPipeAndPassRemote();
-
-    if (state->host_.is_bound()) {
-      state->host_->GetCompositorFrameSink(std::move(blink_sink_receiver),
-                                           std::move(blink_client_remote));
-    }
-
-    bool success = false;
-    if (auto* host = LayerTreeHost()) {
-      std::unique_ptr<cc::LayerTreeFrameSink> unbounded_frame_sink =
-          widget_base_->CreateUnboundedFrameSink(
-              std::move(blink_sink_remote), std::move(blink_client_receiver));
-      if (unbounded_frame_sink) {
-        host->SetUnboundedFrameSink(std::move(unbounded_frame_sink),
-                                    local_surface_id);
+    if (base::FeatureList::IsEnabled(::features::kTreesInViz)) {
+      if (auto* host = LayerTreeHost()) {
+        host->SetUnboundedFrameSinkId(frame_sink_id, local_surface_id);
         host->SetNeedsCommitWithForcedRedraw();
         if (state->unbounded_element_resolver_) {
           state->unbounded_element_resolver_->Resolve();
           state->unbounded_element_resolver_ = nullptr;
         }
-        success = true;
+      } else if (state->unbounded_element_resolver_) {
+        state->unbounded_element_resolver_->Reject(
+            MakeGarbageCollected<DOMException>(
+                DOMExceptionCode::kInvalidStateError,
+                "Failed to initialize unbounded element frame sink."));
+        state->unbounded_element_resolver_ = nullptr;
       }
-    }
-    if (!success && state->unbounded_element_resolver_) {
-      state->unbounded_element_resolver_->Reject(
-          MakeGarbageCollected<DOMException>(
-              DOMExceptionCode::kInvalidStateError,
-              "Failed to initialize unbounded element frame sink."));
-      state->unbounded_element_resolver_ = nullptr;
+    } else {
+      mojo::PendingRemote<viz::mojom::blink::CompositorFrameSink>
+          blink_sink_remote;
+      auto blink_sink_receiver =
+          blink_sink_remote.InitWithNewPipeAndPassReceiver();
+
+      mojo::PendingReceiver<viz::mojom::blink::CompositorFrameSinkClient>
+          blink_client_receiver;
+      auto blink_client_remote =
+          blink_client_receiver.InitWithNewPipeAndPassRemote();
+
+      if (state->host_.is_bound()) {
+        state->host_->GetCompositorFrameSink(std::move(blink_sink_receiver),
+                                             std::move(blink_client_remote));
+      }
+
+      bool success = false;
+      if (auto* host = LayerTreeHost()) {
+        auto unbounded_frame_sink = widget_base_->CreateUnboundedFrameSink(
+            std::move(blink_sink_remote), std::move(blink_client_receiver));
+        if (unbounded_frame_sink) {
+          host->SetUnboundedFrameSink(std::move(unbounded_frame_sink),
+                                      local_surface_id);
+          host->SetNeedsCommitWithForcedRedraw();
+          if (state->unbounded_element_resolver_) {
+            state->unbounded_element_resolver_->Resolve();
+            state->unbounded_element_resolver_ = nullptr;
+          }
+          success = true;
+        }
+      }
+      if (!success && state->unbounded_element_resolver_) {
+        state->unbounded_element_resolver_->Reject(
+            MakeGarbageCollected<DOMException>(
+                DOMExceptionCode::kInvalidStateError,
+                "Failed to initialize unbounded element frame sink."));
+        state->unbounded_element_resolver_ = nullptr;
+      }
     }
   } else if (state->local_surface_id_ != local_surface_id) {
     state->local_surface_id_ = local_surface_id;
@@ -3014,23 +3105,7 @@ void WebFrameWidgetImpl::OnSurfaceAllocated(
 }
 
 void WebFrameWidgetImpl::OnDismissed() {
-  CHECK(RuntimeEnabledFeatures::UnboundedElementEnabled());
-  if (!unbounded_surface_state_) {
-    return;
-  }
-  if (unbounded_surface_state_->unbounded_element_resolver_) {
-    unbounded_surface_state_->unbounded_element_resolver_->Reject(
-        MakeGarbageCollected<DOMException>(
-            DOMExceptionCode::kAbortError,
-            "The unbounded element was dismissed."));
-  }
-  if (unbounded_surface_state_->active_element_) {
-    unbounded_surface_state_->active_element_->SetUnboundedElementActive(false);
-  }
-  unbounded_surface_state_ = nullptr;
-  if (auto* host = LayerTreeHost()) {
-    host->DismissUnboundedFrameSink();
-  }
+  DismissUnboundedSurfaceState(UnboundedDismissReason::kInteractive);
 }
 
 void WebFrameWidgetImpl::UpdateUnboundedElementBounds(const gfx::Rect& bounds) {
@@ -3039,6 +3114,9 @@ void WebFrameWidgetImpl::UpdateUnboundedElementBounds(const gfx::Rect& bounds) {
     return;
   }
   unbounded_surface_state_->host_->UpdateBounds(bounds);
+  if (auto* host = LayerTreeHost()) {
+    host->SetNeedsCommitWithForcedRedraw();
+  }
 }
 
 void WebFrameWidgetImpl::BeginMainFrame(const viz::BeginFrameArgs& args) {
@@ -3060,11 +3138,15 @@ void WebFrameWidgetImpl::BeginMainFrame(const viz::BeginFrameArgs& args) {
       ->GetEventHandler()
       .RecomputeMouseHoverStateIfNeeded();
 
-  std::optional<LocalFrameUkmAggregator::ScopedUkmHierarchicalTimer> ukm_timer;
+  std::optional<LocalFrameMetricsAggregator::ScopedUkmHierarchicalTimer>
+      ukm_timer;
   if (WidgetBase::ShouldRecordBeginMainFrameMetrics()) {
     ukm_timer.emplace(
-        LocalRootImpl()->GetFrame()->View()->GetUkmAggregator()->GetScopedTimer(
-            LocalFrameUkmAggregator::kAnimate));
+        LocalRootImpl()
+            ->GetFrame()
+            ->View()
+            ->GetMetricsAggregator()
+            ->GetScopedTimer(LocalFrameMetricsAggregator::kAnimate));
   }
 
   GetPage()->Animate(last_frame_time);
@@ -3123,7 +3205,7 @@ void WebFrameWidgetImpl::EndCommitCompositorFrame(
   LocalRootImpl()
       ->GetFrame()
       ->View()
-      ->GetUkmAggregator()
+      ->GetMetricsAggregator()
       ->RecordImplCompositorSample(commit_compositor_frame_start_time_.value(),
                                    commit_start_time, commit_finish_time);
   WindowPerformance* performance = DOMWindowPerformance::performance(
@@ -3176,9 +3258,13 @@ void WebFrameWidgetImpl::RecordManipulationTypeCounts(
 void WebFrameWidgetImpl::RecordDispatchRafAlignedInputTime(
     base::TimeTicks raf_aligned_input_start_time) {
   if (LocalRootImpl()) {
-    LocalRootImpl()->GetFrame()->View()->GetUkmAggregator()->RecordTimerSample(
-        LocalFrameUkmAggregator::kHandleInputEvents,
-        raf_aligned_input_start_time, base::TimeTicks::Now());
+    LocalRootImpl()
+        ->GetFrame()
+        ->View()
+        ->GetMetricsAggregator()
+        ->RecordTimerSample(LocalFrameMetricsAggregator::kHandleInputEvents,
+                            raf_aligned_input_start_time,
+                            base::TimeTicks::Now());
   }
 }
 
@@ -3218,7 +3304,7 @@ WebFrameWidgetImpl::GetBeginMainFrameMetrics() {
   return LocalRootImpl()
       ->GetFrame()
       ->View()
-      ->GetUkmAggregator()
+      ->GetMetricsAggregator()
       ->GetBeginMainFrameMetrics();
 }
 
@@ -3231,9 +3317,13 @@ void WebFrameWidgetImpl::BeginUpdateLayers() {
 void WebFrameWidgetImpl::EndUpdateLayers() {
   if (LocalRootImpl()) {
     DCHECK(update_layers_start_time_);
-    LocalRootImpl()->GetFrame()->View()->GetUkmAggregator()->RecordTimerSample(
-        LocalFrameUkmAggregator::kUpdateLayers,
-        update_layers_start_time_.value(), base::TimeTicks::Now());
+    LocalRootImpl()
+        ->GetFrame()
+        ->View()
+        ->GetMetricsAggregator()
+        ->RecordTimerSample(LocalFrameMetricsAggregator::kUpdateLayers,
+                            update_layers_start_time_.value(),
+                            base::TimeTicks::Now());
     probe::LayerTreeDidChange(LocalRootImpl()->GetFrame());
   }
   update_layers_start_time_.reset();
@@ -3243,7 +3333,7 @@ void WebFrameWidgetImpl::RecordStartOfFrameMetrics() {
   if (!LocalRootImpl())
     return;
 
-  LocalRootImpl()->GetFrame()->View()->GetUkmAggregator()->BeginMainFrame();
+  LocalRootImpl()->GetFrame()->View()->GetMetricsAggregator()->BeginMainFrame();
 }
 
 void WebFrameWidgetImpl::RecordEndOfFrameMetrics(
@@ -3256,7 +3346,7 @@ void WebFrameWidgetImpl::RecordEndOfFrameMetrics(
   LocalRootImpl()
       ->GetFrame()
       ->View()
-      ->GetUkmAggregator()
+      ->GetMetricsAggregator()
       ->RecordEndOfFrameMetrics(frame_begin_time, base::TimeTicks::Now(),
                                 trackers, document->UkmSourceID(),
                                 document->UkmRecorder());
@@ -4345,7 +4435,9 @@ void WebFrameWidgetImpl::InjectScrollbarGestureScroll(
     gesture_event->data.scroll_begin.scrollable_area_element_id =
         scrollable_area_element_id.GetInternalValue();
     gesture_event->data.scroll_begin.main_thread_hit_tested_reasons =
-        cc::MainThreadScrollingReason::kScrollbarScrolling;
+        cc::MainThreadHitTestReasons{
+            cc::MainThreadHitTestReason::kScrollbarScrolling}
+            .ToEnumBitmask();
   }
 
   // Notifies TestWebFrameWidget of the injected event. Does nothing outside
@@ -4394,6 +4486,14 @@ void WebFrameWidgetImpl::CommitText(
     DOMNodeIdType target_dom_node_id) {
   TargetImeNodeFocusChangeScope focus_scope(target_dom_node_id);
 
+  std::optional<RevealSelectionScope> reveal_selection_scope;
+  if (LocalFrame* target_frame = !target_dom_node_id.is_null()
+                                     ? FocusedLocalFrameInWidget()
+                                     : nullptr) {
+    // If given a target node, keep the selection in view.
+    reveal_selection_scope.emplace(*target_frame);
+  }
+
   WebInputMethodController* controller = GetActiveWebInputMethodController();
   if (!controller) {
     return;
@@ -4418,7 +4518,8 @@ void WebFrameWidgetImpl::PasteIntoNode(const String& text,
     return;
   }
 
-  WebElement(target_element).PasteText(text, /*replace_all=*/false);
+  WebElement(target_element)
+      .PasteText(text, /*replace_all=*/false, /*smart_replace=*/true);
 }
 
 void WebFrameWidgetImpl::FinishComposingText(bool keep_selection) {
@@ -4604,8 +4705,8 @@ void GetLineBounds(Vector<gfx::QuadF>& line_quads, Node* editor_node) {
     if (!node.GetLayoutObject() || !node.GetLayoutObject()->IsText()) {
       continue;
     }
-    node.GetLayoutObject()->AbsoluteQuads(line_quads,
-                                          kApplyRemoteMainFrameTransform);
+    node.GetLayoutObject()->AbsoluteQuads(
+        line_quads, {MapCoordinatesMode::kApplyRemoteMainFrameTransform});
   }
 }
 
@@ -5623,7 +5724,7 @@ void WebFrameWidgetImpl::NotifyInputObservers(
   }
 
   const WebInputEvent& input_event = coalesced_event.Event();
-  PaintTimingDetector::From(*document).NotifyInputEvent(input_event.GetType());
+  PaintTiming::From(*document).NotifyInputEvent(input_event.GetType());
 }
 
 Frame* WebFrameWidgetImpl::FocusedCoreFrame() const {
@@ -5645,6 +5746,11 @@ Element* WebFrameWidgetImpl::FocusedElement() const {
 
 HitTestResult WebFrameWidgetImpl::HitTestResultForRootFramePos(
     const gfx::PointF& pos_in_root_frame) {
+  if (auto unbounded_result =
+          event_handling_util::SubframeForActiveUnboundedElement(
+              LocalRootImpl()->GetFrame(), pos_in_root_frame)) {
+    return unbounded_result->result;
+  }
   gfx::PointF doc_point =
       LocalRootImpl()->GetFrame()->View()->ConvertFromRootFrame(
           pos_in_root_frame);
@@ -6076,14 +6182,9 @@ bool WebFrameWidgetImpl::SetResizableRequested(
 void WebFrameWidgetImpl::OnWindowShowStateChanged(
     ui::mojom::blink::WindowShowState old_state,
     ui::mojom::blink::WindowShowState new_state) {
-  LocalFrame* frame = local_root_ ? local_root_->GetFrame() : nullptr;
-  Document* document = frame ? frame->GetDocument() : nullptr;
-  ExecutionContext* execution_context =
-      document ? document->GetExecutionContext() : nullptr;
-
-  if (!execution_context ||
-      !RuntimeEnabledFeatures::DesktopPWAsAdditionalWindowingControlsEnabled(
-          execution_context)) {
+  if (!RuntimeEnabledFeatures::
+          DesktopPWAsAdditionalWindowingControlsEnabled() ||
+      !ForMainFrame() || IsProvisional()) {
     return;
   }
 
@@ -6112,15 +6213,9 @@ void WebFrameWidgetImpl::OnWindowShowStateChanged(
 }
 
 void WebFrameWidgetImpl::OnResizableChanged(bool new_resizable) {
-  LocalFrame* frame = local_root_ ? local_root_->GetFrame() : nullptr;
-  Document* document = frame ? frame->GetDocument() : nullptr;
-  ExecutionContext* execution_context =
-      document ? document->GetExecutionContext() : nullptr;
-
-  if (!execution_context ||
-      !RuntimeEnabledFeatures::DesktopPWAsAdditionalWindowingControlsEnabled(
-          execution_context) ||
-      !ForMainFrame()) {
+  if (!RuntimeEnabledFeatures::
+          DesktopPWAsAdditionalWindowingControlsEnabled() ||
+      !ForMainFrame() || IsProvisional()) {
     return;
   }
 

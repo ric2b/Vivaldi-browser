@@ -512,6 +512,8 @@ class GuestViewBase : public content::BrowserPluginGuestDelegate,
       content::RenderFrameHost* render_frame_host,
       const url::Origin& security_origin,
       blink::mojom::MediaStreamType type) override;
+  bool GuestShouldAllowRendererInitiatedCrossProcessNavigation(
+      bool is_outermost_main_frame_navigation) override;
 
   // WebContentsDelegate implementation.
   // Vivaldi-note;Was final, but changed for VB-11750.

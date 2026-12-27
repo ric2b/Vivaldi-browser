@@ -6,13 +6,14 @@
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/file_system_access/file_system_access_features.h"
 #include "chrome/browser/profiles/profile.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 #include "chrome/browser/ui/views/page_info/page_info_main_view.h"
 #include "chrome/browser/ui/views/page_info/permission_toggle_row_view.h"
 #include "chrome/browser/ui/views/permissions/permission_prompt_bubble_base_view.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/interaction/interactive_browser_test.h"
 #include "components/content_settings/core/browser/host_content_settings_map.h"
@@ -39,8 +40,9 @@ class PermissionRHSIndicatorsInteractiveUITest : public InteractiveBrowserTest {
     scoped_feature_list_.InitWithFeatures(
         {features::kFileSystemAccessPersistentPermissions},
         // This class is for RHS indicators.
-        // LHS indicators feature should be disable.
-        {content_settings::features::kLeftHandSideActivityIndicators});
+        // LHS indicators and WebUILocationBar features should be disabled.
+        {content_settings::features::kLeftHandSideActivityIndicators,
+         features::kWebUILocationBar});
 
     https_server_ = std::make_unique<net::EmbeddedTestServer>(
         net::EmbeddedTestServer::TYPE_HTTPS);

@@ -3,7 +3,6 @@
 // found in the LICENSE file.
 
 import * as Host from '../../../core/host/host.js';
-import type {UrlString} from '../../../core/platform/DevToolsPath.js';
 import type * as Platform from '../../../core/platform/platform.js';
 import * as Root from '../../../core/root/root.js';
 import * as SDK from '../../../core/sdk/sdk.js';
@@ -12,9 +11,11 @@ import type * as Protocol from '../../../generated/protocol.js';
 import type * as LHModel from '../../lighthouse/lighthouse.js';
 import type * as Trace from '../../trace/trace.js';
 import type * as Workspace from '../../workspace/workspace.js';
-import {areOriginsEquivalent, extractContextOrigin, isOpaqueOrigin} from '../AiOrigins.js';
 import {debugLog, isStructuredLogEnabled} from '../debug.js';
+import {dispatchAiAssistanceDoneEvent} from '../DOMHelpers.js';
+import type {ContextHandlerResult, DataHandlerResult} from '../tools/Tool.js';
 
+type UrlString = Platform.DevToolsPath.UrlString;
 const MAX_SUGGESTION_LENGTH = 200;
 
 export const enum ResponseType {
@@ -121,6 +122,10 @@ export interface ActionResponse {
   output?: string;
   canceled: boolean;
   widgets?: AiWidget[];
+  /**
+   * The name of the executed tool. Only populated for AI v2.
+   */
+  toolName?: string;
 }
 
 export interface QueryingResponse {
@@ -153,14 +158,14 @@ export interface RequestOptions {
 }
 
 export type AllowedOriginResult = {
-  origin: string|undefined,
+  origin: SDK.SecurityOrigin.SecurityOrigin|undefined,
 }|{
   blocked: true,
 };
 
 export interface AgentOptions {
   aidaClient: Host.AidaClient.AidaClient;
-  serverSideLoggingEnabled?: boolean;
+  serverSideLoggingAllowed?: boolean;
   sessionId?: string;
   confirmSideEffectForTest?: typeof Promise.withResolvers;
   onInspectElement?: () => Promise<SDK.DOMModel.DOMNode|null>;
@@ -187,36 +192,59 @@ export interface ConversationSuggestion {
 /** At least one. */
 export type ConversationSuggestions = [ConversationSuggestion, ...ConversationSuggestion[]];
 
+export type ConversationContextJslog = 'ai-context-dom-node'|'ai-context-network-request'|'ai-context-file'|
+    'ai-context-performance-trace'|'ai-context-accessibility'|'ai-context-storage';
+
 export abstract class ConversationContext<T> {
-  abstract getURL(): string;
+  abstract readonly jslogContext: ConversationContextJslog;
   abstract getItem(): T;
   abstract getTitle(): string;
 
-  getOrigin(): string {
-    return extractContextOrigin(this.getURL());
+  /**
+   * Returns true if the server-side logging is enabled when this context is active.
+   * Currently only used for AI v2.
+   */
+  isLoggingEnabled(): boolean {
+    return true;
   }
 
   /**
-   * Returns true if this data context (e.g., a DOM node or Network Request) is
-   * allowed to be included in a conversation that is locked to the provided
-   * `establishedOrigin`.
+   * Returns the security origin that owns this context data.
    *
-   * A conversation is "locked" to an origin once the first query is made.
-   * This method ensures that we don't mix data from different origins in the
-   * same conversation.
+   * The AI Assistance panel locks each conversation to the origin of the initial
+   * context. If the user selects a context with a different origin, DevTools
+   * blocks access to prevent unauthorized cross-origin data exposure.
    *
-   * @param establishedOrigin The origin that the current conversation is locked to.
-   * If undefined, the conversation has not yet been locked to an origin.
+   * Subclasses must implement this method. If a context is detached, invalid,
+   * or anonymous, the method must return a unique opaque origin
+   * (`SDK.SecurityOrigin.SecurityOrigin.createUniqueOpaque()`).
+   *
+   * @returns The {@link SDK.SecurityOrigin.SecurityOrigin} that owns this context.
    */
-  isOriginAllowed(establishedOrigin: string|undefined): boolean {
+  abstract getOrigin(): SDK.SecurityOrigin.SecurityOrigin;
+
+  /**
+   * Checks whether this context can participate in a conversation locked to `establishedOrigin`.
+   *
+   * Evaluation rules:
+   * 1. Returns `false` if this context origin is opaque. Opaque contexts can never
+   *    participate in AI conversations.
+   * 2. Returns `true` if `establishedOrigin` is `undefined` (conversation is not yet locked).
+   * 3. Returns `true` if this context origin is same-origin with `establishedOrigin`.
+   *
+   * @param establishedOrigin The locked origin of the current conversation, or `undefined`
+   * if the conversation has not made its first query.
+   */
+  isOriginAllowed(establishedOrigin: SDK.SecurityOrigin.SecurityOrigin|undefined): boolean {
     const origin = this.getOrigin();
-    // If no origin is established yet, this context will be the one to lock the conversation.
-    // Opaque origins are never allowed to be used as context.
-    if (!establishedOrigin) {
-      return !isOpaqueOrigin(origin);
+
+    if (origin.isOpaque()) {
+      return false;
     }
-    // Only allow data that matches the origin the conversation is already locked to.
-    return areOriginsEquivalent(origin, establishedOrigin);
+    if (!establishedOrigin) {
+      return true;
+    }
+    return origin.isSameOriginWith(establishedOrigin);
   }
 
   /**
@@ -245,6 +273,15 @@ export abstract class ConversationContext<T> {
    */
   async getUserFacingDetails(): Promise<[ContextDetail, ...ContextDetail[]]|null> {
     return null;
+  }
+
+  /**
+   * Returns initial UI widgets to display in the conversation context header
+   * when this context is active (e.g. Core Web Vitals summary for a performance trace).
+   * Used by PerformanceAgent and AiAgent2.
+   */
+  async getWidgets(): Promise<AiWidget[]> {
+    return [];
   }
 }
 
@@ -386,28 +423,28 @@ export interface SourceCodeAiWidget {
   };
 }
 
+export interface StorageBreakdownAiWidget {
+  name: 'STORAGE_BREAKDOWN';
+  data: {
+    totalUsageBytes: number,
+    totalQuotaBytes: number,
+    usageBreakdown: Array<{
+      storageType: string,
+      bytes: number,
+    }>,
+  };
+}
+
 export type AiWidget = ComputedStyleAiWidget|CoreVitalsAiWidget|StylePropertiesAiWidget|DomTreeAiWidget|
     PerformanceTraceAiWidget|PerfInsightAiWidget|TimelineRangeSummaryAiWidget|BottomUpTreeAiWidget|SourceFileAiWidget|
     LighthouseReportAiWidget|TimelineEventSummaryAiWidget|NetworkRequestGeneralHeadersAiWidget|SourceCodeAiWidget|
-    SourceFilesListAiWidget|NetworkRequestsListAiWidget|NetworkTrackAiWidget;
+    SourceFilesListAiWidget|NetworkRequestsListAiWidget|NetworkTrackAiWidget|StorageBreakdownAiWidget;
 
-export type FunctionCallHandlerResult<Result> = {
-  requiresApproval: true,
-  /**
-   * Provides extra description of what the required
-   * approval is requesting.
-   */
-  description: string|null,
-}|{
-  result: Result,
-  widgets?: AiWidget[],
-}|{
-  context: ConversationContext<unknown>,
-  description: string,
-  widgets?: AiWidget[],
-}|{
-  error: string,
-};
+/**
+ * @deprecated Used for v1 agents. Once v2 is shipped, this can be removed.
+ * Use `DataHandlerResult` or `ContextHandlerResult` from `Tool.js` instead.
+ */
+export type ToolResult<ResultType> = DataHandlerResult<ResultType>|ContextHandlerResult;
 
 export interface FunctionHandlerOptions {
   /**
@@ -442,7 +479,7 @@ export interface FunctionDeclaration<Args extends Record<string, unknown>, Retur
   /**
    * Function implementation that the LLM will try to execute,
    */
-  handler(args: Args, options?: FunctionHandlerOptions): Promise<FunctionCallHandlerResult<ReturnType>>;
+  handler(args: Args, options?: FunctionHandlerOptions): Promise<ToolResult<ReturnType>>;
 }
 
 interface AidaFetchResult {
@@ -483,7 +520,11 @@ export abstract class AiAgent<T> {
 
   readonly #sessionId: string;
   readonly #aidaClient: Host.AidaClient.AidaClient;
-  #serverSideLoggingEnabled: boolean;
+  /**
+   * Tracks the dynamic runtime state of logging. Even if logging is allowed
+   * by policy, tools or sensitive contexts can deactivate this to avoid logging sensitive data.
+   */
+  #serverSideLoggingActive: boolean;
   readonly confirmSideEffect: typeof Promise.withResolvers;
   readonly #functionDeclarations = new Map<string, FunctionDeclaration<Record<string, unknown>, unknown>>();
   readonly #allowedOrigin?: () => AllowedOriginResult;
@@ -510,17 +551,19 @@ export abstract class AiAgent<T> {
 
   constructor(opts: AgentOptions) {
     this.#aidaClient = opts.aidaClient;
-    this.#serverSideLoggingEnabled = opts.serverSideLoggingEnabled ?? false;
+    let serverSideLoggingAllowed = opts.serverSideLoggingAllowed ?? false;
     // Disable logging for now.
     // For context, see b/454563259#comment35.
     // We should be able to remove this ~end of April.
     if (Root.Runtime.hostConfig.devToolsGeminiRebranding?.enabled) {
-      this.#serverSideLoggingEnabled = false;
+      serverSideLoggingAllowed = false;
     }
+    this.#serverSideLoggingActive = serverSideLoggingAllowed;
     this.#sessionId = opts.sessionId ?? crypto.randomUUID();
     this.confirmSideEffect = opts.confirmSideEffectForTest ?? (() => Promise.withResolvers());
     this.#history = opts.history ?? [];
     this.#allowedOrigin = opts.allowedOrigin;
+    // eslint-disable-next-line @devtools/no-instance-of-migrated-singletons
     this.#targetManager = opts.targetManager ?? SDK.TargetManager.TargetManager.instance();
   }
 
@@ -568,8 +611,15 @@ export abstract class AiAgent<T> {
   clearCache(): void {
   }
 
+  /**
+   * Disables server-side logging for the remainder of this agent instance's lifetime.
+   *
+   * Logging deactivation is irreversible for the session. Conversation history
+   * accumulates across turns; re-enabling logging later would leak sensitive
+   * data from prior turns to AIDA.
+   */
   protected disableServerSideLogging(): void {
-    this.#serverSideLoggingEnabled = false;
+    this.#serverSideLoggingActive = false;
   }
 
   popPendingMultimodalInput(): MultimodalInput|undefined {
@@ -610,8 +660,6 @@ export abstract class AiAgent<T> {
     }
     const enableAidaFunctionCalling = declarations.length;
     const userTier = Host.AidaClient.convertToUserTierEnum(this.userTier);
-    const clientFeatureName = Host.AidaClient.getClientFeatureName(this.clientFeature);
-    debugLog(`Client ${clientFeatureName} running with userTier ${this.userTier}`);
     const preamble = userTier === Host.AidaClient.UserTier.TESTERS ? this.preamble : undefined;
     const facts = Array.from(this.#facts);
     const request: Host.AidaClient.DoConversationRequest = {
@@ -628,7 +676,7 @@ export abstract class AiAgent<T> {
         model_id: this.options.modelId || undefined,
       },
       metadata: {
-        disable_user_content_logging: !(this.#serverSideLoggingEnabled ?? false),
+        disable_user_content_logging: !(this.#serverSideLoggingActive ?? false),
         string_session_id: this.#sessionId,
         user_tier: userTier,
         client_version:
@@ -753,12 +801,15 @@ export abstract class AiAgent<T> {
           multimodalInput?: MultimodalInput,
           ): AsyncGenerator<ResponseData, void, void> {
     await options.selected?.refresh();
-    if (options.selected) {
-      this.context = options.selected;
-    }
+    // Reset context on each run so cleared selections (`null`) do not leave
+    // stale context references on long-lived agent instances (e.g. `AiAgent2`).
+    this.context = options.selected ?? undefined;
     await this.preRun();
 
     const enhancedQuery = await this.enhanceQuery(initialQuery, options.selected, multimodalInput?.type);
+    if (!enhancedQuery.trim() && !multimodalInput) {
+      return;
+    }
     Host.userMetrics.freestylerQueryLength(enhancedQuery.length);
 
     let query: Host.AidaClient.Part|Host.AidaClient.Part[];
@@ -766,12 +817,24 @@ export abstract class AiAgent<T> {
     // Request is built here to capture history up to this point.
     let request = this.buildRequest(query, Host.AidaClient.Role.USER);
 
+    const clientFeatureName = Host.AidaClient.getClientFeatureName(this.clientFeature);
+    debugLog(`[AiAgent] Starting conversation with client ${clientFeatureName}, userTier ${this.userTier}`);
+
     yield* this.handleContextDetails(options.selected);
 
     for (let i = 0; i < MAX_STEPS; i++) {
       yield {
         type: ResponseType.QUERYING,
       };
+
+      if (i === 0) {
+        debugLog('[AiAgent] Step 1: Sending user prompt to model:', enhancedQuery);
+      } else if (!Array.isArray(query) && 'functionResponse' in query) {
+        debugLog(`[AiAgent] Step ${i + 1}: Sending function response for '${query.functionResponse.name}' to model:`,
+                 query.functionResponse.response);
+      } else {
+        debugLog(`[AiAgent] Step ${i + 1}: Sending request to model:`, request.current_message);
+      }
 
       let rpcId: Host.AidaClient.RpcGlobalId|undefined;
       let textResponse = '';
@@ -812,6 +875,7 @@ export abstract class AiAgent<T> {
           throw new Error('Expected a completed response to have an answer');
         }
         if (!functionCall) {
+          debugLog(`[AiAgent] Step ${i + 1}: Model returned text response:`, parsedResponse.answer);
           this.#history.push({
             parts: [{
               text: parsedResponse.answer,
@@ -833,6 +897,7 @@ export abstract class AiAgent<T> {
       }
 
       if (functionCall) {
+        debugLog(`[AiAgent] Step ${i + 1}: Model requested function call: ${functionCall.name}`, functionCall.args);
         const allowedOriginResult = this.#allowedOrigin?.();
         if (allowedOriginResult && 'blocked' in allowedOriginResult) {
           // Abort immediately if the page navigated before we could lock the origin.
@@ -892,7 +957,7 @@ export abstract class AiAgent<T> {
     }
 
     if (isStructuredLogEnabled()) {
-      window.dispatchEvent(new CustomEvent('aiassistancedone'));
+      dispatchAiAssistanceDoneEvent();
     }
     return;
   }
@@ -911,6 +976,7 @@ export abstract class AiAgent<T> {
     if (!call) {
       throw new Error(`Function ${name} is not found.`);
     }
+    debugLog(`[AiAgent] Executing tool '${name}' with args:`, args);
     const parts: Host.AidaClient.Part[] = [];
     if (options?.explanation) {
       parts.push({
@@ -984,9 +1050,11 @@ export abstract class AiAgent<T> {
         sideEffectConfirmationPromiseWithResolvers.resolve(false);
       }
 
-      options?.signal?.addEventListener('abort', () => {
+      const onAbort = (): void => {
         sideEffectConfirmationPromiseWithResolvers.resolve(false);
-      }, {once: true});
+      };
+
+      options?.signal?.addEventListener('abort', onAbort, {once: true});
 
       yield {
         type: ResponseType.SIDE_EFFECT,
@@ -994,7 +1062,12 @@ export abstract class AiAgent<T> {
         description: result.description,
       };
 
-      const approvedRun = await sideEffectConfirmationPromiseWithResolvers.promise;
+      let approvedRun = false;
+      try {
+        approvedRun = await sideEffectConfirmationPromiseWithResolvers.promise;
+      } finally {
+        options?.signal?.removeEventListener('abort', onAbort);
+      }
       if (!approvedRun) {
         yield {
           type: ResponseType.ACTION,
@@ -1002,6 +1075,7 @@ export abstract class AiAgent<T> {
           output: 'Error: User denied code execution with side effects.',
           canceled: true,
         };
+        debugLog(`[AiAgent] Tool '${name}' denied by user.`);
         return {
           result: 'Error: User denied code execution with side effects.',
         };
@@ -1034,6 +1108,7 @@ export abstract class AiAgent<T> {
         output: typeof result.result === 'string' ? result.result : JSON.stringify(result.result),
         widgets: result.widgets,
         canceled: false,
+        toolName: name,
       };
     }
 
@@ -1043,8 +1118,11 @@ export abstract class AiAgent<T> {
         code,
         output: result.error,
         canceled: false,
+        toolName: name,
       };
     }
+
+    debugLog(`[AiAgent] Tool '${name}' result:`, result);
 
     if ('context' in result) {
       return result;
@@ -1061,7 +1139,10 @@ export abstract class AiAgent<T> {
 
     for await (aidaResponse of this.#aidaClient.doConversation(request, options)) {
       if (aidaResponse.functionCalls?.length) {
-        debugLog('functionCalls.length', aidaResponse.functionCalls.length);
+        if (aidaResponse.functionCalls.length > 1) {
+          debugLog(`[AiAgent] Unexpected: received ${aidaResponse.functionCalls.length} function calls in response:`,
+                   aidaResponse.functionCalls);
+        }
         yield {
           rpcId,
           functionCall: aidaResponse.functionCalls[0],
@@ -1079,10 +1160,6 @@ export abstract class AiAgent<T> {
       };
     }
 
-    debugLog({
-      request,
-      response: aidaResponse,
-    });
     if (isStructuredLogEnabled() && aidaResponse) {
       this.#structuredLog.push({
         request: structuredClone(request),

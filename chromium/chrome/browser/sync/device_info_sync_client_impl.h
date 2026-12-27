@@ -60,7 +60,12 @@ class DeviceInfoSyncClientImpl : public syncer::DeviceInfoSyncClient {
   syncer::DeviceInfo::GlicExperimentalTriggeringState
   GetGlicExperimentalTriggeringState() const override;
   std::optional<int> GetGlicExperimentalTriggeringVersion() const override;
+  base::flat_set<std::string> GetGlicExperimentalTriggeringCapabilities()
+      const override;
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)  // Vivaldi keep disabled
+
+  syncer::DeviceInfo::PersonalContextInfo::StatusOrInfo
+  GetLocalPersonalContextInfo() const override;
 
   size_t VivaldiGetSyncedFileStorageSize() const override;
 

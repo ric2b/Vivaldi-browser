@@ -36,17 +36,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//net/cookies/cookie_util.h:ActivateStorageAccessLoadOutcome) -->
 
-<!-- LINT.IfChange(ActivateStorageAccessRetryOutcome) -->
-
-<enum name="ActivateStorageAccessRetryOutcome">
-  <int value="0" label="Failure: header disabled"/>
-  <int value="1"
-      label="Failure: ineffective retry, would not change cookie access"/>
-  <int value="2" label="Success"/>
-</enum>
-
-<!-- LINT.ThenChange(//net/cookies/cookie_util.h:ActivateStorageAccessRetryOutcome) -->
-
 <!-- LINT.IfChange(AdProtoDecompressionOutcome) -->
 
 <enum name="AdProtoDecompressionOutcome">
@@ -55,20 +44,6 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/interest_group/interest_group_storage.cc:AdProtoDecompressionOutcome) -->
-
-<enum name="AllowedByStorageAccessType">
-  <int value="0"
-      label="kNone: The cookie was not accessible through
-             TopLevelStorageAccess or StorageAccess."/>
-  <int value="1"
-      label="kTopLevelOnly: The cookie was accessible via
-             TopLevelStorageAccess."/>
-  <int value="2"
-      label="kStorageAccessOnly: The cookie was accessible via StorageAccess."/>
-  <int value="3"
-      label="kTopLevelAndStorageAccess: The cookie was accessible via
-             TopLevelStorageAccess and StorageAccess"/>
-</enum>
 
 <enum name="BooleanInherited">
   <int value="0" label="Not inherited"/>
@@ -285,13 +260,58 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//third_party/blink/public/mojom/indexeddb/indexeddb.mojom:IDBTransactionMode) -->
 
-<enum name="ImportantSitesReason">
-  <int value="0" label="Engagement"/>
-  <int value="1" label="Durable"/>
-  <int value="2" label="Bookmarks"/>
-  <int value="3" label="Home Screen"/>
-  <int value="4" label="Notifications"/>
+<!-- LINT.IfChange(IndexedDBBadMessageReason) -->
+
+<enum name="IndexedDBBadMessageReason">
+  <int value="0" label="kBucketContextOpenInvalidVersion"/>
+  <int value="1" label="kConnectionCreateTransactionInvalidMode"/>
+  <int value="2" label="kConnectionCreateTransactionAlreadyExists"/>
+  <int value="3" label="kConnectionGetAllInvalidMaxCount"/>
+  <int value="4" label="kConnectionOpenCursorInvalidTaskType"/>
+  <int value="5" label="kConnectionOpenCursorInvalidIteration"/>
+  <int value="6" label="kConnectionCreateIndexInvalidMetadata"/>
+  <int value="7" label="kConnectionWrongTransactionMode"/>
+  <int value="8" label="kCursorAdvanceInvalidCount"/>
+  <int value="9" label="kCursorContinueInvalidPrimaryKey"/>
+  <int value="10" label="kCursorPrefetchResetInvalidCount"/>
+  <int value="11" label="kCursorPrefetchResetFailedToReset"/>
+  <int value="12" label="kCursorPrefetchResetInvalidUsedPrefetches"/>
+  <int value="13" label="kTransactionCreateObjectStoreInvalidId"/>
+  <int value="14" label="kTransactionPutReadOnly"/>
+  <int value="15" label="(Obsolete) kTransactionPutInvalidValue"/>
+  <int value="16" label="kTransactionPutInvalidExternalObjects"/>
+  <int value="17" label="kTransactionDoPutInvalidObjectStoreId"/>
+  <int value="18" label="kTransactionDoPutInvalidIndexId"/>
+  <int value="19" label="kTransactionDoPutInvalidKey"/>
+  <int value="20" label="kTransactionDoPutInvalidIndexKey"/>
+  <int value="21" label="kTransactionDoPutInvalidRecord"/>
+  <int value="22" label="kTransactionSetIndexKeysWrongMode"/>
+  <int value="23" label="kTransactionSetIndexKeysInvalidKey"/>
+  <int value="24" label="kTransactionSetIndexKeysDoneWrongMode"/>
+  <int value="25" label="kTransactionSetIndexKeysDoneWithoutIndexing"/>
+  <int value="26" label="kTransactionObjectStoreMustExistInvalidId"/>
+  <int value="27"
+      label="kTransactionObjectStoreAndIndexMustExistInvalidIndexId"/>
+  <int value="28" label="kTransactionObjectStoreAndIndexMustExistInvalidIds"/>
 </enum>
+
+<!-- LINT.ThenChange(//content/browser/indexed_db/indexed_db_reporting.h:BadMessageReason) -->
+
+<!-- LINT.IfChange(IndexedDbMigrationEvent) -->
+
+<enum name="IndexedDbMigrationEvent">
+  <int value="0" label="Disk space query failed"/>
+  <int value="1" label="Migration skipped due to insufficient disk space"/>
+  <int value="2" label="Failed to create the SQLite database directory"/>
+  <int value="3" label="Migration started"/>
+  <int value="4"
+      label="Failed to delete LevelDB files after a successful migration"/>
+  <int value="5"
+      label="Failed to migrate to SQLite, then failed to clean up some files
+             from the aborted SQLite migration"/>
+</enum>
+
+<!-- LINT.ThenChange(//content/browser/indexed_db/instance/bucket_context.cc:MigrationEvent) -->
 
 <!-- LINT.IfChange(IndexedDbSqliteSpecificEvent) -->
 
@@ -322,6 +342,9 @@ chromium-metrics-reviews@google.com.
       label="Failed to decompress a value when reading from the DB"/>
   <int value="18" label="Failed to delete a legacy blob file"/>
   <int value="19" label="Meta table was missing in an existing DB"/>
+  <int value="20" label="IDB database version was invalid in an existing DB"/>
+  <int value="21"
+      label="Failed to delete a SQLite database file (main or WAL or journal)"/>
 </enum>
 
 <!-- LINT.ThenChange(//content/browser/indexed_db/instance/sqlite/database_connection.h:SpecificEvent) -->
@@ -596,31 +619,6 @@ chromium-metrics-reviews@google.com.
   <int value="14" label="Allowed by FedCM connection"/>
 </enum>
 
-<enum name="StorageAccessResult">
-  <int value="0" label="Storage access blocked"/>
-  <int value="1" label="Storage access allowed"/>
-  <int value="2" label="Access grant used to allow access"/>
-  <int value="3"
-      label="Storage access allowed by force-allowed third-party-cookies
-             (deprecated)"/>
-  <int value="4"
-      label="Storage access allowed by the top-level version of the API"/>
-  <int value="5" label="Storage access allowed by 3PCD setting (deprecated)"/>
-  <int value="6"
-      label="Storage access allowed by 3PCD metadata grants content settings
-             (deprecated)"/>
-  <int value="7"
-      label="Temporary storage access allowed by 3PCD heuristics (deprecated)"/>
-  <int value="8"
-      label="Storage access allowed due to CORS opt in (deprecated)"/>
-  <int value="9"
-      label="Storage access allowed by top-level 3PCD setting (deprecated)"/>
-  <int value="10" label="Storage access allowed by first-party URL scheme"/>
-  <int value="11"
-      label="Storage access allowed by 'allow-same-site-none-cookies' value
-             present in sandbox"/>
-</enum>
-
 <!-- LINT.IfChange(StorageAccessStatusOutcome) -->
 
 <enum name="StorageAccessStatusOutcome">
@@ -643,12 +641,6 @@ chromium-metrics-reviews@google.com.
   <int value="0" label="Not provided"/>
   <int value="1" label="Not persisted"/>
   <int value="2" label="Persisted"/>
-</enum>
-
-<enum name="StoragePressureBubbleUserAction">
-  <int value="0" label="The bubble was shown."/>
-  <int value="1" label="The user ignored the bubble."/>
-  <int value="2" label="The user clicked on the positive button."/>
 </enum>
 
 <enum name="TopLevelStorageAccessRequestOutcome">

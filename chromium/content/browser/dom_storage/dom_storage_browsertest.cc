@@ -2,6 +2,12 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/run_loop.h"
@@ -10,20 +16,25 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/test/test_future.h"
 #include "base/test/with_feature_override.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
 #include "components/services/storage/dom_storage/features.h"
 #include "components/services/storage/dom_storage/local_storage_impl.h"
 #include "components/services/storage/public/cpp/constants.h"
 #include "components/services/storage/public/cpp/filesystem/filesystem_proxy.h"
+#include "components/services/storage/public/mojom/session_storage_control.mojom.h"
 #include "content/browser/dom_storage/dom_storage_context_wrapper.h"
-#include "content/browser/dom_storage/session_storage_namespace_impl.h"
+#include "content/browser/dom_storage/session_storage_namespace_handle_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/browsing_data_filter_builder.h"
+#include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/navigation_controller.h"
-#include "content/public/browser/session_storage_namespace.h"
+#include "content/public/browser/session_storage_namespace_handle.h"
 #include "content/public/browser/session_storage_usage_info.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/storage_usage_info.h"
@@ -32,13 +43,18 @@
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test.h"
+#include "content/public/test/content_browser_test_content_browser_client.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "content/public/test/test_launcher.h"
 #include "content/shell/browser/shell.h"
 #include "content/shell/browser/shell_browser_context.h"
 #include "content/shell/browser/shell_content_browser_client.h"
+#include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/schemeful_site.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
+#include "third_party/blink/public/mojom/dom_storage/storage_area.mojom.h"
+#include "url/origin.h"
 
 namespace content {
 
@@ -84,6 +100,22 @@ class DOMStorageBrowserTest : public base::test::WithFeatureOverride,
         ->web_contents()
         ->GetBrowserContext()
         ->GetDefaultStoragePartition();
+  }
+
+  // Returns the ids of every session storage namespace the storage service
+  // knows about. A namespace only shows up once it has data for a storage key.
+  std::set<std::string> GetSessionStorageNamespaceIds() {
+    base::RunLoop loop;
+    std::set<std::string> namespace_ids;
+    context_wrapper()->GetSessionStorageUsage(base::BindLambdaForTesting(
+        [&](const std::vector<SessionStorageUsageInfo>& usage) {
+          for (const SessionStorageUsageInfo& info : usage) {
+            namespace_ids.insert(info.namespace_id);
+          }
+          loop.Quit();
+        }));
+    loop.Run();
+    return namespace_ids;
   }
 
   std::vector<StorageUsageInfo> GetUsage() {
@@ -159,6 +191,45 @@ class DOMStorageBrowserTest : public base::test::WithFeatureOverride,
     loop.Run();
   }
 
+  std::string CreateSessionStorageNamespace() {
+    std::string namespace_id =
+        base::Uuid::GenerateRandomV4().AsLowercaseString();
+    context_wrapper()->GetSessionStorageControl()->CreateNamespace(
+        namespace_id);
+    return namespace_id;
+  }
+
+  mojo::Remote<blink::mojom::StorageArea> BindSessionStorageArea(
+      const blink::StorageKey& storage_key,
+      const std::string& namespace_id) {
+    mojo::Remote<blink::mojom::StorageArea> area;
+    context_wrapper()->GetSessionStorageControl()->BindStorageArea(
+        storage_key, namespace_id, area.BindNewPipeAndPassReceiver());
+    return area;
+  }
+
+  void PutSessionStorageValue(mojo::Remote<blink::mojom::StorageArea>& area,
+                              std::string_view value) {
+    base::test::TestFuture<bool> future;
+    area->Put(/*key=*/{'k', 'e', 'y'},
+              /*value=*/std::vector<uint8_t>(value.begin(), value.end()),
+              /*client_old_value=*/std::nullopt,
+              /*source=*/nullptr, future.GetCallback());
+    ASSERT_TRUE(future.Get());
+  }
+
+  std::optional<std::string> GetSessionStorageValue(
+      mojo::Remote<blink::mojom::StorageArea>& area) {
+    base::test::TestFuture<std::vector<blink::mojom::KeyValuePtr>> future;
+    area->GetAll(/*new_observer=*/mojo::NullRemote(), future.GetCallback());
+    for (const auto& key_value : future.Take()) {
+      if (key_value->key == std::vector<uint8_t>({'k', 'e', 'y'})) {
+        return std::string(key_value->value.begin(), key_value->value.end());
+      }
+    }
+    return std::nullopt;
+  }
+
   // The size is recorded on a blocking task in the StorageService, so poll
   // until the sample reaches the browser process.
   void ExpectNonZeroOnDiskSize(const std::string& histogram) {
@@ -178,6 +249,158 @@ static const bool kNotIncognito = false;
 
 IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest, SanityCheck) {
   SimpleTest(GetTestUrl("dom_storage", "sanity_check.html"), kNotIncognito);
+}
+
+IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest,
+                       ClearDataForStorageKeyClearsSessionStorage) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+
+  const GURL target_url =
+      embedded_test_server()->GetURL("localhost", "/empty.html");
+  const GURL other_url =
+      embedded_test_server()->GetURL("127.0.0.1", "/empty.html");
+
+  ASSERT_TRUE(NavigateToURL(shell(), target_url));
+  ASSERT_TRUE(ExecJs(shell(), R"(
+    localStorage.setItem('key', 'target-local');
+    sessionStorage.setItem('key', 'target-session');
+  )"));
+
+  ASSERT_TRUE(NavigateToURL(shell(), other_url));
+  ASSERT_TRUE(ExecJs(shell(), R"(
+    localStorage.setItem('key', 'other-local');
+    sessionStorage.setItem('key', 'other-session');
+  )"));
+  CommitSessionStorage();
+
+  base::RunLoop loop;
+  partition()->ClearData(
+      StoragePartition::REMOVE_DATA_MASK_LOCAL_STORAGE,
+      blink::StorageKey::CreateFirstParty(url::Origin::Create(target_url)),
+      base::Time(), base::Time::Max(), loop.QuitClosure());
+  loop.Run();
+
+  EXPECT_EQ("other-local",
+            EvalJs(shell(), "localStorage.getItem('key')").ExtractString());
+  EXPECT_EQ("other-session",
+            EvalJs(shell(), "sessionStorage.getItem('key')").ExtractString());
+
+  ASSERT_TRUE(NavigateToURL(shell(), target_url));
+  EXPECT_TRUE(
+      EvalJs(shell(), "localStorage.getItem('key') === null").ExtractBool());
+  EXPECT_TRUE(
+      EvalJs(shell(), "sessionStorage.getItem('key') === null").ExtractBool());
+}
+
+IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest,
+                       ClearDataForStorageKeyUsesFullStorageKey) {
+  const url::Origin shared_origin =
+      url::Origin::Create(GURL("https://resource.test"));
+  const blink::StorageKey target_key = blink::StorageKey::Create(
+      shared_origin, net::SchemefulSite(GURL("https://top-a.test")),
+      blink::mojom::AncestorChainBit::kCrossSite,
+      /*third_party_partitioning_allowed=*/true);
+  const blink::StorageKey sibling_key = blink::StorageKey::Create(
+      shared_origin, net::SchemefulSite(GURL("https://top-b.test")),
+      blink::mojom::AncestorChainBit::kCrossSite,
+      /*third_party_partitioning_allowed=*/true);
+
+  const std::string namespace_a = CreateSessionStorageNamespace();
+  const std::string namespace_b = CreateSessionStorageNamespace();
+  auto target_area_a = BindSessionStorageArea(target_key, namespace_a);
+  auto target_area_b = BindSessionStorageArea(target_key, namespace_b);
+  auto sibling_area_a = BindSessionStorageArea(sibling_key, namespace_a);
+  auto sibling_area_b = BindSessionStorageArea(sibling_key, namespace_b);
+  PutSessionStorageValue(target_area_a, "target-a");
+  PutSessionStorageValue(target_area_b, "target-b");
+  PutSessionStorageValue(sibling_area_a, "sibling-a");
+  PutSessionStorageValue(sibling_area_b, "sibling-b");
+
+  base::RunLoop loop;
+  partition()->ClearData(StoragePartition::REMOVE_DATA_MASK_LOCAL_STORAGE,
+                         target_key, base::Time(), base::Time::Max(),
+                         loop.QuitClosure());
+  loop.Run();
+
+  EXPECT_EQ(std::nullopt, GetSessionStorageValue(target_area_a));
+  EXPECT_EQ(std::nullopt, GetSessionStorageValue(target_area_b));
+  EXPECT_EQ("sibling-a", GetSessionStorageValue(sibling_area_a));
+  EXPECT_EQ("sibling-b", GetSessionStorageValue(sibling_area_b));
+}
+
+IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest,
+                       ClearDataWithNullMatcherClearsAllSessionStorage) {
+  const std::string namespace_id = CreateSessionStorageNamespace();
+  auto area_a =
+      BindSessionStorageArea(blink::StorageKey::CreateFirstParty(
+                                 url::Origin::Create(GURL("https://a.test"))),
+                             namespace_id);
+  auto area_b =
+      BindSessionStorageArea(blink::StorageKey::CreateFirstParty(
+                                 url::Origin::Create(GURL("https://b.test"))),
+                             namespace_id);
+  PutSessionStorageValue(area_a, "a");
+  PutSessionStorageValue(area_b, "b");
+
+  base::RunLoop loop;
+  partition()->ClearData(StoragePartition::REMOVE_DATA_MASK_LOCAL_STORAGE,
+                         blink::StorageKey(), base::Time(), base::Time::Max(),
+                         loop.QuitClosure());
+  loop.Run();
+
+  EXPECT_EQ(std::nullopt, GetSessionStorageValue(area_a));
+  EXPECT_EQ(std::nullopt, GetSessionStorageValue(area_b));
+}
+
+IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest,
+                       ClearDataCombinesSessionStorageFilterAndPolicy) {
+  const url::Origin filtered_origin =
+      url::Origin::Create(GURL("https://filtered.test"));
+  const blink::StorageKey target_key = blink::StorageKey::Create(
+      filtered_origin, net::SchemefulSite(GURL("https://top-a.test")),
+      blink::mojom::AncestorChainBit::kCrossSite,
+      /*third_party_partitioning_allowed=*/true);
+  const blink::StorageKey policy_rejected_key = blink::StorageKey::Create(
+      filtered_origin, net::SchemefulSite(GURL("https://top-b.test")),
+      blink::mojom::AncestorChainBit::kCrossSite,
+      /*third_party_partitioning_allowed=*/true);
+  const blink::StorageKey filter_rejected_key = blink::StorageKey::Create(
+      url::Origin::Create(GURL("https://unfiltered.test")),
+      net::SchemefulSite(GURL("https://top-a.test")),
+      blink::mojom::AncestorChainBit::kCrossSite,
+      /*third_party_partitioning_allowed=*/true);
+
+  const std::string namespace_id = CreateSessionStorageNamespace();
+  auto target_area = BindSessionStorageArea(target_key, namespace_id);
+  auto policy_rejected_area =
+      BindSessionStorageArea(policy_rejected_key, namespace_id);
+  auto filter_rejected_area =
+      BindSessionStorageArea(filter_rejected_key, namespace_id);
+  PutSessionStorageValue(target_area, "target");
+  PutSessionStorageValue(policy_rejected_area, "policy-rejected");
+  PutSessionStorageValue(filter_rejected_area, "filter-rejected");
+
+  auto filter_builder = BrowsingDataFilterBuilder::Create(
+      BrowsingDataFilterBuilder::Mode::kDelete,
+      BrowsingDataFilterBuilder::OriginMatchingMode::kOriginInAllContexts);
+  filter_builder->AddOrigin(filtered_origin);
+  auto policy_matcher = base::BindLambdaForTesting(
+      [target_key, filter_rejected_key](const blink::StorageKey& storage_key,
+                                        storage::SpecialStoragePolicy*) {
+        return storage_key == target_key || storage_key == filter_rejected_key;
+      });
+
+  base::RunLoop loop;
+  partition()->ClearData(StoragePartition::REMOVE_DATA_MASK_LOCAL_STORAGE,
+                         filter_builder.get(), std::move(policy_matcher),
+                         /*cookie_deletion_filter=*/nullptr,
+                         /*perform_storage_cleanup=*/false, base::Time(),
+                         base::Time::Max(), loop.QuitClosure());
+  loop.Run();
+
+  EXPECT_EQ(std::nullopt, GetSessionStorageValue(target_area));
+  EXPECT_EQ("policy-rejected", GetSessionStorageValue(policy_rejected_area));
+  EXPECT_EQ("filter-rejected", GetSessionStorageValue(filter_rejected_area));
 }
 
 // TODO(crbug.com/488417166): Fix flakiness on android-x86-rel and re-enable.
@@ -251,7 +474,7 @@ IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest, PRE_SessionStorageOnDiskSize) {
   NavigateToTestOrigin();
   WriteLargeValue("sessionStorage");
 
-  SessionStorageNamespace* session_storage_namespace =
+  SessionStorageNamespaceHandle* session_storage_namespace =
       shell()
           ->web_contents()
           ->GetController()
@@ -318,6 +541,78 @@ IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest, FileUrlWithHost) {
   EXPECT_EQ("bar", EvalJs(shell(), script));
 }
 #endif
+
+// Refuses every window the renderer asks for, the way a popup blocker does.
+class NoWindowsContentBrowserClient
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  bool CanCreateWindow(RenderFrameHost* opener,
+                       const GURL& opener_url,
+                       const GURL& opener_top_level_frame_url,
+                       const url::Origin& source_origin,
+                       content::mojom::WindowContainerType container_type,
+                       const GURL& target_url,
+                       const Referrer& referrer,
+                       const std::string& frame_name,
+                       WindowOpenDisposition disposition,
+                       const blink::mojom::WindowFeatures& features,
+                       bool user_gesture,
+                       bool opener_suppressed,
+                       bool* no_javascript_access) override {
+    *no_javascript_access = false;
+    return false;
+  }
+};
+
+// Regression test for https://crbug.com/40761980. The renderer clones its
+// sessionStorage namespace for a new window before the browser has decided
+// whether that window may be created at all, so a window that ends up refused
+// must not leave the clone behind in the storage service.
+IN_PROC_BROWSER_TEST_P(DOMStorageBrowserTest,
+                       BlockedWindowDoesNotLeakSessionStorageNamespace) {
+  NavigateToTestOrigin();
+  ASSERT_TRUE(ExecJs(shell(), "sessionStorage.setItem('key', 'value');"));
+
+  // Only the opener's namespace exists at this point.
+  const std::set<std::string> opener_namespaces =
+      GetSessionStorageNamespaceIds();
+  ASSERT_EQ(1u, opener_namespaces.size());
+
+  // The renderer clones its namespace for the new window before asking for it,
+  // so the clone outlives the refusal below.
+  {
+    NoWindowsContentBrowserClient client;
+    EXPECT_EQ(true, EvalJs(shell(), "window.open('about:blank') === null"));
+  }
+
+  // Now open a window that is allowed. Both clones are requested by the same
+  // renderer on the same pipe, in this order, so the storage service cannot
+  // have processed the allowed window's clone without having processed the
+  // refused window's clone first. Waiting for the allowed window's own
+  // namespace to appear therefore also waits out the refused one, which is
+  // what makes the check below a statement about cleanup rather than about the
+  // refused clone not having arrived yet.
+  ASSERT_EQ(1u, Shell::windows().size());
+  EXPECT_EQ(false, EvalJs(shell(), "window.open('title1.html') === null"));
+  ASSERT_EQ(2u, Shell::windows().size());
+  SessionStorageNamespaceHandle* opened_namespace =
+      Shell::windows()[1]
+          ->web_contents()
+          ->GetController()
+          .GetDefaultSessionStorageNamespace();
+  ASSERT_TRUE(opened_namespace);
+  const std::string opened_namespace_id = opened_namespace->id();
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return GetSessionStorageNamespaceIds().contains(opened_namespace_id);
+  })) << "the allowed window's namespace never appeared";
+
+  // The opener and the allowed window, and nothing else. Before this was fixed
+  // the refused window's clone was a third namespace that stayed for the
+  // lifetime of the storage service.
+  EXPECT_THAT(GetSessionStorageNamespaceIds(),
+              testing::UnorderedElementsAre(*opener_namespaces.begin(),
+                                            opened_namespace_id));
+}
 
 INSTANTIATE_TEST_SUITE_P(
     /*no prefix*/,

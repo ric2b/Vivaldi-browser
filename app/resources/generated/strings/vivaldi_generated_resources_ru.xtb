@@ -37,7 +37,6 @@
 <translation id="1589055389569595240">Показать правописание и грамматику</translation>
 <translation id="159359590073980872">Кэш изображений</translation>
 <translation id="1601560923496285236">Применить</translation>
-<translation id="1603914832182249871">(Приватный)</translation>
 <translation id="1627276047960621195">Дескрипторы файлов</translation>
 <translation id="166278006618318542">Алгоритм открытого ключа субъекта</translation>
 <translation id="1682548588986054654">Новое приватное окно</translation>
@@ -46,7 +45,6 @@
 <translation id="1729533290416704613">Также расширение изменило поисковую систему по умолчанию в поле поиска.</translation>
 <translation id="174123615272205933">Добавить</translation>
 <translation id="1744108098763830590">фоновая страница</translation>
-<translation id="176587472219019965">&amp;Новое окно</translation>
 <translation id="1769104665586091481">Открыть ссылку в новом &amp;окне</translation>
 <translation id="1779468444204342338">Минимальные</translation>
 <translation id="1805822111539868586">Инспектировать</translation>
@@ -82,7 +80,6 @@
 <translation id="2318143611928805047">Размер бумаги</translation>
 <translation id="2322193970951063277">Верхние и нижние колонтитулы</translation>
 <translation id="2326931316514688470">&amp;Перезагрузить приложение</translation>
-<translation id="2327492829706409234">Включить приложение</translation>
 <translation id="2348176352564285430">Приложение: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378602615417849384">{NUM_EXTENSIONS, plural,
       =1 {Поддержка этого расширения скоро прекратится}
@@ -105,14 +102,12 @@
 <translation id="2653275834716714682">Замена текста</translation>
 <translation id="265390580714150011">Значение поля</translation>
 <translation id="2662876636500006917">Библиотека расширений</translation>
-<translation id="2678063897982469759">Включить снова</translation>
 <translation id="2719936478972253983">Заблокированные файлы cookie</translation>
 <translation id="2721037002783622288">&amp;Найти картинку в <ph name="SEARCH_ENGINE" /></translation>
 <translation id="2722547199758472013">ID: <ph name="EXTENSION_ID" /></translation>
 <translation id="2749881179542288782">Проверять грамматику и правописание</translation>
 <translation id="2785873697295365461">Дескрипторы файлов</translation>
 <translation id="2825758591930162672">Открытый ключ субъекта</translation>
-<translation id="2850541429955027218">Добавить тему</translation>
 <translation id="2881076733170862447">При нажатии на расширение</translation>
 <translation id="2889064240420137087">Открыть ссылку с помощью...</translation>
 <translation id="2902127500170292085">Расширение "<ph name="EXTENSION_NAME" />" не может установить связь с принтером. Убедитесь, что он подключён и повторите попытку.</translation>
@@ -143,7 +138,6 @@
 <translation id="3241680850019875542">Выберите корневой каталог упаковываемого расширения. Для обновления расширения также укажите закрытый ключ.</translation>
 <translation id="3275778913554317645">Открыть в отдельном окне</translation>
 <translation id="3280237271814976245">Сохранить &amp;как...</translation>
-<translation id="3285322247471302225">Новая вкладка</translation>
 <translation id="329838636886466101">Восстановить</translation>
 <translation id="33022249435934718">GDI-дескрипторы</translation>
 <translation id="3303818374450886607">Копии</translation>
@@ -180,13 +174,11 @@
 <translation id="385051799172605136">Назад</translation>
 <translation id="3855441664322950881">Упаковать расширение</translation>
 <translation id="3858860766373142691">Имя</translation>
+<translation id="3860292630623580294">(Приватный)</translation>
 <translation id="3861977424605124250">Показывать при запуске</translation>
 <translation id="3867944738977021751">Поля сертификата</translation>
-<translation id="3905761538810670789">Восстановить приложение</translation>
-<translation id="3908501907586732282">Включить расширение</translation>
 <translation id="3909701002594999354">Показать все &amp;элементы управления</translation>
 <translation id="3909791450649380159">&amp;Вырезать</translation>
-<translation id="3927932062596804919">Отказать в доступе</translation>
 <translation id="3936390757709632190">&amp;Открыть аудио в новой вкладке</translation>
 <translation id="3943582379552582368">&amp;Назад</translation>
 <translation id="3948116654032448504">&amp;Найти картинку в <ph name="SEARCH_ENGINE" /></translation>
@@ -230,7 +222,6 @@
 <translation id="4595560905247879544">Изменять приложения и расширения может только менеджер (<ph name="CUSTODIAN_NAME" />).</translation>
 <translation id="4613271546271159013">Расширение изменило новую вкладку по умолчанию.</translation>
 <translation id="4643612240819915418">&amp;Открыть видео в новой вкладке</translation>
-<translation id="4644205769234414680">Разрешить в приватном режиме</translation>
 <translation id="4654801841330730814">Все</translation>
 <translation id="4677772697204437347">Память ГП</translation>
 <translation id="4681930562518940301">Открыть оригинал &amp;картинки в новой вкладке</translation>
@@ -244,7 +235,7 @@
 <translation id="4840096453115567876">Выйти из приватного режима?</translation>
 <translation id="4885692421645694729">Расширение не имеет доступа к сайтам</translation>
 <translation id="488785315393301722">Показать детали</translation>
-<translation id="4895799941222633551">Создать &amp;ярлык...</translation>
+<translation id="4895799941222633551">Создать &amp;хоткей...</translation>
 <translation id="4912643508233590958">Переходы в активный режим</translation>
 <translation id="49265687513387605">Не удается транслировать экран. Убедитесь, что вы открыли доступ к нему.</translation>
 <translation id="4927753642311223124">Здесь ничего нет, проходите.</translation>
@@ -253,7 +244,6 @@
 <translation id="4988526792673242964">Страницы</translation>
 <translation id="49896407730300355">Повернуть п&amp;ротив часовой стрелки</translation>
 <translation id="4989966318180235467">Инспектировать &amp;фоновую страницу</translation>
-<translation id="5027562294707732951">Установить</translation>
 <translation id="5039804452771397117">Разрешить</translation>
 <translation id="5057110919553308744">При нажатии на расширение</translation>
 <translation id="5059526285558225588">Выберите часть экрана для демонстрации</translation>
@@ -277,11 +267,9 @@
 <translation id="536638840841140142">Нет</translation>
 <translation id="5370819323174483825">&amp;Обновить</translation>
 <translation id="5398572795982417028">Размер страницы больше максимально допустимого (лимит ‒ <ph name="MAXIMUM_PAGE" />)</translation>
-<translation id="5423753908060469325">Создать &amp;ярлык...</translation>
 <translation id="5425042808445046667">Продолжить загрузку</translation>
 <translation id="5427459444770871191">Повернуть по &amp;часовой стрелке</translation>
 <translation id="5431318178759467895">Цвет</translation>
-<translation id="5485102783864353244">Установить</translation>
 <translation id="5486561344817861625">Симулировать перезапуск браузера</translation>
 <translation id="5509693895992845810">Сохранить &amp;как...</translation>
 <translation id="5542132724887566711">Профиль</translation>
@@ -351,6 +339,7 @@
 <translation id="666731172850799929">Открыть в <ph name="APP_NAME" /></translation>
 <translation id="6686817083349815241">Сохранить пароль</translation>
 <translation id="6691936601825168937">&amp;Вперёд</translation>
+<translation id="6777775718361680843">Работает в приватном режиме</translation>
 <translation id="6786747875388722282">Расширения</translation>
 <translation id="6787839852456839824">Комбинации клавиш</translation>
 <translation id="6812841287760418429">Сохранить изменения</translation>
@@ -360,10 +349,8 @@
 <translation id="6886871292305414135">Открыть ссылку в новой &amp;вкладке</translation>
 <translation id="6892812721183419409">Открыть ссылку как <ph name="USER" /></translation>
 <translation id="6900284862687837908">Фоновое приложение: <ph name="BACKGROUND_APP_URL" /></translation>
-<translation id="6916590542764765824">Управление расширениями</translation>
 <translation id="6945221475159498467">Выбрать</translation>
 <translation id="6955446738988643816">Просмотр всплывающего окна</translation>
-<translation id="6970856801391541997">Печать выбранных страниц</translation>
 <translation id="6991665348624301627">Выбор места назначения</translation>
 <translation id="7005848115657603926">Недопустимый диапазон страниц. Используйте <ph name="EXAMPLE_PAGE_RANGE" /></translation>
 <translation id="7006634003215061422">Нижнее поле</translation>
@@ -429,6 +416,7 @@
         few {# закладки}
         other {# закладок}}</translation>
 <translation id="8135557862853121765"><ph name="NUM_KILOBYTES" /> КБ</translation>
+<translation id="8137559199583651773">Управление расширениями</translation>
 <translation id="8212008074015601248">{NUM_DOWNLOAD, plural,
         =1 {Выполняется загрузка} other {Выполняется загрузка}}</translation>
 <translation id="8230134520748321204">Сохранить пароль для <ph name="ORIGIN" />?</translation>
@@ -482,7 +470,6 @@
 <translation id="9170848237812810038">&amp;Отменить</translation>
 <translation id="9215293857209265904">"<ph name="EXTENSION_NAME" />" добавлено</translation>
 <translation id="9218430445555521422">Назначить основным</translation>
-<translation id="93766956588638423">Восстановить расширение</translation>
 <translation id="961012016278832836">Microsoft Edge Legacy</translation>
 <translation id="961856697154696964">Удалить данные просмотра</translation>
 <translation id="994289308992179865">&amp;Повтор</translation>

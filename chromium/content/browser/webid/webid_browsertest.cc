@@ -583,59 +583,6 @@ IN_PROC_BROWSER_TEST_F(WebIdBrowserTest, FailsOnHTTP) {
   ASSERT_TRUE(console_observer.Wait());
 }
 
-// Verify that passing a non-string token in the ID assertion response results
-// in an error when the flexible token formats feature is disabled.
-IN_PROC_BROWSER_TEST_F(WebIdBrowserTest, NonStringTokenRejected) {
-  IdpTestServer::ConfigDetails config_details = BuildValidConfigDetails();
-
-  config_details.id_assertion_endpoint_url = "/non_string_token_endpoint.php";
-
-  // Add a servlet to serve a response with a non-string token.
-  config_details.servlets["/non_string_token_endpoint.php"] =
-      base::BindRepeating(
-          [](const HttpRequest& request) -> std::unique_ptr<HttpResponse> {
-            auto response = std::make_unique<BasicHttpResponse>();
-            response->set_code(net::HTTP_OK);
-            response->set_content_type(kTestContentType);
-            response->AddCustomHeader("Access-Control-Allow-Origin", "*");
-            response->AddCustomHeader("Access-Control-Allow-Credentials",
-                                      "true");
-
-            // Return a JSON response with a non-string token (object instead of
-            // string)
-            response->set_content(R"({
-                "token": {
-                  "type": "jwt",
-                  "value": "eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9..."
-                }
-              })");
-            return std::move(response);
-          });
-
-  idp_server()->SetConfigResponseDetails(config_details);
-
-  std::string script = R"(
-        (async () => {
-          var x = (await navigator.credentials.get({
-            identity: {
-              providers: [{
-                configURL: ')" +
-                       BaseIdpUrl() + R"(',
-                clientId: 'client_id_1',
-              }]
-            }
-          }));
-          return x.token;
-        }) ()
-    )";
-
-  // Expect an error when non-string token is returned without flexible formats
-  // enabled
-  std::string expected_error =
-      "IdentityCredentialError: Error retrieving a token.";
-  EXPECT_EQ(expected_error, ExtractJsError(EvalJs(shell(), script)));
-}
-
 // Verify that an IdP can register itself.
 IN_PROC_BROWSER_TEST_F(WebIdIdPRegistryBrowserTest, RegisterIdP) {
   GURL configURL = GURL(BaseIdpUrl());
@@ -2803,6 +2750,78 @@ IN_PROC_BROWSER_TEST_F(WebIdEmbedderInitiatedLoginTest,
                                         .GetLastCommittedEntry();
   ASSERT_TRUE(entry);
   EXPECT_TRUE(entry->GetHasPostData());
+}
+
+IN_PROC_BROWSER_TEST_F(WebIdEmbedderInitiatedLoginTest,
+                       MismatchedIdPInPopupDoesNotTriggerEmbedderCallback) {
+  idp_server()->SetConfigResponseDetails(BuildValidConfigDetails());
+
+  const url::Origin expected_idp =
+      url::Origin::Create(GURL("https://expected-idp.example"));
+  const url::Origin actual_idp = url::Origin::Create(GURL(BaseIdpUrl()));
+  EXPECT_NE(expected_idp, actual_idp);
+
+  std::optional<webid::FederatedLoginResult> received_result;
+  webid::FederatedEmbedderLoginRequest::Set(
+      shell()->web_contents(), expected_idp, "expected_account",
+      base::BindLambdaForTesting([&](webid::FederatedLoginResult result) {
+        received_result = result;
+      }));
+
+  ShellAddedObserver popup_observer;
+  GURL popup_url = https_server().GetURL(kRpHostName, "/title1.html");
+  EXPECT_TRUE(
+      ExecJs(shell(), JsReplace("window.open($1, '_blank');", popup_url)));
+  Shell* popup = popup_observer.GetShell();
+  ASSERT_TRUE(popup);
+  EXPECT_TRUE(WaitForLoadStop(popup->web_contents()));
+
+  RenderFrameHost* opener_rfh = popup->web_contents()->GetOpener();
+  ASSERT_TRUE(opener_rfh);
+  EXPECT_EQ(shell()->web_contents(),
+            WebContents::FromRenderFrameHost(opener_rfh));
+  webid::FederatedEmbedderLoginRequest* req =
+      webid::FederatedEmbedderLoginRequest::Get(popup->web_contents());
+  ASSERT_TRUE(req);
+  EXPECT_EQ(expected_idp, req->idp_origin());
+
+  EXPECT_EQ(std::string(kToken), EvalJs(popup, GetBasicRequestString()));
+
+  EXPECT_FALSE(received_result.has_value());
+  EXPECT_NE(nullptr,
+            webid::FederatedEmbedderLoginRequest::Get(shell()->web_contents()));
+}
+
+IN_PROC_BROWSER_TEST_F(WebIdEmbedderInitiatedLoginTest,
+                       MatchingIdPInPopupTriggersEmbedderCallback) {
+  idp_server()->SetConfigResponseDetails(BuildValidConfigDetails());
+
+  const url::Origin expected_idp = url::Origin::Create(GURL(BaseIdpUrl()));
+
+  std::optional<webid::FederatedLoginResult> received_result;
+  base::RunLoop run_loop;
+  webid::FederatedEmbedderLoginRequest::Set(
+      shell()->web_contents(), expected_idp, "expected_account",
+      base::BindLambdaForTesting([&](webid::FederatedLoginResult result) {
+        received_result = result;
+        run_loop.Quit();
+      }));
+
+  ShellAddedObserver popup_observer;
+  GURL popup_url = https_server().GetURL(kRpHostName, "/title1.html");
+  EXPECT_TRUE(
+      ExecJs(shell(), JsReplace("window.open($1, '_blank');", popup_url)));
+  Shell* popup = popup_observer.GetShell();
+  ASSERT_TRUE(popup);
+  EXPECT_TRUE(WaitForLoadStop(popup->web_contents()));
+
+  EXPECT_EQ(std::string(kToken), EvalJs(popup, GetBasicRequestString()));
+
+  run_loop.Run();
+  ASSERT_TRUE(received_result.has_value());
+  EXPECT_EQ(webid::FederatedLoginResult::kSuccess, *received_result);
+  EXPECT_EQ(nullptr,
+            webid::FederatedEmbedderLoginRequest::Get(shell()->web_contents()));
 }
 
 }  // namespace content

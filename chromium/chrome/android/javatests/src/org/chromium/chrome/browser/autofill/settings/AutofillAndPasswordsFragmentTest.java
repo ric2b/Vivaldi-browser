@@ -11,20 +11,25 @@ import static androidx.test.espresso.assertion.ViewAssertions.doesNotExist;
 import static androidx.test.espresso.assertion.ViewAssertions.matches;
 import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
 import static androidx.test.espresso.matcher.ViewMatchers.isEnabled;
+import static androidx.test.espresso.matcher.ViewMatchers.isRoot;
 import static androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility;
 import static androidx.test.espresso.matcher.ViewMatchers.withId;
 import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 import static org.hamcrest.CoreMatchers.allOf;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.only;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import static org.chromium.chrome.browser.settings.SettingsSearchTestUtils.assertPreferenceScreenMatchesIndex;
+import static org.chromium.ui.test.util.ViewUtils.VIEW_NULL;
+import static org.chromium.ui.test.util.ViewUtils.withEventualExpectedViewState;
 
 import android.app.PendingIntent;
 import android.content.Context;
@@ -36,10 +41,13 @@ import androidx.test.espresso.matcher.ViewMatchers.Visibility;
 import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 
+import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
@@ -59,6 +67,7 @@ import org.chromium.chrome.browser.autofill.autofill_ai.EntityDataManagerFactory
 import org.chromium.chrome.browser.autofill.settings.AutofillAndPasswordsFragment.AutofillSettingsReferrer;
 import org.chromium.chrome.browser.autofill.settings.AutofillAndPasswordsFragment.YourSavedInfoDataCategory;
 import org.chromium.chrome.browser.autofill.settings.options.AutofillOptionsFragment;
+import org.chromium.chrome.browser.autofill.settings.options.AutofillOptionsReferrer;
 import org.chromium.chrome.browser.autofill.settings.personal_context.AutofillPersonalContextFragment;
 import org.chromium.chrome.browser.feedback.HelpAndFeedbackLauncher;
 import org.chromium.chrome.browser.feedback.HelpAndFeedbackLauncherFactory;
@@ -73,9 +82,9 @@ import org.chromium.chrome.browser.preferences.ChromeSharedPreferences;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.settings.ChromeBaseSettingsFragment;
 import org.chromium.chrome.browser.settings.MainSettings;
-import org.chromium.chrome.browser.settings.SettingsActivity;
-import org.chromium.chrome.browser.settings.SettingsActivityTestRule;
+import org.chromium.chrome.browser.settings.SettingsInTab;
 import org.chromium.chrome.browser.settings.SettingsNavigationFactory;
+import org.chromium.chrome.browser.settings.SettingsTestRule;
 import org.chromium.chrome.browser.signin.SigninAndHistorySyncActivityLauncherImpl;
 import org.chromium.chrome.browser.signin.services.SigninPreferencesManager;
 import org.chromium.chrome.browser.ui.signin.BottomSheetSigninAndHistorySyncCoordinator;
@@ -86,8 +95,8 @@ import org.chromium.chrome.test.util.browser.signin.SigninTestRule;
 import org.chromium.components.browser_ui.settings.SettingsNavigation;
 import org.chromium.components.browser_ui.settings.search.SettingsIndexData;
 import org.chromium.components.policy.test.annotations.Policies;
-import org.chromium.components.signin.SigninFeatures;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
+import org.chromium.components.signin.test.util.FakeAccountManagerFacade;
 import org.chromium.components.signin.test.util.TestAccounts;
 
 /** Tests for {@link AutofillAndPasswordsFragment}. */
@@ -95,12 +104,15 @@ import org.chromium.components.signin.test.util.TestAccounts;
 @Batch(Batch.PER_CLASS)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 public class AutofillAndPasswordsFragmentTest {
+    private static final FakeAccountManagerFacade sFakeAccountManagerFacade =
+            new FakeAccountManagerFacade();
+
     @Rule(order = 0)
-    public SigninTestRule mSigninTestRule = new SigninTestRule();
+    public SigninTestRule mSigninTestRule = new SigninTestRule(sFakeAccountManagerFacade);
 
     @Rule(order = 1)
-    public SettingsActivityTestRule<AutofillAndPasswordsFragment> mSettingsActivityTestRule =
-            new SettingsActivityTestRule<>(AutofillAndPasswordsFragment.class);
+    public SettingsTestRule<AutofillAndPasswordsFragment> mSettingsTestRule =
+            new SettingsTestRule<>(AutofillAndPasswordsFragment.class);
 
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -177,16 +189,24 @@ public class AutofillAndPasswordsFragmentTest {
                                         .AUTOFILL_AND_PASSWORDS));
     }
 
+    @After
+    public void tearDown() {
+        ThreadUtils.runOnUiThreadBlocking(sFakeAccountManagerFacade::removeAllAccounts);
+    }
+
     @Test
     @SmallTest
     public void testHelpMenuTriggersAutofillHelp() {
-        SettingsActivity settingsActivity = mSettingsActivityTestRule.startSettingsActivity();
+        // Settings in a tab doesn't have a help button or menu.
+        Assume.assumeTrue(!SettingsInTab.shouldOpenSettingsInTab());
+
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withId(R.id.menu_id_targeted_help)).perform(click());
 
         verify(mHelpAndFeedbackLauncher)
                 .show(
-                        settingsActivity,
+                        mSettingsTestRule.getActivity(),
                         ContextUtils.getApplicationContext()
                                 .getString(R.string.help_context_autofill),
                         /* url= */ null);
@@ -194,16 +214,11 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     public void testSignInPromoVisible_noAccount() {
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
         onView(withId(R.id.signin_promo_view_container)).check(matches(isDisplayed()));
         onView(withId(R.id.signin_promo_title))
@@ -215,23 +230,19 @@ public class AutofillAndPasswordsFragmentTest {
                                         R.string
                                                 .signin_promo_description_autofill_and_passwords_seamless)));
         onView(withId(R.id.signin_promo_primary_button)).check(matches(isDisplayed()));
-        onView(withId(R.id.signin_promo_secondary_button)).check(doesNotExist());
+        onView(withId(R.id.account_picker_selected_account))
+                .check(matches(withEffectiveVisibility(Visibility.GONE)));
     }
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     public void testSignInPromoNotSelectable() {
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
-        AutofillAndPasswordsFragment fragment = mSettingsActivityTestRule.getFragment();
+        AutofillAndPasswordsFragment fragment = mSettingsTestRule.getFragment();
         SigninPromoPreference preference =
                 (SigninPromoPreference)
                         fragment.findPreference(AutofillAndPasswordsFragment.PREF_SIGNIN_PROMO);
@@ -240,17 +251,12 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     public void testSignInPromoVisible_withAccount() {
         mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
         onView(withId(R.id.signin_promo_view_container)).check(matches(isDisplayed()));
         onView(withId(R.id.signin_promo_title))
@@ -262,45 +268,28 @@ public class AutofillAndPasswordsFragmentTest {
                                         R.string
                                                 .signin_promo_description_autofill_and_passwords_seamless)));
         onView(withId(R.id.signin_promo_primary_button)).check(matches(isDisplayed()));
-        onView(withId(R.id.signin_promo_secondary_button)).check(doesNotExist());
+        onView(withId(R.id.account_picker_selected_account)).check(matches(isDisplayed()));
     }
 
     @Test
     @SmallTest
     @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
-    @DisableFeatures(SigninFeatures.ENABLE_SEAMLESS_SIGNIN)
-    public void testSignInPromoVisible_seamlessDisabled() {
-        mSigninTestRule.addAccount(TestAccounts.ACCOUNT1);
-        signInPromoDeclined(false);
-
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
-
-        onView(withId(R.id.signin_promo_view_container)).check(matches(isDisplayed()));
-        onView(withId(R.id.sync_promo_title))
-                .check(matches(withText(R.string.signin_promo_title_autofill_and_passwords)));
-        onView(withId(R.id.sync_promo_description))
-                .check(matches(withText(R.string.signin_promo_description_autofill_and_passwords)));
-        onView(withId(R.id.sync_promo_choose_account_button)).check(matches(isDisplayed()));
-        onView(withId(R.id.sync_promo_signin_button)).check(matches(isDisplayed()));
-    }
-
-    @Test
-    @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
     public void testSignInPromoDismiss() {
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
         onView(withId(R.id.signin_promo_view_container)).check(matches(isDisplayed()));
         onView(withId(R.id.signin_promo_dismiss_button)).perform(click());
 
-        onView(withId(R.id.signin_promo_view_container)).check(doesNotExist());
+        // Dismissing the promo hides the SigninPromoPreference, but PreferenceGroupAdapter
+        // applies visibility changes on a posted runnable and RecyclerView only detaches the
+        // row on a subsequent layout pass. Neither is covered by Espresso's idle detection, so
+        // poll for the removal instead of sampling the hierarchy once.
+        onView(isRoot())
+                .check(
+                        withEventualExpectedViewState(
+                                withId(R.id.signin_promo_view_container), VIEW_NULL));
         assertTrue(
                 ChromeSharedPreferences.getInstance()
                         .readBoolean(
@@ -310,17 +299,13 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     public void testSignInPromoClick() {
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
+        onView(withId(R.id.signin_promo_view_container)).check(matches(isDisplayed()));
         onView(withId(R.id.signin_promo_primary_button)).perform(click());
 
         verify(mAutofillAndPasswordsSigninCoordinator).startSigninFlow(any());
@@ -328,12 +313,7 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     public void testSignInPromoMaxImpressions() {
         signInPromoDeclined(false);
         ChromeSharedPreferences.getInstance()
@@ -343,23 +323,18 @@ public class AutofillAndPasswordsFragmentTest {
                                         .AUTOFILL_AND_PASSWORDS),
                         AutofillAndPasswordsPromoDelegate.MAX_IMPRESSIONS);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
 
         onView(withId(R.id.signin_promo_view_container)).check(doesNotExist());
     }
 
     @Test
     @SmallTest
-    @EnableFeatures({
-        SigninFeatures.ENABLE_SEAMLESS_SIGNIN
-                + ":seamless-signin-promo-type/compact"
-                + "/seamless-signin-string-type/continueButton",
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID
-    })
+    @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testSignInPromoNotVisible_whenLaunchedFromSearch() {
         signInPromoDeclined(false);
 
-        mSettingsActivityTestRule.startSettingsActivity(
+        mSettingsTestRule.startSettingsActivity(
                 createFragmentArgs(AutofillSettingsReferrer.SETTINGS_SEARCH));
 
         onView(withId(R.id.signin_promo_view_container)).check(doesNotExist());
@@ -370,7 +345,7 @@ public class AutofillAndPasswordsFragmentTest {
     @EnableFeatures({ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID})
     @Policies.Add({@Policies.Item(key = "PasswordManagerEnabled", string = "false")})
     public void testPasswordsItemManagedByOrganizationWhenDisabledByPolicy() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(
                         allOf(
@@ -393,7 +368,7 @@ public class AutofillAndPasswordsFragmentTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.PASSWORD_MANAGER);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.password_manager_settings_title))
                 .check(matches(isDisplayed()))
@@ -411,32 +386,9 @@ public class AutofillAndPasswordsFragmentTest {
         when(mPasswordManagerUtilBridgeJniMock.isPasswordManagerAvailable(anyBoolean()))
                 .thenReturn(false);
 
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.gpm_stopped_working_subtitle)).check(matches(isDisplayed()));
-    }
-
-    @Test
-    @SmallTest
-    @EnableFeatures({
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
-        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
-        ChromeFeatureList.AUTOFILL_AMBIENT_AUTOFILL
-    })
-    public void testSearchIndexWhenAllEnabled() {
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER
-                            .updateDynamicPreferences(
-                                    mSettingsActivityTestRule.getActivity(),
-                                    mSearchIndexDataMock,
-                                    mProfileMock);
-                });
-
-        verify(mSearchIndexDataMock, only())
-                .removeEntry(
-                        AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
-                                AutofillAndPasswordsFragment.PREF_SIGNIN_PROMO));
     }
 
     @Test
@@ -447,7 +399,7 @@ public class AutofillAndPasswordsFragmentTest {
                 () -> {
                     AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER
                             .updateDynamicPreferences(
-                                    mSettingsActivityTestRule.getActivity(),
+                                    mSettingsTestRule.getActivity(),
                                     mSearchIndexDataMock,
                                     mProfileMock);
                 });
@@ -493,13 +445,57 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
+    @EnableFeatures({
+        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
+        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
+        ChromeFeatureList.AUTOFILL_AMBIENT_AUTOFILL
+    })
+    @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WALLET_SHOPPING)
+    public void testPreferenceScreenMatchesSearchIndex_defaultFeatures() {
+        mSettingsTestRule.startSettingsActivity();
+        AutofillAndPasswordsFragment fragment = mSettingsTestRule.getFragment();
+
+        assertPreferenceScreenMatchesIndex(fragment);
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures({
+        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
+        ChromeFeatureList.AUTOFILL_AI_WALLET_SHOPPING,
+        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA,
+        ChromeFeatureList.AUTOFILL_AMBIENT_AUTOFILL
+    })
+    public void testPreferenceScreenMatchesSearchIndex_allFeaturesEnabled() {
+        mSettingsTestRule.startSettingsActivity();
+        AutofillAndPasswordsFragment fragment = mSettingsTestRule.getFragment();
+
+        assertPreferenceScreenMatchesIndex(fragment);
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
+    @DisableFeatures({
+        ChromeFeatureList.AUTOFILL_AI_WALLET_SHOPPING,
+        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA
+    })
+    public void testPreferenceScreenMatchesSearchIndex_dynamicFeaturesDisabled() {
+        mSettingsTestRule.startSettingsActivity();
+        AutofillAndPasswordsFragment fragment = mSettingsTestRule.getFragment();
+
+        assertPreferenceScreenMatchesIndex(fragment);
+    }
+
+    @Test
+    @SmallTest
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     public void testClickPaymentsLaunchesPayments() {
         var histogramWatcher =
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.PAYMENTS);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_payments_title, AutofillPaymentMethodsFragment.class);
         histogramWatcher.assertExpected();
@@ -513,7 +509,7 @@ public class AutofillAndPasswordsFragmentTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.CONTACT_INFO);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_contact_info_title, AutofillProfilesFragment.class);
         histogramWatcher.assertExpected();
@@ -521,11 +517,40 @@ public class AutofillAndPasswordsFragmentTest {
 
     @Test
     @SmallTest
-    @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
+    @EnableFeatures({
+        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
+        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA
+    })
     public void testClickAutofillSettingsLaunchesAutofillOptions() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_settings_title, AutofillOptionsFragment.class);
+
+        ArgumentCaptor<Bundle> bundleCaptor = ArgumentCaptor.forClass(Bundle.class);
+        verify(mSettingsNavigation)
+                .startSettings(
+                        any(), eq(AutofillOptionsFragment.class), bundleCaptor.capture(), eq(true));
+        assertEquals(
+                AutofillOptionsReferrer.AUTOFILL_AND_PASSWORDS_FRAGMENT,
+                bundleCaptor.getValue().getInt(AutofillOptionsFragment.AUTOFILL_OPTIONS_REFERRER));
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
+    @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
+    public void testClickAutofillServicesLaunchesAutofillOptions_autofillAiDisabled() {
+        mSettingsTestRule.startSettingsActivity();
+
+        testItemClick(R.string.autofill_options_title, AutofillOptionsFragment.class);
+
+        ArgumentCaptor<Bundle> bundleCaptor = ArgumentCaptor.forClass(Bundle.class);
+        verify(mSettingsNavigation)
+                .startSettings(
+                        any(), eq(AutofillOptionsFragment.class), bundleCaptor.capture(), eq(true));
+        assertEquals(
+                AutofillOptionsReferrer.AUTOFILL_AND_PASSWORDS_FRAGMENT,
+                bundleCaptor.getValue().getInt(AutofillOptionsFragment.AUTOFILL_OPTIONS_REFERRER));
     }
 
     @Test
@@ -539,7 +564,7 @@ public class AutofillAndPasswordsFragmentTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.IDENTITY_DOCS);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_identity_docs_title, AutofillIdentityDocsFragment.class);
         histogramWatcher.assertExpected();
@@ -550,7 +575,7 @@ public class AutofillAndPasswordsFragmentTest {
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testIdentityDocsNotVisibleAutofillAiDisabled() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.autofill_identity_docs_title)).check(doesNotExist());
     }
@@ -566,7 +591,7 @@ public class AutofillAndPasswordsFragmentTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.TRAVEL);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_travel_title, AutofillTravelFragment.class);
         histogramWatcher.assertExpected();
@@ -577,7 +602,7 @@ public class AutofillAndPasswordsFragmentTest {
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testTravelNotVisibleWhenAutofillAiDisabled() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.autofill_travel_title)).check(doesNotExist());
     }
@@ -594,8 +619,8 @@ public class AutofillAndPasswordsFragmentTest {
                         "Autofill.YourSavedInfoSettingsPage.VisitReferrer",
                         AutofillSettingsReferrer.SETTINGS_MENU);
 
-        mSettingsActivityTestRule.startSettingsActivity(createFragmentArgs());
-        mSettingsActivityTestRule.recreateActivity();
+        mSettingsTestRule.startSettingsActivity(createFragmentArgs());
+        mSettingsTestRule.recreateActivity();
 
         histogramWatcher.assertExpected();
     }
@@ -612,7 +637,7 @@ public class AutofillAndPasswordsFragmentTest {
                         "Autofill.YourSavedInfoSettingsPage.VisitReferrer",
                         AutofillSettingsReferrer.SETTINGS_SEARCH);
 
-        mSettingsActivityTestRule.startSettingsActivity(
+        mSettingsTestRule.startSettingsActivity(
                 createFragmentArgs(AutofillSettingsReferrer.SETTINGS_SEARCH));
 
         histogramWatcher.assertExpected();
@@ -630,7 +655,7 @@ public class AutofillAndPasswordsFragmentTest {
                 HistogramWatcher.newSingleRecordWatcher(
                         "Autofill.YourSavedInfoSettingsPage.CategoryLinkClick",
                         YourSavedInfoDataCategory.SHOPPING);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         testItemClick(R.string.autofill_shopping_title, AutofillShoppingFragment.class);
         histogramWatcher.assertExpected();
@@ -645,7 +670,7 @@ public class AutofillAndPasswordsFragmentTest {
     public void testClickPersonalContextLaunchesPersonalContext() {
         var userActionTester = new UserActionTester();
         try {
-            mSettingsActivityTestRule.startSettingsActivity();
+            mSettingsTestRule.startSettingsActivity();
 
             testItemClick(
                     R.string.personal_context_autofill_settings_title_android,
@@ -667,7 +692,7 @@ public class AutofillAndPasswordsFragmentTest {
     @EnableFeatures(ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID)
     @DisableFeatures(ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA)
     public void testPersonalContextNotVisibleWhenAutofillAiDisabled() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.personal_context_autofill_settings_title_android))
                 .check(doesNotExist());
@@ -681,7 +706,7 @@ public class AutofillAndPasswordsFragmentTest {
     })
     public void testPersonalContextNotVisibleWhenCategoryNotVisible() {
         when(mEntityDataManagerMock.isPersonalContextPreferenceVisible()).thenReturn(false);
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.personal_context_autofill_settings_title_android))
                 .check(doesNotExist());
@@ -694,33 +719,10 @@ public class AutofillAndPasswordsFragmentTest {
         ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA
     })
     public void testPersonalContextNotVisibleWhenFeaturesDisabled() {
-        mSettingsActivityTestRule.startSettingsActivity();
+        mSettingsTestRule.startSettingsActivity();
 
         onView(withText(R.string.personal_context_autofill_settings_title_android))
                 .check(doesNotExist());
-    }
-
-    @Test
-    @SmallTest
-    @EnableFeatures({
-        ChromeFeatureList.YOUR_SAVED_INFO_SETTINGS_PAGE_ANDROID,
-        ChromeFeatureList.AUTOFILL_AI_WITH_DATA_SCHEMA
-    })
-    public void testSearchIndexPersonalContextRemovedWhenCategoryNotVisible() {
-        when(mEntityDataManagerMock.isPersonalContextPreferenceVisible()).thenReturn(false);
-        ThreadUtils.runOnUiThreadBlocking(
-                () -> {
-                    AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER
-                            .updateDynamicPreferences(
-                                    mSettingsActivityTestRule.getActivity(),
-                                    mSearchIndexDataMock,
-                                    mProfileMock);
-                });
-
-        verify(mSearchIndexDataMock)
-                .removeEntry(
-                        AutofillAndPasswordsFragment.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
-                                AutofillAndPasswordsFragment.PREF_AUTOFILL_PERSONAL_CONTEXT));
     }
 
     private static void signInPromoDeclined(boolean value) {

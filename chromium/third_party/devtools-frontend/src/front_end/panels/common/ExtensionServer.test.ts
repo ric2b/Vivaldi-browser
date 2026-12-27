@@ -16,6 +16,7 @@ import * as Extensions from '../../models/extensions/extensions.js';
 import type * as HAR from '../../models/har/har.js';
 import * as Logs from '../../models/logs/logs.js';
 import * as Workspace from '../../models/workspace/workspace.js';
+import {renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {createTarget, expectConsoleLogs} from '../../testing/EnvironmentHelpers.js';
 import {spyCall} from '../../testing/ExpectStubCall.js';
 import {
@@ -24,8 +25,10 @@ import {
   setupDevtoolsExtensionHooks,
 } from '../../testing/ExtensionHelpers.js';
 import type {MockDebuggerBackend} from '../../testing/MockScopeChain.js';
+import {createNetworkRequest} from '../../testing/NetworkRequestHelpers.js';
 import {addChildFrame, FRAME_URL, getMainFrame, mockResourceTree} from '../../testing/ResourceTreeHelpers.js';
 import {encodeSourceMap} from '../../testing/SourceMapEncoder.js';
+import * as ObjectUI from '../../ui/legacy/components/object_ui/object_ui.js';
 import * as Components from '../../ui/legacy/components/utils/utils.js';
 import * as UI from '../../ui/legacy/legacy.js';
 
@@ -92,6 +95,31 @@ describe('Extensions', () => {
     target.setInspectedURL(allowedUrl);
     assert.isTrue(addExtensionSpy.calledOnce, 'addExtension called once');
     assert.isTrue(addExtensionSpy.returned(true), 'addExtension returned true');
+  });
+
+  it('does not allow extensions on foreign extension URLs', async () => {
+    const addExtensionSpy = sinon.spy(PanelCommon.ExtensionServer.ExtensionServer.instance(), 'addExtension');
+    const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
+    for (const url of [urlString`chrome-extension://other-extension/page.html`,
+                       urlString`blob:chrome-extension://other-extension/uuid`,
+                       urlString`filesystem:chrome-extension://other-extension/temporary/page.html`,
+    ]) {
+      addExtensionSpy.resetHistory();
+      target.setInspectedURL(url);
+      assert.isTrue(addExtensionSpy.calledOnce, `addExtension called once for ${url}`);
+      assert.isUndefined(addExtensionSpy.firstCall.returnValue, `addExtension returned undefined for ${url}`);
+    }
+  });
+
+  it('does not allow extensions without file access on file and blob:file URLs', async () => {
+    const addExtensionSpy = sinon.spy(PanelCommon.ExtensionServer.ExtensionServer.instance(), 'addExtension');
+    const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
+    for (const url of [urlString`file:///path/to/file.html`, urlString`blob:file:///path/to/file.html`]) {
+      addExtensionSpy.resetHistory();
+      target.setInspectedURL(url);
+      assert.isTrue(addExtensionSpy.calledOnce, `addExtension called once for ${url}`);
+      assert.isUndefined(addExtensionSpy.firstCall.returnValue, `addExtension returned undefined for ${url}`);
+    }
   });
 
   it('only returns page resources for allowed targets', async () => {
@@ -643,12 +671,33 @@ describe('Runtime hosts policy', () => {
     });
   }
 
+  it('blocks API calls on nested blocked protocols', async () => {
+    assert.isUndefined(context.chrome.devtools);
+    const addExtensionStub = sinon.stub(PanelCommon.ExtensionServer.ExtensionServer.instance(), 'addExtension');
+    for (const protocol of ['devtools', 'chrome', 'chrome-untrusted', 'chrome-error', 'chrome-search']) {
+      const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
+      target.setInspectedURL(urlString`${`blob:${protocol}://foo/uuid`}`);
+      sinon.assert.notCalled(addExtensionStub);
+      assert.isUndefined(context.chrome.devtools);
+    }
+  });
+
   it('blocks API calls on blocked hosts', async () => {
     assert.isUndefined(context.chrome.devtools);
     const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
     const addExtensionStub = sinon.spy(PanelCommon.ExtensionServer.ExtensionServer.instance(), 'addExtension');
 
     target.setInspectedURL(blockedUrl);
+    assert.isTrue(addExtensionStub.alwaysReturned(undefined));
+    assert.isUndefined(context.chrome.devtools);
+  });
+
+  it('blocks API calls on nested blocked hosts', async () => {
+    assert.isUndefined(context.chrome.devtools);
+    const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
+    const addExtensionStub = sinon.spy(PanelCommon.ExtensionServer.ExtensionServer.instance(), 'addExtension');
+
+    target.setInspectedURL(urlString`blob:${blockedUrl}/uuid`);
     assert.isTrue(addExtensionStub.alwaysReturned(undefined));
     assert.isUndefined(context.chrome.devtools);
   });
@@ -923,7 +972,7 @@ describe('Runtime hosts policy', () => {
 
     sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
         .returns(sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding,
-                                          {scriptsForUISourceCode: []}));
+                                          {scriptsForUISourceCode: [], sourceMapURLsForUISourceCode: []}));
     const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
         Workspace.Workspace.WorkspaceImpl.instance(), target.id(), Workspace.Workspace.projectTypes.Network, '',
         false /* isServiceProject */);
@@ -962,7 +1011,7 @@ describe('Runtime hosts policy', () => {
 
     sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
         .returns(sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding,
-                                          {scriptsForUISourceCode: []}));
+                                          {scriptsForUISourceCode: [], sourceMapURLsForUISourceCode: []}));
 
     const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
         Workspace.Workspace.WorkspaceImpl.instance(), blockedTarget.id(), Workspace.Workspace.projectTypes.Network, '',
@@ -990,6 +1039,7 @@ describe('Runtime hosts policy', () => {
     const script = sinon.createStubInstance(SDK.Script.Script, {target, contentURL: blockedUrl});
     script.hasSourceURL = true;
     const workspaceBinding = sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding);
+    workspaceBinding.sourceMapURLsForUISourceCode.returns([]);
     workspaceBinding.scriptsForUISourceCode.callsFake(uiSourceCode => {
       if (uiSourceCode.contentURL() === blockedUrl) {
         return [script];
@@ -1009,6 +1059,78 @@ describe('Runtime hosts policy', () => {
     assert.deepEqual(resources.map(r => r.url), [blockedUrl, allowedUrl]);
   });
 
+  it('blocks scripts with sourceURL comments if the embedderName is a blocked URL', async () => {
+    const target = getBackend(context).createTarget({id: 'target' as Protocol.Target.TargetID});
+    target.setInspectedURL(allowedUrl);
+
+    const script = sinon.createStubInstance(SDK.Script.Script, {target, contentURL: allowedUrl});
+    script.hasSourceURL = true;
+    script.embedderName.returns(blockedUrl);
+    const workspaceBinding = sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding);
+    workspaceBinding.sourceMapURLsForUISourceCode.returns([]);
+    workspaceBinding.scriptsForUISourceCode.callsFake(uiSourceCode => {
+      if (uiSourceCode.contentURL() === allowedUrl) {
+        return [script];
+      }
+      return [];
+    });
+    sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance').returns(workspaceBinding);
+    const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
+        Workspace.Workspace.WorkspaceImpl.instance(), target.id(), Workspace.Workspace.projectTypes.Network, '',
+        false /* isServiceProject */);
+    await createUISourceCode(project, allowedUrl, Common.ResourceType.resourceTypes.Script);
+
+    assert.exists(context.chrome.devtools);
+    const resources =
+        await new Promise<Chrome.DevTools.Resource[]>(r => context.chrome.devtools?.inspectedWindow.getResources(r));
+    assert.deepEqual(resources.map(r => r.url), []);
+  });
+
+  it('blocks CSS sources originating from a blocked source map URL', async () => {
+    const target = getBackend(context).createTarget({id: 'target' as Protocol.Target.TargetID});
+    target.setInspectedURL(allowedUrl);
+
+    sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
+        .returns(sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding,
+                                          {scriptsForUISourceCode: [], sourceMapURLsForUISourceCode: []}));
+    const cssWorkspaceBinding = Bindings.CSSWorkspaceBinding.CSSWorkspaceBinding.instance();
+    (cssWorkspaceBinding.sourceMapURLsForUISourceCode as sinon.SinonStub).returns([blockedUrl]);
+    const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
+        Workspace.Workspace.WorkspaceImpl.instance(), target.id(), Workspace.Workspace.projectTypes.Network, '',
+        false /* isServiceProject */);
+    await createUISourceCode(project, allowedUrl, Common.ResourceType.resourceTypes.SourceMapStyleSheet);
+
+    const resources = await context.chrome.devtools!.inspectedWindow.getResources();
+    assert.deepEqual(resources.map(resource => resource.url), []);
+  });
+
+  it('allows scripts with sourceURL comments if the embedderName is not a URL', async () => {
+    const target = getBackend(context).createTarget({id: 'target' as Protocol.Target.TargetID});
+    target.setInspectedURL(allowedUrl);
+
+    const script = sinon.createStubInstance(SDK.Script.Script, {target, contentURL: allowedUrl});
+    script.hasSourceURL = true;
+    script.embedderName.returns(urlString`eval`);
+    const workspaceBinding = sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding);
+    workspaceBinding.sourceMapURLsForUISourceCode.returns([]);
+    workspaceBinding.scriptsForUISourceCode.callsFake(uiSourceCode => {
+      if (uiSourceCode.contentURL() === allowedUrl) {
+        return [script];
+      }
+      return [];
+    });
+    sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance').returns(workspaceBinding);
+    const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
+        Workspace.Workspace.WorkspaceImpl.instance(), target.id(), Workspace.Workspace.projectTypes.Network, '',
+        false /* isServiceProject */);
+    await createUISourceCode(project, allowedUrl, Common.ResourceType.resourceTypes.Script);
+
+    assert.exists(context.chrome.devtools);
+    const resources =
+        await new Promise<Chrome.DevTools.Resource[]>(r => context.chrome.devtools?.inspectedWindow.getResources(r));
+    assert.deepEqual(resources.map(r => r.url), [allowedUrl]);
+  });
+
   const requestToManager = new Map<SDK.NetworkRequest.NetworkRequest, SDK.NetworkManager.NetworkManager>();
 
   function createRequest(
@@ -1024,14 +1146,18 @@ describe('Runtime hosts policy', () => {
       sinon.stub(SDK.NetworkManager.NetworkManager, 'forRequest')
           .callsFake(request => requestToManager.get(request) || null);
     }
-    const request = SDK.NetworkRequest.NetworkRequest.create(requestId, url, url, frameId, null, initiator, undefined);
-    request.responseHeaders = responseHeaders;
+    const request = createNetworkRequest({
+      requestId,
+      url,
+      documentURL: url,
+      frameId,
+      initiator,
+      responseHeaders,
+      finished: true,
+      contentData: () => Promise.resolve(new TextUtils.ContentData.ContentData('content', false, request.mimeType)),
+    });
     requestToManager.set(request, networkManager);
-    const dataProvider = () =>
-        Promise.resolve(new TextUtils.ContentData.ContentData('content', false, request.mimeType));
-    request.setContentDataProvider(dataProvider);
     networkManager.dispatchEventToListeners(SDK.NetworkManager.Events.RequestStarted, {request, originalRequest: null});
-    request.finished = true;
     networkManager.dispatchEventToListeners(SDK.NetworkManager.Events.RequestFinished, request);
   }
 
@@ -1086,7 +1212,7 @@ describe('Runtime hosts policy', () => {
     assert.notExists(requests.find(e => e.request.url === blockedUrl));
   });
 
-  it('omits getHAR entries whose redirectURL references a blocked host', async () => {
+  it('redacts blocked redirect URLs without omitting getHAR entries', async () => {
     Logs.NetworkLog.NetworkLog.instance();
     const frameId = 'frame-id' as Protocol.Page.FrameId;
     const target = createTarget({id: 'target' as Protocol.Target.TargetID});
@@ -1096,18 +1222,22 @@ describe('Runtime hosts policy', () => {
     assert.exists(networkManager);
 
     const blockedRedirectUrl = urlString`${`${blockedUrl}/secret?token=abc`}`;
-    // Entry with a redirect to a blocked URL — should be omitted.
+    const allowedRedirectUrl = urlString`${`${allowedUrl}?redirect-target`}`;
     createRequest(networkManager, frameId, 'redirect-to-blocked' as Protocol.Network.RequestId, allowedUrl,
                   [{name: 'Location', value: `${blockedRedirectUrl}`}]);
-    // Entry with no blocked references — should be kept.
-    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl);
+    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl,
+                  [{name: 'Location', value: `${allowedRedirectUrl}`}]);
 
     const result = await context.chrome.devtools!.network.getHAR() as HAR.Log.LogDTO;
-    assert.lengthOf(result.entries, 1);
-    assert.notExists(result.entries.find(e => e.response.headers.some(h => h.name === 'Location')));
+    // Expect both requests to be present, with the first sanitized and the second intact.
+    assert.lengthOf(result.entries, 2);
+    assert.strictEqual(result.entries[0].response.redirectURL, '');
+    assert.notExists(result.entries[0].response.headers.find(h => h.name === 'Location'));
+    assert.strictEqual(result.entries[1].response.redirectURL, allowedRedirectUrl);
+    assert.strictEqual(result.entries[1].response.headers.find(h => h.name === 'Location')?.value, allowedRedirectUrl);
   });
 
-  it('omits getHAR entries whose initiator references a blocked host', async () => {
+  it('redacts blocked initiators without omitting getHAR entries', async () => {
     Logs.NetworkLog.NetworkLog.instance();
     const frameId = 'frame-id' as Protocol.Page.FrameId;
     const target = createTarget({id: 'target' as Protocol.Target.TargetID});
@@ -1117,7 +1247,6 @@ describe('Runtime hosts policy', () => {
     assert.exists(networkManager);
 
     const blockedScriptUrl = urlString`${`${blockedUrl}/app.js`}`;
-    // Entry whose initiator URL is blocked — should be omitted.
     createRequest(networkManager, frameId, 'blocked-initiator' as Protocol.Network.RequestId, allowedUrl, [], {
       type: Protocol.Network.InitiatorType.Script,
       url: blockedScriptUrl,
@@ -1131,15 +1260,30 @@ describe('Runtime hosts policy', () => {
         }],
       },
     });
-    // Entry with no blocked references — should be kept.
-    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl);
+    const allowedInitiator: Protocol.Network.Initiator = {
+      type: Protocol.Network.InitiatorType.Script,
+      url: allowedUrl,
+      stack: {
+        callFrames: [{
+          functionName: 'allowedFn',
+          scriptId: '2' as Protocol.Runtime.ScriptId,
+          url: allowedUrl,
+          lineNumber: 2,
+          columnNumber: 0,
+        }],
+      },
+    };
+    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl, [],
+                  allowedInitiator);
 
     const result = await context.chrome.devtools!.network.getHAR() as HAR.Log.LogDTO;
-    assert.lengthOf(result.entries, 1);
+    // Expect both requests to be present, with the first sanitized and the second intact.
+    assert.lengthOf(result.entries, 2);
     assert.isNull(result.entries[0]._initiator);
+    assert.deepEqual(result.entries[1]._initiator, allowedInitiator);
   });
 
-  it('omits getHAR entries with Location, Content-Location, Refresh, or Link headers referencing blocked hosts',
+  it('redacts Content-Location, Refresh, or Link headers referencing blocked hosts',
      async () => {
        Logs.NetworkLog.NetworkLog.instance();
        const frameId = 'frame-id' as Protocol.Page.FrameId;
@@ -1150,24 +1294,27 @@ describe('Runtime hosts policy', () => {
        assert.exists(networkManager);
 
        const blockedRedirectUrl = urlString`${`${blockedUrl}/target-page`}`;
-       // Each of these should cause the entry to be omitted.
        createRequest(networkManager, frameId, 'content-loc' as Protocol.Network.RequestId, allowedUrl,
                      [{name: 'Content-Location', value: `${blockedRedirectUrl}`}]);
        createRequest(networkManager, frameId, 'refresh' as Protocol.Network.RequestId, allowedUrl,
                      [{name: 'Refresh', value: `5; url=${blockedRedirectUrl}`}]);
        createRequest(networkManager, frameId, 'link' as Protocol.Network.RequestId, allowedUrl,
                      [{name: 'Link', value: `<${blockedRedirectUrl}>; rel=preload`}]);
-       // This entry references only allowed URLs — should be kept.
-       createRequest(networkManager, frameId, 'clean' as Protocol.Network.RequestId, allowedUrl,
-                     [{name: 'Link', value: `<${allowedUrl}>; rel=stylesheet`}]);
+       const allowedHeaders = [
+         {name: 'Content-Location', value: `${allowedUrl}?content-location`},
+         {name: 'Refresh', value: `5; url=${allowedUrl}?refresh`},
+         {name: 'Link', value: `<${allowedUrl}?link>; rel=stylesheet`},
+       ];
+       createRequest(networkManager, frameId, 'clean' as Protocol.Network.RequestId, allowedUrl, allowedHeaders);
 
        const result = await context.chrome.devtools!.network.getHAR() as HAR.Log.LogDTO;
-       assert.lengthOf(result.entries, 1);
-       assert.strictEqual(result.entries[0].response.headers.find(h => h.name === 'Link')?.value,
-                          `<${allowedUrl}>; rel=stylesheet`);
+       // Expect all 4 requests to be present, with the first three sanitized and the last intact.
+       assert.lengthOf(result.entries, 4);
+       assert.isFalse(result.entries.some(entry => entry.response.headers.some(h => h.value.includes(blockedUrl))));
+       assert.deepEqual(result.entries[3].response.headers, allowedHeaders);
      });
 
-  it('omits onRequestFinished entries that reference blocked hosts in redirectURL or initiator', async () => {
+  it('redacts blocked redirect URLs and initiators from onRequestFinished entries', async () => {
     const frameId = 'frame-id' as Protocol.Page.FrameId;
     const target = createTarget({id: 'target' as Protocol.Target.TargetID});
     target.setInspectedURL(allowedUrl);
@@ -1183,10 +1330,8 @@ describe('Runtime hosts policy', () => {
 
     const blockedRedirectUrl = urlString`${`${blockedUrl}/redirect-target?code=xyz`}`;
     const blockedScriptUrl = urlString`${`${blockedUrl}/subframe.js`}`;
-    // Entry redirecting to blocked URL — should be omitted.
     createRequest(networkManager, frameId, 'redirect-blocked' as Protocol.Network.RequestId, allowedUrl,
                   [{name: 'Location', value: `${blockedRedirectUrl}`}]);
-    // Entry with blocked initiator — should be omitted.
     createRequest(networkManager, frameId, 'initiator-blocked' as Protocol.Network.RequestId, allowedUrl, [], {
       type: Protocol.Network.InitiatorType.Script,
       url: blockedScriptUrl,
@@ -1200,16 +1345,69 @@ describe('Runtime hosts policy', () => {
         }],
       },
     });
-    // Clean entry — should be delivered.
-    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl);
+    const allowedRedirectUrl = urlString`${`${allowedUrl}?redirect-target`}`;
+    const allowedInitiator: Protocol.Network.Initiator = {
+      type: Protocol.Network.InitiatorType.Script,
+      url: allowedUrl,
+      stack: {
+        callFrames: [{
+          functionName: 'allowedFn',
+          scriptId: '2' as Protocol.Runtime.ScriptId,
+          url: allowedUrl,
+          lineNumber: 20,
+          columnNumber: 2,
+        }],
+      },
+    };
+    createRequest(networkManager, frameId, 'clean-entry' as Protocol.Network.RequestId, allowedUrl,
+                  [{name: 'Location', value: `${allowedRedirectUrl}`}], allowedInitiator);
 
     await waitForFunction(() => requests.length >= 1);
     // Give a tick for any additional events to arrive.
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    assert.lengthOf(requests, 1);
+    // Expect all 3 requests to be present, with the first two sanitized and the last intact.
+    assert.lengthOf(requests, 3);
     assert.strictEqual(requests[0].request.url, allowedUrl);
     assert.strictEqual(requests[0].response.redirectURL, '');
+    assert.notExists(requests[0].response.headers.find(h => h.name === 'Location'));
+    assert.isNull(requests[1]._initiator);
+    assert.strictEqual(requests[2].response.redirectURL, allowedRedirectUrl);
+    assert.strictEqual(requests[2].response.headers.find(h => h.name === 'Location')?.value, allowedRedirectUrl);
+    assert.deepEqual(requests[2]._initiator, allowedInitiator);
+  });
+
+  it('delivers onRequestFinished when another extension appears in the initiator stack', async () => {
+    const frameId = 'frame-id' as Protocol.Page.FrameId;
+    const target = createTarget({id: 'target' as Protocol.Target.TargetID});
+    target.setInspectedURL(allowedUrl);
+
+    const requests: HAR.Log.EntryDTO[] = [];
+    context.chrome.devtools?.network.onRequestFinished.addListener(r =>
+                                                                       requests.push(r as unknown as HAR.Log.EntryDTO));
+    await waitForFunction(() => PanelCommon.ExtensionServer.ExtensionServer.instance().hasSubscribers(
+                              Extensions.ExtensionAPI.PrivateAPI.Events.NetworkRequestFinished));
+
+    const networkManager = target.model(SDK.NetworkManager.NetworkManager);
+    assert.exists(networkManager);
+    const requestlyScriptUrl = urlString`chrome-extension://requestly-extension/interceptor.js`;
+    createRequest(networkManager, frameId, 'requestly-initiator' as Protocol.Network.RequestId, allowedUrl, [], {
+      type: Protocol.Network.InitiatorType.Script,
+      url: allowedUrl,
+      stack: {
+        callFrames: [{
+          functionName: 'patchedFetch',
+          scriptId: '1' as Protocol.Runtime.ScriptId,
+          url: requestlyScriptUrl,
+          lineNumber: 10,
+          columnNumber: 1,
+        }],
+      },
+    });
+
+    await waitForFunction(() => requests.length === 1);
+    assert.strictEqual(requests[0].request.url, allowedUrl);
+    assert.isNull(requests[0]._initiator);
   });
 
   it('does not include requests from blocked targets in onRequestFinished event listener even if request URL is allowed',
@@ -1254,7 +1452,7 @@ describe('Runtime hosts policy', () => {
 
     sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
         .returns(sinon.createStubInstance(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding,
-                                          {scriptsForUISourceCode: []}));
+                                          {scriptsForUISourceCode: [], sourceMapURLsForUISourceCode: []}));
     const project = new Bindings.ContentProviderBasedProject.ContentProviderBasedProject(
         Workspace.Workspace.WorkspaceImpl.instance(), target.id(), Workspace.Workspace.projectTypes.Network, '',
         false /* isServiceProject */);
@@ -1300,6 +1498,32 @@ describe('Runtime hosts policy', () => {
 
     sinon.assert.notCalled(setHeadersSpy);
   });
+
+  it('rejects recorder extension plugin and view registration when runtime_blocked_hosts is set', async () => {
+    const target = getBackend(context).createTarget({type: SDK.Target.Type.FRAME});
+    target.setInspectedURL(allowedUrl);
+    assert.exists(context.chrome.devtools);
+
+    class RecorderPlugin {
+      async stringify(recording: object) {
+        return JSON.stringify(recording);
+      }
+      async stringifyStep(step: object) {
+        return JSON.stringify(step);
+      }
+      replay(_recording: object) {
+        return;
+      }
+    }
+    const extensionPlugin = new RecorderPlugin();
+    await context.chrome.devtools.recorder.registerRecorderExtensionPlugin(extensionPlugin, 'Test', 'text/javascript');
+
+    const manager = Extensions.RecorderPluginManager.RecorderPluginManager.instance();
+    assert.lengthOf(manager.plugins(), 0);
+
+    await context.chrome.devtools.recorder.createView('Test View', 'test.html');
+    assert.isUndefined(manager.views().find(v => v.title === 'Test View'));
+  });
 });
 
 describe('addRequestHeaders security', () => {
@@ -1318,9 +1542,10 @@ describe('addRequestHeaders security', () => {
     const multitargetManager = SDK.NetworkManager.MultitargetNetworkManager.instance();
 
     // Set headers while on a permitted page.
+    const headersCall = spyCall(multitargetManager, 'setExtraHTTPHeaders');
     const networkApi = context.chrome.devtools?.network as Extensions.ExtensionAPI.PrivateAPI.Network;
     networkApi.addRequestHeaders(injectedHeaders);
-    await context.chrome.devtools?.network.getHAR(() => {});
+    await headersCall;
 
     // Navigate to a URL where the extension should NOT have access.
     target.setInspectedURL(navigateToUrl);
@@ -1355,15 +1580,20 @@ describe('addRequestHeaders security', () => {
   });
 
   it('extension-injected headers must not leak to forbidden-origin targets after navigation', async () => {
-    // Simulate getOriginsForbiddenForExtensions returning a forbidden origin.
-    window.DevToolsAPI = {
-      getOriginsForbiddenForExtensions: () => ['https://addons.example.com'],
-    };
+    const oldDevToolsAPI = window.DevToolsAPI;
+    try {
+      // Simulate getOriginsForbiddenForExtensions returning a forbidden origin.
+      window.DevToolsAPI = {
+        getOriginsForbiddenForExtensions: () => ['https://addons.example.com'],
+      };
 
-    await assertHeadersNotAppliedAfterNavigation(
-        urlString`https://addons.example.com/extensions`,
-        {Authorization: 'Bearer attacker'},
-    );
+      await assertHeadersNotAppliedAfterNavigation(
+          urlString`https://addons.example.com/extensions`,
+          {Authorization: 'Bearer attacker'},
+      );
+    } finally {
+      window.DevToolsAPI = oldDevToolsAPI;
+    }
   });
 
   it('extension-injected headers must not leak to file:// targets without file access', async () => {
@@ -1452,6 +1682,7 @@ describe('ExtensionServer', () => {
       'chrome-untrusted://extensions',
       'chrome-error://crash',
       'chrome-search://foo/bar',
+      'isolated-app://bundle-id/index.html',
     ];
     for (const url of blockedUrls as Platform.DevToolsPath.UrlString[]) {
       assert.isFalse(PanelCommon.ExtensionServer.ExtensionServer.canInspectURL(url), url);
@@ -1574,6 +1805,47 @@ class StubLanguageExtension implements Chrome.DevTools.LanguageExtensionPlugin {
   }
 }
 
+async function createScriptResource(
+    context: ExtensionContext,
+    options?: {
+      scriptUrl?: Platform.DevToolsPath.UrlString,
+      scriptContent?: string,
+      inspectedUrl?: Platform.DevToolsPath.UrlString,
+    },
+    ): Promise<{
+  target: SDK.Target.Target,
+  currentScript: SDK.Script.Script,
+  scriptResource: Chrome.DevTools.Resource,
+}> {
+  const scriptUrl = options?.scriptUrl ?? urlString`http://example.com/script.js`;
+  const scriptContent =
+      options?.scriptContent ?? 'function f(x) { console.log(x); } function ignore(y){ console.log(y); }';
+
+  const backend = getBackend(context);
+  mockResourceTree(backend.cdpConnection);
+  const target = backend.createTarget({type: SDK.Target.Type.FRAME});
+  if (options?.inspectedUrl) {
+    target.setInspectedURL(options.inspectedUrl);
+  }
+  const debuggerWorkspaceBinding = backend.universe.debuggerWorkspaceBinding;
+  sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance').returns(debuggerWorkspaceBinding);
+
+  const scriptInfo = {url: scriptUrl, content: scriptContent};
+  const uiSourceCodePromise = debuggerWorkspaceBinding.waitForUISourceCodeAdded(scriptInfo.url, target);
+  const currentScript = await backend.addScript(target, scriptInfo, null);
+  await uiSourceCodePromise;
+
+  const resources = await new Promise<Chrome.DevTools.Resource[]>(r => {
+    context.chrome.devtools?.inspectedWindow.getResources(r);
+  });
+  const scriptResource = resources.find(item => item.url === scriptInfo.url.toString());
+  if (!scriptResource) {
+    throw new Error(`Expected script resource to be registered for ${scriptInfo.url}`);
+  }
+
+  return {target, currentScript, scriptResource};
+}
+
 describe('Language Extension API', () => {
   const context = setupDevtoolsExtensionHooks();
   it('reports loaded resources', async () => {
@@ -1601,7 +1873,44 @@ describe('Language Extension API', () => {
     };
     assert.deepEqual(resource, expectedResource);
   });
+
 });
+
+for (const allowFileAccess of [false, true]) {
+  describe(`Source map resources with {allowFileAccess: ${allowFileAccess}}`, () => {
+    const context = setupDevtoolsExtensionHooks({allowFileAccess});
+
+    it(`${allowFileAccess ? 'exposes' : 'hides'} sources originating from a file:// source map`, async () => {
+      const backend = getBackend(context);
+      mockResourceTree(backend.cdpConnection);
+      const target = backend.createTarget({type: SDK.Target.Type.FRAME});
+      target.setInspectedURL(urlString`http://example.com`);
+      sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
+          .returns(backend.universe.debuggerWorkspaceBinding);
+
+      const sourceURL = urlString`http://example.com/source.ts`;
+      await backend.addScript(target, {url: urlString`http://example.com/eval.js`, content: '42;'}, {
+        url: 'file:///tmp/secret.map',
+        content: {
+          version: 3,
+          sources: [sourceURL],
+          sourcesContent: ['secret content'],
+          mappings: 'AAAA',
+        },
+      });
+
+      const resources = await context.chrome.devtools?.inspectedWindow.getResources();
+      const sourceResource = resources?.find(resource => resource.url === sourceURL);
+
+      if (allowFileAccess) {
+        assert.exists(sourceResource);
+        assert.deepEqual(await sourceResource.getContent(), {content: 'secret content', encoding: ''});
+      } else {
+        assert.notExists(sourceResource);
+      }
+    });
+  });
+}
 
 for (const allowFileAccess of [true, false]) {
   describe(
@@ -1636,8 +1945,8 @@ for (const allowFileAccess of [true, false]) {
           const debuggerModel = target.model(SDK.DebuggerModel.DebuggerModel);
           assert.isOk(debuggerModel);
           debuggerModel.parsedScriptSource('0' as Protocol.Runtime.ScriptId, urlString`file:///source/url`, 0, 0, 100,
-                                           100, 0, '', {}, false, 'file:///source/url.map', false, false, 200, true,
-                                           null, null, Protocol.Debugger.ScriptLanguage.JavaScript, [{
+                                           100, 0, '', {}, 'file:///source/url.map', false, false, 200, true, null,
+                                           null, Protocol.Debugger.ScriptLanguage.JavaScript, [{
                                              type: Protocol.Debugger.DebugSymbolsType.SourceMap,
                                              externalURL: 'file:///source/url.map',
                                            }],
@@ -1652,29 +1961,13 @@ for (const allowFileAccess of [true, false]) {
       });
 }
 
-describe('validate attachSourceMapURL ', () => {
+describe('attachSourceMapURL', () => {
   const context = setupDevtoolsExtensionHooks();
-  let backend: MockDebuggerBackend;
-  let target: SDK.Target.Target;
-  let debuggerWorkspaceBinding: Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding;
-
-  beforeEach(() => {
-    backend = getBackend(context);
-    mockResourceTree(backend.cdpConnection);
-
-    target = backend.createTarget({type: SDK.Target.Type.FRAME});
-    debuggerWorkspaceBinding = backend.universe.debuggerWorkspaceBinding;
-    sinon.stub(Bindings.DebuggerWorkspaceBinding.DebuggerWorkspaceBinding, 'instance')
-        .returns(debuggerWorkspaceBinding);
-  });
-
   it('correctly attaches a source map to a registered script', async () => {
     const sourceRoot = 'http://example.com';
     const scriptName = 'script.ts';
-    const scriptInfo = {
-      url: urlString`${sourceRoot}/script.js`,
-      content: 'function f(x) { console.log(x); } function ignore(y){ console.log(y); }',
-    };
+    const scriptUrl = urlString`${sourceRoot}/script.js`;
+    const scriptContent = 'function f(x) { console.log(x); } function ignore(y){ console.log(y); }';
     const sourceMap = encodeSourceMap(
         [
           `0:9 => ${scriptName}:0:1`,
@@ -1687,38 +1980,20 @@ describe('validate attachSourceMapURL ', () => {
     const sourceMapString = {
       version: 3,
       names: ['f', 'console', 'log', 'ignore'],
-      sources: [scriptInfo.url],
+      sources: [scriptUrl],
       mappings: sourceMap.mappings,
-      file: `${scriptInfo.url}.map`,
+      file: `${scriptUrl}.map`,
     };
 
-    // Before any script is registered, there shouldn't be any uiSourceCodes.
-    assert.isNull(Workspace.Workspace.WorkspaceImpl.instance().uiSourceCodeForURL(scriptInfo.url));
-
-    // Create promise to await the uiSourceCode given the url and its target.
-    const uiSourceCodePromise = debuggerWorkspaceBinding.waitForUISourceCodeAdded(scriptInfo.url, target);
-
-    // Register the script.
-    const currentScript = await backend.addScript(target, scriptInfo, null);
-
-    // Await the promise for sourceCode to be added.
-    await uiSourceCodePromise;
-
-    assert.exists(context.chrome.devtools);
-
-    const resources = await context.chrome.devtools!.inspectedWindow.getResources();
-
-    // Validate that resource is registered.
-    assert.isTrue(resources && resources.length > 0);
+    const {currentScript, scriptResource} = await createScriptResource(context, {scriptUrl, scriptContent});
 
     // Script should not have a source map url attached yet.
     assert.notExists(currentScript.sourceMapURL);
 
     // Call attachSourceMapURL with encoded source map as a dataURL
-    const scriptResource = resources.find(item => item.url === scriptInfo.url.toString());
     const encodedSourceMap = `data:text/plain;base64,${btoa(JSON.stringify(sourceMapString))}`;
 
-    await scriptResource?.attachSourceMapURL(encodedSourceMap);
+    await scriptResource.attachSourceMapURL(encodedSourceMap);
 
     // Validate that the script has the sourcemap dataURL attached.
     assert.deepEqual(currentScript.sourceMapURL, encodedSourceMap);
@@ -1777,15 +2052,6 @@ describe('Extension Panels', () => {
         // Return the expression itself as the object's value so we can verify it was passed correctly.
         object: SDK.RemoteObject.RemoteObject.fromLocalObject(options.expression),
       };
-    });
-    sinon.stub(UI.UIUtils.Renderer, 'render').callsFake(async (object: Object) => {
-      const element = document.createElement('div');
-      if (object instanceof SDK.RemoteObject.RemoteObject) {
-        element.textContent = String(object.value);
-      } else {
-        element.textContent = 'mock-rendered';
-      }
-      return {element, forceSelect: () => {}};
     });
   });
 
@@ -1981,7 +2247,12 @@ describe('Extension Panels', () => {
       await run();
       const sidebar = getSidebar();
       // Verify that the JSON string object is rendered correctly.
-      assert.strictEqual(sidebar.element.textContent, expectedObject);
+      const sectionElement = sidebar.element.firstElementChild?.firstElementChild;
+      assert.exists(sectionElement);
+      const section = UI.Widget.Widget.get(sectionElement);
+      assert.instanceOf(section, ObjectUI.ObjectPropertiesSection.ObjectPropertiesSectionWidget);
+      assert.exists(section.objectTree?.object);
+      assert.strictEqual(section.objectTree.object.value, expectedObject);
     }
   });
 
@@ -2029,7 +2300,12 @@ describe('Extension Panels', () => {
       await run();
       const sidebar = getSidebar();
       // The expression evaluates to the expression itself because of the stub on executionContext.evaluate.
-      assert.strictEqual(sidebar.element.textContent, expectedObject);
+      const sectionElement = sidebar.element.firstElementChild?.firstElementChild;
+      assert.exists(sectionElement);
+      const section = UI.Widget.Widget.get(sectionElement);
+      assert.instanceOf(section, ObjectUI.ObjectPropertiesSection.ObjectPropertiesSectionWidget);
+      assert.exists(section.objectTree?.object);
+      assert.strictEqual(section.objectTree.object.value, expectedObject);
     }
   });
 
@@ -2097,5 +2373,487 @@ describe('Extension Panels', () => {
                                                      resolve();
                                                    });
     });
+  });
+
+  describe('forwardKeyboardEvent', () => {
+    interface ForwardedKeyboardEvent extends KeyboardEvent {
+      // eslint-disable-next-line @typescript-eslint/naming-convention
+      __keyCode?: number;
+    }
+
+    interface WindowWithOptionalChrome {
+      chrome?: Partial<Chrome.DevTools.Chrome>;
+    }
+
+    interface TestExtensionServerClient {
+      sendRequest: sinon.SinonStub;
+    }
+
+    it('dispatches allowed global shortcut keys', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      const shortcutKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey('P', UI.KeyboardShortcut.Modifiers.Ctrl.value);
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'globalShortcutKeys').returns([shortcutKey]);
+
+      const dispatchedEvents: KeyboardEvent[] = [];
+      const listener = (event: Event) => dispatchedEvents.push(event as KeyboardEvent);
+      document.addEventListener('keydown', listener);
+
+      try {
+        const result = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [{
+            eventType: 'keydown',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            key: 'p',
+            code: 'KeyP',
+            keyCode: 80,
+            location: 0,
+          }],
+        });
+
+        assert.isUndefined(result);
+        assert.lengthOf(dispatchedEvents, 1);
+        const [event] = dispatchedEvents;
+        assert.strictEqual(event.type, 'keydown');
+        assert.isTrue(event.ctrlKey);
+        assert.isFalse(event.altKey);
+        assert.strictEqual(event.key, 'p');
+        assert.strictEqual(event.code, 'KeyP');
+        assert.strictEqual((event as ForwardedKeyboardEvent).__keyCode, 80);
+      } finally {
+        document.removeEventListener('keydown', listener);
+      }
+    });
+
+    it('handles synthetic Escape key code', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      const escapeKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey(27, UI.KeyboardShortcut.Modifiers.None.value);
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'globalShortcutKeys').returns([escapeKey]);
+
+      const dispatchedEvents: KeyboardEvent[] = [];
+      const listener = (event: Event) => dispatchedEvents.push(event as KeyboardEvent);
+      document.addEventListener('keydown', listener);
+
+      try {
+        const result = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [{
+            eventType: 'keydown',
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            key: Platform.KeyboardUtilities.ESCAPE_KEY,
+            code: 'Escape',
+            keyCode: 0,
+            location: 0,
+          }],
+        });
+
+        assert.isUndefined(result);
+        assert.lengthOf(dispatchedEvents, 1);
+        const [event] = dispatchedEvents;
+        assert.strictEqual((event as ForwardedKeyboardEvent).__keyCode, 27);
+      } finally {
+        document.removeEventListener('keydown', listener);
+      }
+    });
+
+    it('rejects keys that are not allowed global shortcuts', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'globalShortcutKeys').returns([]);
+
+      const dispatchedEvents: KeyboardEvent[] = [];
+      const listener = (event: Event) => dispatchedEvents.push(event as KeyboardEvent);
+      document.addEventListener('keydown', listener);
+
+      try {
+        const result = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [{
+            eventType: 'keydown',
+            ctrlKey: false,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            key: 'a',
+            code: 'KeyA',
+            keyCode: 65,
+            location: 0,
+          }],
+        });
+
+        assertIsStatus(result);
+        assert.strictEqual(result.code, 'E_BADARG');
+        assert.lengthOf(dispatchedEvents, 0);
+      } finally {
+        document.removeEventListener('keydown', listener);
+      }
+    });
+
+    it('rejects malformed entries without dispatching events', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      const shortcutKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey('P', UI.KeyboardShortcut.Modifiers.Ctrl.value);
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'globalShortcutKeys').returns([shortcutKey]);
+
+      const dispatchedEvents: KeyboardEvent[] = [];
+      const listener = (event: Event) => dispatchedEvents.push(event as KeyboardEvent);
+      document.addEventListener('keydown', listener);
+
+      try {
+        // Non-array entries
+        const result1 = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: 'not an array' as unknown as Extensions.ExtensionAPI.PrivateAPI.ForwardKeyboardEventRequestEntry[],
+        });
+        assertIsStatus(result1);
+        assert.strictEqual(result1.code, 'E_BADARG');
+
+        // Invalid eventType
+        const result2 = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [{
+            eventType: 'keyup',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            key: 'p',
+            code: 'KeyP',
+            keyCode: 80,
+            location: 0,
+          }],
+        });
+        assertIsStatus(result2);
+        assert.strictEqual(result2.code, 'E_BADARG');
+
+        // Invalid property type (keyCode as string)
+        const result3 = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [{
+            eventType: 'keydown',
+            ctrlKey: true,
+            altKey: false,
+            metaKey: false,
+            shiftKey: false,
+            key: 'p',
+            code: 'KeyP',
+            keyCode: '80' as unknown as number,
+            location: 0,
+          }],
+        });
+        assertIsStatus(result3);
+        assert.strictEqual(result3.code, 'E_BADARGTYPE');
+
+        // Array with one valid and one invalid entry should dispatch nothing
+        const result4 = server.onForwardKeyboardEventForTest({
+          command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+          entries: [
+            {
+              eventType: 'keydown',
+              ctrlKey: true,
+              altKey: false,
+              metaKey: false,
+              shiftKey: false,
+              key: 'p',
+              code: 'KeyP',
+              keyCode: 80,
+              location: 0,
+            },
+            {
+              eventType: 'keydown',
+              ctrlKey: false,
+              altKey: false,
+              metaKey: false,
+              shiftKey: false,
+              key: 'q',
+              code: 'KeyQ',
+              keyCode: 81,
+              location: 0,
+            },
+          ],
+        });
+        assertIsStatus(result4);
+        assert.strictEqual(result4.code, 'E_BADARG');
+        assert.lengthOf(dispatchedEvents, 0);
+      } finally {
+        document.removeEventListener('keydown', listener);
+      }
+    });
+
+    it('extension client reads event properties once and forwards allowed shortcuts', async () => {
+      let sendRequestStub: sinon.SinonStub|undefined;
+      const shortcutKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey('P', UI.KeyboardShortcut.Modifiers.Ctrl.value);
+
+      const fakeDocument = document.createElement('div');
+      const fakeWindow = {
+        postMessage: sinon.stub(),
+        addEventListener: sinon.stub(),
+        removeEventListener: sinon.stub(),
+        document: fakeDocument,
+      } as unknown as Window;
+
+      const windowWithChrome = window as unknown as WindowWithOptionalChrome;
+      const originalChrome = windowWithChrome.chrome;
+      delete windowWithChrome.chrome;
+
+      try {
+        self.injectedExtensionAPI(context.extensionDescriptor, 'main', 'dark',
+                                  [shortcutKey], (extensionServer: unknown) => {
+                                    const client = extensionServer as TestExtensionServerClient;
+                                    sendRequestStub = sinon.stub(client, 'sendRequest');
+                                  }, 1, fakeWindow);
+
+        assert.exists(sendRequestStub);
+
+        let keyReadCount = 0;
+        let ctrlKeyReadCount = 0;
+        let keyCodeReadCount = 0;
+
+        const keydownEvent = new KeyboardEvent('keydown', {
+          ctrlKey: true,
+          key: 'p',
+          code: 'KeyP',
+          keyCode: 80,
+        });
+
+        Object.defineProperty(keydownEvent, 'ctrlKey', {
+          get() {
+            ctrlKeyReadCount++;
+            return true;
+          },
+        });
+        Object.defineProperty(keydownEvent, 'key', {
+          get() {
+            keyReadCount++;
+            return 'p';
+          },
+        });
+        Object.defineProperty(keydownEvent, 'keyCode', {
+          get() {
+            keyCodeReadCount++;
+            return 80;
+          },
+        });
+
+        // Dispatch the event to trigger forwardKeyboardEvent
+        fakeDocument.dispatchEvent(keydownEvent);
+
+        // Verify properties were read exactly once
+        assert.strictEqual(ctrlKeyReadCount, 1);
+        assert.strictEqual(keyReadCount, 1);
+        assert.strictEqual(keyCodeReadCount, 1);
+
+        // Wait for forwardTimer debounce.
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        sinon.assert.calledWith(
+            sendRequestStub,
+            sinon.match({
+              command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+              entries: sinon.match.some(sinon.match({
+                eventType: 'keydown',
+                ctrlKey: true,
+                altKey: false,
+                metaKey: false,
+                shiftKey: false,
+                key: 'p',
+                code: 'KeyP',
+                keyCode: 80,
+                location: 0,
+              })),
+            }),
+        );
+      } finally {
+        windowWithChrome.chrome = originalChrome;
+      }
+    });
+
+    it('extension client ignores input keystrokes without modifier keys', async () => {
+      let sendRequestStub: sinon.SinonStub|undefined;
+      const shortcutKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey('P', UI.KeyboardShortcut.Modifiers.None.value);
+
+      const fakeDocument = document.createElement('div');
+      const input = document.createElement('input');
+      fakeDocument.appendChild(input);
+      Object.defineProperty(fakeDocument, 'activeElement', {
+        get() {
+          return input;
+        },
+      });
+
+      const fakeWindow = {
+        postMessage: sinon.stub(),
+        addEventListener: sinon.stub(),
+        removeEventListener: sinon.stub(),
+        document: fakeDocument,
+      } as unknown as Window;
+
+      const windowWithChrome = window as unknown as WindowWithOptionalChrome;
+      const originalChrome = windowWithChrome.chrome;
+      delete windowWithChrome.chrome;
+
+      try {
+        self.injectedExtensionAPI(context.extensionDescriptor, 'main', 'dark',
+                                  [shortcutKey], (extensionServer: unknown) => {
+                                    const client = extensionServer as TestExtensionServerClient;
+                                    sendRequestStub = sinon.stub(client, 'sendRequest');
+                                  }, 1, fakeWindow);
+
+        assert.exists(sendRequestStub);
+
+        const keydownEvent = new KeyboardEvent('keydown', {
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+          key: 'p',
+          code: 'KeyP',
+          keyCode: 80,
+          cancelable: true,
+        });
+        const preventDefaultSpy = sinon.spy(keydownEvent, 'preventDefault');
+
+        fakeDocument.dispatchEvent(keydownEvent);
+        sinon.assert.notCalled(preventDefaultSpy);
+
+        await new Promise(resolve => setTimeout(resolve, 10));
+        sinon.assert.notCalled(sendRequestStub);
+      } finally {
+        windowWithChrome.chrome = originalChrome;
+      }
+    });
+
+    it('rejects commands other than ForwardKeyboardEvent', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      const result = server.onForwardKeyboardEventForTest({
+        command: 'invalidCommand' as Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+        entries: [],
+      });
+      assertIsStatus(result);
+      assert.strictEqual(result.code, 'E_BADARG');
+    });
+
+    it('rejects invalid keyCode values and non-boolean modifiers', () => {
+      const server = PanelCommon.ExtensionServer.ExtensionServer.instance();
+      const shortcutKey = UI.KeyboardShortcut.KeyboardShortcut.makeKey('P', UI.KeyboardShortcut.Modifiers.Ctrl.value);
+      sinon.stub(UI.ShortcutRegistry.ShortcutRegistry.instance(), 'globalShortcutKeys').returns([shortcutKey]);
+
+      // Invalid keyCode (out of range)
+      const result1 = server.onForwardKeyboardEventForTest({
+        command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+        entries: [{
+          eventType: 'keydown',
+          ctrlKey: true,
+          altKey: false,
+          metaKey: false,
+          shiftKey: false,
+          key: 'p',
+          code: 'KeyP',
+          keyCode: 300,
+          location: 0,
+        }],
+      });
+      assertIsStatus(result1);
+      assert.strictEqual(result1.code, 'E_BADARG');
+
+      // Invalid modifier type (ctrlKey as string)
+      const result2 = server.onForwardKeyboardEventForTest({
+        command: Extensions.ExtensionAPI.PrivateAPI.Commands.ForwardKeyboardEvent,
+        entries: [{
+          eventType: 'keydown',
+          ctrlKey: 'true' as unknown as boolean,
+          altKey: false,
+          metaKey: false,
+          shiftKey: false,
+          key: 'p',
+          code: 'KeyP',
+          keyCode: 80,
+          location: 0,
+        }],
+      });
+      assertIsStatus(result2);
+      assert.strictEqual(result2.code, 'E_BADARGTYPE');
+    });
+  });
+});
+
+describe('Keyboard event forwarding', () => {
+  const H_KEY_CODE = 72;
+  const CTRL_MODIFIER = 2;
+  const CTRL_H = H_KEY_CODE | (CTRL_MODIFIER << 8);
+
+  const context = setupDevtoolsExtensionHooks({}, [H_KEY_CODE, CTRL_H]);
+
+  beforeEach(() => {
+    getBackend(context).createTarget().setInspectedURL(urlString`http://example.com`);
+    // The injected API, and with it the keydown listener under test, is only installed once the
+    // target has been navigated to a non-privileged URL.
+    assert.exists(context.chrome.devtools);
+  });
+
+  // `EditContext` is not part of the TypeScript DOM typings yet.
+  const EditContext = Reflect.get(globalThis, 'EditContext') as new () => unknown;
+
+  function attachEditContext(element: HTMLElement): void {
+    (element as unknown as {editContext: unknown}).editContext = new EditContext();
+  }
+
+  function focusNewElement(tagName: string, setUp: (element: HTMLElement) => void = () => {}): void {
+    const element = document.createElement(tagName);
+    renderElementIntoDOM(element);
+    setUp(element);
+    element.focus();
+    assert.strictEqual(document.activeElement, element, `<${tagName}> did not take focus`);
+  }
+
+  function forwardsH(ctrlKey = false): boolean {
+    const event =
+        new KeyboardEvent('keydown', {key: 'h', keyCode: H_KEY_CODE, ctrlKey, bubbles: true, cancelable: true});
+    document.activeElement?.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  it('does not forward plain hotkeys out of an element with an attached EditContext', () => {
+    // Regression test for crbug.com/559426943.
+    focusNewElement('div', element => {
+      element.tabIndex = 0;
+      attachEditContext(element);
+    });
+
+    assert.isFalse(forwardsH(), 'keystroke was swallowed instead of reaching the editor');
+  });
+
+  it('does not forward plain hotkeys out of an input', () => {
+    focusNewElement('input');
+
+    assert.isFalse(forwardsH());
+  });
+
+  it('does not forward plain hotkeys out of a contentEditable element', () => {
+    focusNewElement('div', element => {
+      element.contentEditable = 'true';
+    });
+
+    assert.isFalse(forwardsH());
+  });
+
+  it('forwards plain hotkeys out of a non-editable element', () => {
+    focusNewElement('div', element => {
+      element.tabIndex = 0;
+    });
+
+    assert.isTrue(forwardsH(), 'hotkey did not reach DevTools');
+  });
+
+  it('forwards hotkeys with modifiers even out of an element with an attached EditContext', () => {
+    focusNewElement('div', element => {
+      element.tabIndex = 0;
+      attachEditContext(element);
+    });
+
+    assert.isTrue(forwardsH(/* ctrlKey= */ true), 'Ctrl+H did not reach DevTools');
   });
 });

@@ -19,7 +19,7 @@ found in the LICENSE file.
     <View
         android:id="@+id/desktop_window_spacer"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/toolbar_height_no_shadow"
+        android:layout_height="@dimen/vertical_tabs_desktop_window_spacer_height"
         app:layout_constraintTop_toTopOf="parent"
         android:visibility="gone" />
 
@@ -32,7 +32,8 @@ found in the LICENSE file.
         android:layout_gravity="start"
         android:layout_marginVertical="@dimen/vertical_tabs_header_margin_vertical"
         app:layout_constraintTop_toBottomOf="@id/desktop_window_spacer"
-        android:paddingVertical="@dimen/vertical_tabs_header_padding_vertical">
+        app:layout_goneMarginTop="@dimen/vertical_tabs_header_margin_top"
+        android:paddingTop="@dimen/vertical_tabs_header_padding_vertical">
         <ImageButton
             android:id="@+id/collapse_button"
             android:layout_width="@dimen/vertical_tabs_header_button_size"
@@ -42,7 +43,7 @@ found in the LICENSE file.
             android:contentDescription="@string/accessibility_collapse_vertical_tabs"
             android:scaleType="center"
             android:padding="@dimen/vertical_tabs_header_button_padding"
-            android:layout_marginEnd="@dimen/vertical_tabs_header_button_collapsed_margin_end"
+            android:focusable="true"
             android:visibility="visible" />
         <View
             android:id="@+id/header_spacer"
@@ -51,23 +52,14 @@ found in the LICENSE file.
             android:layout_weight="1"
             android:visibility="visible" />
         <ImageButton
-            android:id="@+id/grid_button"
-            android:layout_width="@dimen/vertical_tabs_header_button_size"
-            android:layout_height="@dimen/vertical_tabs_header_button_size"
-            android:src="@drawable/ic_grid_view_16dp"
-            android:background="@drawable/vertical_tabs_left_rounded_button_background"
-            android:contentDescription="@string/accessibility_tab_groups"
-            android:scaleType="center"
-            android:padding="@dimen/vertical_tabs_header_button_padding"
-            android:layout_marginEnd="@dimen/vertical_tabs_header_button_gap"/>
-        <ImageButton
             android:id="@+id/tab_search_button"
             android:layout_width="@dimen/vertical_tabs_header_button_size"
             android:layout_height="@dimen/vertical_tabs_header_button_size"
             android:src="@drawable/ic_manage_search_16dp"
-            android:background="@drawable/vertical_tabs_right_rounded_button_background"
+            android:background="@drawable/vertical_tabs_button_background"
             android:contentDescription="@string/accessibility_search_loupe_tooltip_text"
             android:scaleType="center"
+            android:focusable="true"
             android:padding="@dimen/vertical_tabs_header_button_padding"/>
     </LinearLayout>
 
@@ -76,19 +68,37 @@ found in the LICENSE file.
         android:id="@+id/pinned_tabs_recycler_view"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:paddingTop="@dimen/vertical_tab_pinned_tabs_padding_top"
+        android:paddingBottom="@dimen/vertical_tab_pinned_tabs_padding_bottom"
+        android:clipToPadding="false"
+        app:layout_constrainedHeight="true"
         app:layout_constraintTop_toBottomOf="@id/vertical_tab_header_container"
-        android:overScrollMode="never" />
+        android:scrollbars="vertical"
+        android:scrollbarStyle="outsideOverlay"
+        android:scrollbarThumbVertical="@drawable/vertical_tabs_scrollbar_thumb"
+        android:scrollbarSize="@dimen/vertical_tabs_scrollbar_width" />
+
+    <!-- Separator between pinned tabs and regular tabs -->
+    <View
+        android:id="@+id/pinned_tabs_separator"
+        android:layout_width="@dimen/vertical_tabs_pinned_separator_width"
+        android:layout_height="@dimen/vertical_tabs_pinned_separator_height"
+        android:background="@drawable/vertical_tabs_pinned_separator"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/pinned_tabs_recycler_view"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
 
     <!-- Tab List Recycler View -->
     <org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabListRecyclerView
         android:id="@+id/tab_list_recycler_view"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/pinned_tab_strip_gap"
-        app:layout_goneMarginTop="0dp"
+        android:layout_marginTop="0dp"
+        app:layout_goneMarginTop="@dimen/vertical_tab_pinned_tabs_padding_top"
         app:layout_constrainedHeight="true"
         app:layout_constraintTop_toBottomOf="@id/pinned_tabs_recycler_view"
-        app:layout_constraintBottom_toTopOf="@id/new_tab_button"
+        app:layout_constraintBottom_toTopOf="@id/vertical_tab_footer_container"
         app:layout_constraintVertical_chainStyle="packed"
         app:layout_constraintVertical_bias="0.0"
         android:layout_marginEnd="@dimen/vertical_tabs_scrollbar_margin_end"
@@ -99,20 +109,40 @@ found in the LICENSE file.
         android:scrollbarThumbVertical="@drawable/vertical_tabs_scrollbar_thumb"
         android:scrollbars="vertical" />
 
-    <!-- New Tab Button -->
-    <ImageButton
-        android:id="@+id/new_tab_button"
+    <!-- Footer Container -->
+    <LinearLayout
+        android:id="@+id/vertical_tab_footer_container"
         android:layout_width="match_parent"
-        android:layout_height="@dimen/vertical_tabs_new_tab_button_height"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toBottomOf="@id/tab_list_recycler_view"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintVertical_bias="0.0"
-        android:src="@drawable/ic_add_24dp"
-        android:background="@drawable/vertical_tabs_new_tab_button_background"
-        android:contentDescription="@string/accessibility_toolbar_btn_new_tab"
         android:layout_marginTop="@dimen/vertical_tabs_new_tab_button_margin_top"
-        android:layout_marginBottom="@dimen/vertical_tabs_new_tab_button_margin_bottom"/>
+        android:layout_marginBottom="@dimen/vertical_tabs_new_tab_button_margin_bottom">
+
+        <ImageButton
+            android:id="@+id/new_tab_button"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/vertical_tabs_footer_button_height"
+            android:src="@drawable/ic_add_24dp"
+            android:background="@drawable/vertical_tabs_button_background"
+            android:focusable="true"
+            android:contentDescription="@string/accessibility_toolbar_btn_new_tab" />
+
+        <ImageButton
+            android:id="@+id/new_incognito_tab_button"
+            android:layout_width="@dimen/vertical_tabs_footer_button_height"
+            android:layout_height="@dimen/vertical_tabs_footer_button_height"
+            android:layout_marginStart="@dimen/vertical_tabs_footer_button_gap"
+            android:src="@drawable/ic_incognito_24dp"
+            android:background="@drawable/vertical_tabs_button_background"
+            android:focusable="true"
+            android:contentDescription="@string/accessibility_tabstrip_btn_incognito_toggle_standard"
+            android:visibility="gone" />
+    </LinearLayout>
 
 </org.chromium.chrome.browser.tasks.tab_management.vertical_tabs.VerticalTabRailLayout>

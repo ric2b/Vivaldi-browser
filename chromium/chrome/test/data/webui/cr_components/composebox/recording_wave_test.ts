@@ -5,6 +5,7 @@
 import 'chrome://resources/cr_components/search/recording_wave.js';
 
 import {AudioProcessor} from 'chrome://resources/cr_components/search/audio_processor.service.js';
+import {MAX_BAR_BOUND_HEIGHT} from 'chrome://resources/cr_components/search/recording_wave.js';
 import type {RecordingWaveElement} from 'chrome://resources/cr_components/search/recording_wave.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
@@ -48,6 +49,12 @@ suite('RecordingWaveElementTest', () => {
     assertEquals('RECORDING-WAVE', recordingWaveElement.tagName);
     assertFalse(recordingWaveElement.isListening);
     assertTrue(recordingWaveElement.darkThemeColorsEnabled);
+    assertEquals(
+        'clip', window.getComputedStyle(recordingWaveElement).overflowX);
+    assertEquals(
+        'visible', window.getComputedStyle(recordingWaveElement).overflowY);
+    assertEquals(
+        'none', window.getComputedStyle(recordingWaveElement).scrollbarWidth);
   });
 
   test('isListening toggles internal state and AudioProcessor', async () => {
@@ -62,6 +69,7 @@ suite('RecordingWaveElementTest', () => {
     };
     AudioProcessor.stopListening = () => {
       stopCalled = true;
+      return Promise.resolve();
     };
 
     try {
@@ -269,6 +277,7 @@ suite('RecordingWaveElementTest', () => {
     const origStop = AudioProcessor.stopListening;
     AudioProcessor.stopListening = () => {
       stopCalled = true;
+      return Promise.resolve();
     };
 
     try {
@@ -287,4 +296,90 @@ suite('RecordingWaveElementTest', () => {
       AudioProcessor.stopListening = origStop;
     }
   });
+
+  test(
+      'AudioProcessor simulation mode returns simulated volume from transcript',
+      async () => {
+        AudioProcessor.setSimulate(true);
+        try {
+          assertEquals(
+              0, AudioProcessor.getVolume(),
+              'Volume should be 0 before startMonitoringLevels()');
+
+          const started = await AudioProcessor.startMonitoringLevels();
+          assertTrue(started);
+
+          // Simulate receiving speech: triggers initial amplitude spike.
+          AudioProcessor.updateReceivedSpeech(true);
+          const volAfterSpeech = AudioProcessor.getVolume();
+          assertTrue(
+              volAfterSpeech > 0,
+              'Volume should increase after receivedSpeech=true');
+
+          // Simulate transcript update with words: triggers syllable bumps.
+          AudioProcessor.updateTranscript('hello chromium world');
+          const volAfterTranscript = AudioProcessor.getVolume();
+          assertTrue(
+              volAfterTranscript > 0,
+              'Volume should remain non-zero during simulated speech');
+
+          // Ensure `stopListening()` cleans up and resets volume back to 0.
+          AudioProcessor.stopListening();
+          assertEquals(
+              0, AudioProcessor.getVolume(),
+              'Volume must reset to exactly 0 after stopListening()');
+        } finally {
+          AudioProcessor.setSimulate(false);
+        }
+      });
+
+  test(
+      'wave is vertically centered with overflow-x clip and overflow-y visible',
+      () => {
+        const computed = window.getComputedStyle(recordingWaveElement);
+        assertEquals('center', computed.alignItems);
+        assertEquals('clip', computed.overflowX);
+        assertEquals('visible', computed.overflowY);
+      });
+
+  test(
+      'bar height with spring overshoot never exceeds 40px when loud',
+      async () => {
+        const originalGetVolume = AudioProcessor.getVolume;
+        AudioProcessor.getVolume = () => 1.0;  // Max volume
+
+        try {
+          recordingWaveElement.isListening = true;
+          await recordingWaveElement.updateComplete;
+          await microtasksFinished();
+
+          const barsData = (recordingWaveElement as any).barsData_;
+          // Trigger spawn at ACTIVATION_DELAY_INDEX (6).
+          barsData[6].isUnspawned = true;
+          (recordingWaveElement as any).animationLoop_(performance.now());
+          assertEquals(36, barsData[6].targetHeightPx);
+
+          // Simulate spring overshoot peak (currentScaleY = 1.372).
+          barsData[6].isSpawning = true;
+          barsData[6].currentScaleY = 1.372;
+          barsData[6].currentScaleX = 1.0;
+
+          (recordingWaveElement as any).animationLoop_(performance.now());
+
+          const pill =
+              recordingWaveElement.$.barsContainer.children[6] as HTMLElement;
+          const transform = pill.style.transform;
+          const match = transform.match(/scaleY\(([\d.]+)\)/);
+          assertTrue(!!match, 'scaleY should be present in transform');
+          const scaleY = parseFloat(match?.[1] ?? '0');
+          assertTrue(scaleY > 0, 'scaleY should be greater than 0');
+          const renderedHeight = barsData[6].targetHeightPx * scaleY;
+          assertTrue(
+              renderedHeight <= MAX_BAR_BOUND_HEIGHT + 0.01,
+              `Rendered height ${renderedHeight} should not exceed ` +
+                  `${MAX_BAR_BOUND_HEIGHT}px`);
+        } finally {
+          AudioProcessor.getVolume = originalGetVolume;
+        }
+      });
 });

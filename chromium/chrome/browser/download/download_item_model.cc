@@ -53,6 +53,7 @@
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/download_item_utils.h"
+#include "extensions/buildflags/buildflags.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/l10n/time_format.h"
 #include "ui/base/text/bytes_formatting.h"
@@ -64,7 +65,7 @@
 #endif
 
 #if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "ui/views/vector_icons.h"
 #endif
 
@@ -596,6 +597,10 @@ GURL DownloadItemModel::GetURL() const {
 
 bool DownloadItemModel::HasUserGesture() const {
   return download_->HasUserGesture();
+}
+
+std::u16string DownloadItemModel::GetDownloadDomainForDisplay() const {
+  return DownloadUIModel::GetDownloadDomainForDisplay(download_);
 }
 
 void DownloadItemModel::OnDownloadUpdated(DownloadItem* download) {

@@ -10,6 +10,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/ui/android/extensions/extension_keybinding_registry_android.h"
+#include "chrome/browser/ui/extensions/extension_popup_types.h"
 #include "chrome/browser/ui/extensions/extensions_toolbar_view_model.h"
 #include "third_party/jni_zero/jni_zero.h"
 
@@ -30,7 +31,9 @@ class ExtensionsToolbarAndroid : public ExtensionsToolbarViewModel::Delegate,
 
   // Triggers the display of an extension popup in the Java UI.
   void TriggerPopup(const ToolbarActionsModel::ActionId& action_id,
-                    std::unique_ptr<ExtensionViewHost> host);
+                    std::unique_ptr<ExtensionViewHost> host,
+                    PopupShowAction show_action,
+                    ShowPopupCallback callback);
 
   // Shows the context menu for the given action ID.
   void ShowContextMenu(const ToolbarActionsModel::ActionId& action_id);
@@ -92,7 +95,7 @@ class ExtensionsToolbarAndroid : public ExtensionsToolbarViewModel::Delegate,
                          const ToolbarActionsModel::ActionId& action_id);
   void ExecuteUserAction(const ToolbarActionsModel::ActionId& action_id,
                          ToolbarActionViewModel::InvocationSource source);
-  void OnRequestAccessButtonClicked(JNIEnv* env,
+  bool OnRequestAccessButtonClicked(JNIEnv* env,
                                     content::WebContents* web_contents);
   void MovePinnedAction(const ToolbarActionsModel::ActionId& action_id,
                         int target_index);
@@ -108,6 +111,10 @@ class ExtensionsToolbarAndroid : public ExtensionsToolbarViewModel::Delegate,
 
   // The view model for this container.
   std::unique_ptr<ExtensionsToolbarViewModel> toolbar_view_model_;
+
+  // Holds the current parameters for the request access button.
+  ExtensionsToolbarViewModel::RequestAccessButtonParams
+      request_access_button_params_;
 
   // Registers ExtensionsToolbarViewModel as the ExtensionsContainer for the
   // browser window.

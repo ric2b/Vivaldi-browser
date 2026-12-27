@@ -25,7 +25,6 @@
 #include "extensions/common/constants.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/extras/sqlite/cookie_crypto_delegate.h"
-#include "net/first_party_sets/first_party_set_metadata.h"
 #include "services/network/cookie_manager.h"
 #include "services/network/restricted_cookie_manager.h"
 
@@ -77,6 +76,7 @@ ChromeExtensionCookies* ChromeExtensionCookies::Get(
 void ChromeExtensionCookies::CreateRestrictedCookieManager(
     const url::Origin& origin,
     const net::IsolationInfo& isolation_info,
+    bool prefer_bound_cookie_context,
     mojo::PendingReceiver<network::mojom::RestrictedCookieManager> receiver) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (!io_data_)
@@ -84,9 +84,10 @@ void ChromeExtensionCookies::CreateRestrictedCookieManager(
 
   // Safe since |io_data_| is non-null so no IOData deletion is queued.
   content::GetIOThreadTaskRunner({})->PostTask(
-      FROM_HERE, base::BindOnce(&IOData::CreateRestrictedCookieManager,
-                                base::Unretained(io_data_.get()), origin,
-                                isolation_info, std::move(receiver)));
+      FROM_HERE,
+      base::BindOnce(&IOData::CreateRestrictedCookieManager,
+                     base::Unretained(io_data_.get()), origin, isolation_info,
+                     prefer_bound_cookie_context, std::move(receiver)));
 }
 
 void ChromeExtensionCookies::ClearCookies(const GURL& origin,
@@ -133,11 +134,8 @@ ChromeExtensionCookies::IOData::~IOData() {
 void ChromeExtensionCookies::IOData::CreateRestrictedCookieManager(
     const url::Origin& origin,
     const net::IsolationInfo& isolation_info,
+    bool prefer_bound_cookie_context,
     mojo::PendingReceiver<network::mojom::RestrictedCookieManager> receiver) {
-  net::FirstPartySetMetadata first_party_set_metadata =
-      network::RestrictedCookieManager::ComputeFirstPartySetMetadata(
-          origin, GetOrCreateCookieStore(), isolation_info);
-
   // TODO(crbug.com/40247160): Consider whether the following check should
   // somehow determine real CookieSettingOverrides rather than default to none.
   restricted_cookie_managers_.Add(
@@ -147,8 +145,9 @@ void ChromeExtensionCookies::IOData::CreateRestrictedCookieManager(
           isolation_info,
           /*cookie_setting_overrides=*/net::CookieSettingOverrides(),
           /*devtools_cookie_setting_overrides=*/net::CookieSettingOverrides(),
+          prefer_bound_cookie_context,
           /* null cookies_observer disables logging */
-          mojo::NullRemote(), std::move(first_party_set_metadata)),
+          mojo::NullRemote()),
       std::move(receiver));
 }
 

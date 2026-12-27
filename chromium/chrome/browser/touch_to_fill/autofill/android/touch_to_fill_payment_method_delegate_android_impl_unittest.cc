@@ -31,13 +31,13 @@
 #include "components/autofill/core/browser/suggestions/payments/payments_suggestion_generator_util.h"
 #include "components/autofill/core/browser/suggestions/suggestion.h"
 #include "components/autofill/core/browser/suggestions/suggestion_type.h"
-#include "components/autofill/core/browser/test_utils/autofill_test_utils.h"
-#include "components/autofill/core/browser/test_utils/valuables_data_test_utils.h"
+#include "components/autofill/core/browser/test_utils/autofill_test_util.h"
+#include "components/autofill/core/browser/test_utils/valuables_data_test_util.h"
 #include "components/autofill/core/browser/ui/autofill_external_delegate.h"
 #include "components/autofill/core/common/autofill_clock.h"
 #include "components/autofill/core/common/autofill_constants.h"
 #include "components/autofill/core/common/autofill_features.h"
-#include "components/autofill/core/common/autofill_test_utils.h"
+#include "components/autofill/core/common/autofill_test_util.h"
 #include "components/autofill/core/common/form_data_test_api.h"
 #include "components/autofill/core/common/mojom/autofill_types.mojom-shared.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -66,13 +66,13 @@ using ::testing::UnorderedElementsAre;
 
 Matcher<Suggestion> EqualsSuggestionFields(const std::u16string& main_text,
                                            const std::u16string& minor_text,
-                                           bool has_deactivated_style) {
+                                           bool is_selectable) {
   return AllOf(
       Field(&Suggestion::main_text,
             Suggestion::Text(main_text, Suggestion::Text::IsPrimary(false))),
       Field(&Suggestion::minor_texts,
             std::vector<Suggestion::Text>{Suggestion::Text(minor_text)}),
-      Property(&Suggestion::HasDeactivatedStyle, has_deactivated_style));
+      Property(&Suggestion::IsSelectable, is_selectable));
 }
 
 class MockPaymentsAutofillClient : public payments::TestPaymentsAutofillClient {
@@ -390,6 +390,16 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplUnitTest,
 }
 
 TEST_F(TouchToFillPaymentMethodDelegateAndroidImplUnitTest,
+       TryToShowTouchToFillFailsIfPaymentsBlockedByPolicy) {
+  ConfigureForCreditCards(test::GetCreditCard());
+  autofill_client().SetAutofillTypeBlockedByPolicy(
+      AutofillClient::AutofillPolicyDataCategory::kPayments, true);
+
+  IntendsToShowTouchToFill(/*expected_success=*/false);
+  TryToShowTouchToFill(/*expected_success=*/false);
+}
+
+TEST_F(TouchToFillPaymentMethodDelegateAndroidImplUnitTest,
        BnplSuggestionSelected_CallbackFillsForm) {
   CreditCard test_card = test::GetCreditCard();
 
@@ -443,6 +453,14 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplUnitTest,
   EXPECT_CALL(autofill_manager(), FillOrPreviewForm).Times(0);
 
   std::move(captured_callback).Run(test_card);
+}
+
+TEST_F(TouchToFillPaymentMethodDelegateAndroidImplUnitTest,
+       OnUserDecisionToUseSavedCards_CallsBnplManager) {
+  EXPECT_CALL(*autofill_manager().GetPaymentsBnplManager(),
+              OnUserDecisionToUseSavedCards);
+
+  touch_to_fill_delegate_->OnUserDecisionToUseSavedCards();
 }
 
 // Params of TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest:
@@ -590,7 +608,7 @@ TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
 }
 
 TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
-       TryToShowTouchToFillFailsIfShownBeforeAndShouldNotReshow_FlagOff) {
+       TryToShowTouchToFillFailsIfShownBeforeAndShouldNotReshow) {
   TryToShowTouchToFill(/*expected_success=*/true);
 
   ASSERT_TRUE(touch_to_fill_delegate_->IsShowingTouchToFill());
@@ -609,28 +627,7 @@ TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
 }
 
 TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
-       TryToShowTouchToFillFailsIfShownBeforeAndShouldReshow_FlagOff) {
-  base::test::ScopedFeatureList feature;
-  feature.InitAndDisableFeature(
-      features::kAutofillEnableTouchToFillReshowForBnpl);
-  TryToShowTouchToFill(/*expected_success=*/true);
-
-  ASSERT_TRUE(touch_to_fill_delegate_->IsShowingTouchToFill());
-
-  touch_to_fill_delegate_->OnDismissed(/*dismissed_by_user=*/true,
-                                       /*should_reshow=*/true);
-
-  TryToShowTouchToFill(/*expected_success=*/false);
-
-  ASSERT_FALSE(touch_to_fill_delegate_->IsShowingTouchToFill());
-}
-
-TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
-       TryToShowTouchToFillShownIfShownBeforeAndShouldReshow_FlagOn) {
-  base::test::ScopedFeatureList feature;
-  feature.InitAndEnableFeature(
-      features::kAutofillEnableTouchToFillReshowForBnpl);
-
+       TryToShowTouchToFillShownIfShownBeforeAndShouldReshow) {
   TryToShowTouchToFill(/*expected_success=*/true);
 
   ASSERT_TRUE(touch_to_fill_delegate_->IsShowingTouchToFill());
@@ -641,24 +638,6 @@ TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
   TryToShowTouchToFill(/*expected_success=*/true);
 
   ASSERT_TRUE(touch_to_fill_delegate_->IsShowingTouchToFill());
-}
-
-TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
-       TryToShowTouchToFillFailsIfShownBeforeAndShouldNotReshow_FlagOn) {
-  base::test::ScopedFeatureList feature;
-  feature.InitAndEnableFeature(
-      features::kAutofillEnableTouchToFillReshowForBnpl);
-
-  TryToShowTouchToFill(/*expected_success=*/true);
-
-  ASSERT_TRUE(touch_to_fill_delegate_->IsShowingTouchToFill());
-
-  touch_to_fill_delegate_->OnDismissed(/*dismissed_by_user=*/true,
-                                       /*should_reshow=*/false);
-
-  TryToShowTouchToFill(/*expected_success=*/false);
-
-  ASSERT_FALSE(touch_to_fill_delegate_->IsShowingTouchToFill());
 }
 
 TEST_P(TouchToFillPaymentMethodDelegateAndroidImplPaymentMethodUnitTest,
@@ -998,12 +977,12 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplCreditCardUnitTest,
                   credit_cards[0]->CardNameForAutofillDisplay(
                       credit_cards[0]->nickname()),
                   credit_cards[0]->ObfuscatedNumberWithVisibleLastFourDigits(),
-                  /*has_deactivated_style=*/false),
+                  /*is_selectable=*/true),
               EqualsSuggestionFields(
                   credit_cards[1]->CardNameForAutofillDisplay(
                       credit_cards[1]->nickname()),
                   credit_cards[1]->ObfuscatedNumberWithVisibleLastFourDigits(),
-                  /*has_deactivated_style=*/false))));
+                  /*is_selectable=*/true))));
 
   TryToShowTouchToFill(/*expected_success=*/true);
 }
@@ -1036,7 +1015,7 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplCreditCardUnitTest,
           _, ElementsAre(EqualsSuggestionFields(
                  credit_card.CardNameForAutofillDisplay(credit_card.nickname()),
                  credit_card.ObfuscatedNumberWithVisibleLastFourDigits(),
-                 /*has_deactivated_style=*/false))));
+                 /*is_selectable=*/true))));
 
   TryToShowTouchToFill(/*expected_success=*/true);
 }
@@ -1070,12 +1049,12 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplCreditCardUnitTest,
                      virtual_card.CardNameForAutofillDisplay(
                          virtual_card.nickname()),
                      virtual_card.ObfuscatedNumberWithVisibleLastFourDigits(),
-                     /*has_deactivated_style=*/false),
+                     /*is_selectable=*/true),
                  EqualsSuggestionFields(
                      credit_card.CardNameForAutofillDisplay(
                          credit_card.nickname()),
                      credit_card.ObfuscatedNumberWithVisibleLastFourDigits(),
-                     /*has_deactivated_style=*/false))));
+                     /*is_selectable=*/true))));
 
   TryToShowTouchToFill(/*expected_success=*/true);
 }
@@ -1125,12 +1104,12 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplCreditCardUnitTest,
                   credit_cards[0]->CardNameForAutofillDisplay(
                       credit_cards[0]->nickname()),
                   credit_cards[0]->ObfuscatedNumberWithVisibleLastFourDigits(),
-                  /*has_deactivated_style=*/false),
+                  /*is_selectable=*/true),
               EqualsSuggestionFields(
                   credit_cards[1]->CardNameForAutofillDisplay(
                       credit_cards[1]->nickname()),
                   credit_cards[1]->ObfuscatedNumberWithVisibleLastFourDigits(),
-                  /*has_deactivated_style=*/false))));
+                  /*is_selectable=*/true))));
 
   TryToShowTouchToFill(/*expected_success=*/true);
 
@@ -1608,9 +1587,9 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplVcnGrayOutForMerchantOptOutUni
 
   ASSERT_FALSE(touch_to_fill_delegate_->IsShowingTouchToFill());
 
-  // Since VCN gray-out feature is active, the `HasDeactivatedStyle()`
-  // should return true for the virtual card suggestion. However,
-  // `HasDeactivatedStyle()` should return false for the associated real credit
+  // Since VCN gray-out feature is active, the `IsSelectable()`
+  // should return false for the virtual card suggestion. However,
+  // `IsSelectable()` should return true for the associated real credit
   // card suggestion.
   EXPECT_CALL(
       payments_autofill_client(),
@@ -1620,12 +1599,12 @@ TEST_F(TouchToFillPaymentMethodDelegateAndroidImplVcnGrayOutForMerchantOptOutUni
                      virtual_card.CardNameForAutofillDisplay(
                          virtual_card.nickname()),
                      virtual_card.ObfuscatedNumberWithVisibleLastFourDigits(),
-                     /*has_deactivated_style=*/true),
+                     /*is_selectable=*/false),
                  EqualsSuggestionFields(
                      credit_card.CardNameForAutofillDisplay(
                          credit_card.nickname()),
                      credit_card.ObfuscatedNumberWithVisibleLastFourDigits(),
-                     /*has_deactivated_style=*/false))));
+                     /*is_selectable=*/true))));
 
   TryToShowTouchToFill(/*expected_success=*/true);
 }

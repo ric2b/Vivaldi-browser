@@ -8,9 +8,9 @@
 #include "chrome/browser/apps/app_service/app_service_proxy_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -20,12 +20,13 @@
 #include "components/account_id/account_id.h"
 #include "components/policy/core/common/policy_pref_names.h"
 #include "components/session_manager/core/session_manager.h"
-#include "components/user_manager/fake_user_manager.h"
 #include "components/user_manager/known_user.h"
+#include "components/user_manager/test_helper.h"
 #include "components/user_manager/user_manager.h"
 #include "content/public/test/browser_test.h"
 #include "google_apis/gaia/gaia_id.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/base_window.h"
 #include "url/gurl.h"
 
 namespace {
@@ -42,7 +43,7 @@ void CreateAndStartUserSession(const AccountId& account_id) {
   known_user.SetProfileRequiresPolicy(
       account_id, user_manager::ProfileRequiresPolicy::kNoPolicyRequired);
   const std::string user_id_hash =
-      user_manager::FakeUserManager::GetFakeUsernameHash(account_id);
+      user_manager::TestHelper::GetFakeUsernameHash(account_id);
   SessionManager::Get()->CreateSession(account_id, user_id_hash,
                                        /*new_user=*/false,
                                        /*has_active_session=*/false);
@@ -54,10 +55,8 @@ void CreateAndStartUserSession(const AccountId& account_id) {
 }
 
 // Give the underlying function a clearer name.
-Browser* GetLastActiveBrowser() {
-  BrowserWindowInterface* bwi =
-      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
-  return bwi ? bwi->GetBrowserForMigrationOnly() : nullptr;
+BrowserWindowInterface* GetLastActiveBrowser() {
+  return GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser();
 }
 
 }  // namespace
@@ -74,7 +73,7 @@ IN_PROC_BROWSER_TEST_F(ChromeNewWindowClientBrowserTest,
   CreateAndStartUserSession(
       AccountId::FromUserEmailGaiaId(kTestUserName1, kTestUser1GaiaId));
   Profile* profile1 = ProfileManager::GetActiveUserProfile();
-  Browser* browser1 = CreateBrowser(profile1);
+  BrowserWindowInterface* browser1 = CreateBrowser(profile1);
   // The newly created window should be created for the current active profile.
   ChromeNewWindowClient::Get()->NewWindow(
       /*incognito=*/false,
@@ -87,7 +86,7 @@ IN_PROC_BROWSER_TEST_F(ChromeNewWindowClientBrowserTest,
   Profile* profile2 = ProfileManager::GetActiveUserProfile();
   EXPECT_NE(profile1, profile2);
 
-  Browser* browser2 = CreateBrowser(profile2);
+  BrowserWindowInterface* browser2 = CreateBrowser(profile2);
   // The newly created window should be created for the current active window's
   // profile, which is |profile2|.
   ChromeNewWindowClient::Get()->NewWindow(
@@ -149,14 +148,14 @@ IN_PROC_BROWSER_TEST_F(ChromeNewWindowClientBrowserTest, IncognitoForced) {
       profile->GetPrefs(), policy::IncognitoModeAvailability::kForced);
 
   // Deactivating the current normal profile browser
-  Browser* regular_browser = GetLastActiveBrowser();
+  BrowserWindowInterface* regular_browser = GetLastActiveBrowser();
   regular_browser->GetWindow()->Deactivate();
 
   // NewTab should open a new browser window in Incognito
   ChromeNewWindowClient::Get()->NewTab();
   EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 
-  Browser* incognito_browser = GetLastActiveBrowser();
+  BrowserWindowInterface* incognito_browser = GetLastActiveBrowser();
   EXPECT_TRUE(incognito_browser->GetProfile()->IsIncognitoProfile());
 
   // After deactivating browsers, NewTab should open a new Incognito Tab only
@@ -164,5 +163,5 @@ IN_PROC_BROWSER_TEST_F(ChromeNewWindowClientBrowserTest, IncognitoForced) {
   regular_browser->GetWindow()->Deactivate();
   ChromeNewWindowClient::Get()->NewTab();
   EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
-  EXPECT_EQ(2, incognito_browser->tab_strip_model()->count());
+  EXPECT_EQ(2, incognito_browser->GetTabStripModel()->count());
 }

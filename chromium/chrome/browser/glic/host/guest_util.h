@@ -2,11 +2,14 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#ifndef CHROME_BROWSER_GLIC_HOST_GUEST_UTIL_H_
+#if BUILDFLAG_INTERNAL_GOOGLE_CHROME_BRANDING_V  // Vivaldi keep disabled ndef CHROME_BROWSER_GLIC_HOST_GUEST_UTIL_H_
 #define CHROME_BROWSER_GLIC_HOST_GUEST_UTIL_H_
 
 #include "base/feature_list.h"
+#include "base/time/time.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
+#include "content/public/browser/storage_partition_config.h"
+#include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "ui/base/device_form_factor.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -23,6 +26,7 @@ namespace ui {
 struct ClipboardMetadata;
 }  // namespace ui
 
+class PrefService;
 class Profile;
 
 namespace tabs {
@@ -30,12 +34,42 @@ class TabInterface;
 }
 
 namespace glic {
+class Host;
+class GlicWebContentsManager;
+class GlicWebClientManager;
 
-BASE_DECLARE_FEATURE(kGlicGuestUrlMultiInstanceParam);
+// Prepares a WebContents to host the Glic guest client by configuring
+// preferences, draggable regions, process markers, and attaching
+// GlicGuestObserver.
+void PrepareGlicGuestWebContents(content::WebContents& guest_contents,
+                                 GlicWebContentsManager& contents_manager);
+
+void SetHostForGuest(content::WebContents& guest_contents, Host* host);
+void SetContentsManagerForWebContents(content::WebContents* web_contents,
+                                      GlicWebContentsManager* contents_manager);
+GlicWebContentsManager* GetContentsManagerForWebContents(
+    content::WebContents* web_contents);
+GlicWebClientManager* GetWebClientManagerForWebContents(
+    content::WebContents* web_contents);
 
 // Returns the URL/origin from where the guest web client will be loaded from.
-GURL GetGuestURL();
-url::Origin GetGuestOrigin();
+GURL GetGuestURL(content::BrowserContext* browser_context);
+url::Origin GetGuestOrigin(content::BrowserContext* browser_context);
+std::string GetGlicAllowedOrigins();
+bool IsOriginAllowedGlicApi(const url::Origin& origin,
+                            content::BrowserContext* browser_context);
+bool IsGuestOriginAllowed(const url::Origin& origin,
+                          content::BrowserContext* browser_context);
+bool IsAdminBlockedUrl(const GURL& url);
+bool IsFrameAllowedGlicApi(content::RenderFrameHost& frame_host);
+
+// Returns the maximum time to wait for the guest web client to load before
+// timing out.
+base::TimeDelta GetMaxLoadingTime();
+
+// Returns the StoragePartitionConfig for the Glic webview storage partition.
+content::StoragePartitionConfig GetGlicStoragePartitionConfig(
+    content::BrowserContext* browser_context);
 
 // Checks if a preset url is enabled and returns it if so. Otherwise, returns
 // `guest_url`.
@@ -46,26 +80,31 @@ GURL MaybeApplyPresetGuestUrl(GURL guest_url);
 // will not be changed.
 GURL GetLocalizedGuestURL(const GURL& guest_url);
 
-// If multi-instance is enabled return the guest_url with the multi-instance
-// parameter added. Otherwise return the guest_url unchanged.
-GURL MaybeAddMultiInstanceParameter(const GURL& guest_url);
-
 // Returns true if `web_contents` contains the Glic WebUI application.
 bool IsGlicWebUI(const content::WebContents* web_contents);
 
-// Returns true if `tab` is owned by Glic.
-bool IsGlicOwnedTab(tabs::TabInterface* tab);
-
 // Returns true if `web_contents` is the Glic guest WebContents.
-bool IsGlicGuest(content::WebContents* web_contents);
+bool IsGlicGuest(const content::WebContents* web_contents);
 
+// Returns true if `web_contents` contains the Glic overlay WebUI.
+bool IsGlicOverlay(const content::WebContents* web_contents);
+
+// Returns true if `web_contents` is any Glic WebContents (guest, WebUI, or
+// overlay).
+bool IsAnyGlicWebContents(const content::WebContents* web_contents);
+
+// Binds WebClientHandler for guest frame.
+void BindGlicWebClientHandler(
+    content::RenderFrameHost* rfh,
+    mojo::PendingReceiver<glic::mojom::WebClientHandler> receiver);
 // Returns true if `process_host` is either the Glic FRE WebUI or the Glic
 // main WebUI.
 bool IsProcessHostForGlic(content::RenderProcessHost* process_host);
 
-// Returns the guest web contents if `webui_contents` is the glic host.
+// Returns the guest web contents if `web_contents` is the glic host or already
+// the glic guest.
 content::WebContents* GetGlicGuestWebContents(
-    content::WebContents* webui_contents);
+    content::WebContents* web_contents);
 
 // If `guest_contents` is the glic guest, do glic-specific setup and return
 // true, otherwise return false.
@@ -81,6 +120,9 @@ void MarkProcessAsGlic(content::RenderProcessHost* rph);
 // Instantiates Glic WebUI metadata on a WebContents.
 void CreateGlicWebUiData(content::WebContents* webui_contents);
 
+// Instantiates Glic overlay metadata on a WebContents.
+void CreateGlicOverlayData(content::WebContents* overlay_contents);
+
 // Returns Glic form factor mapping for the given device form factor.
 mojom::FormFactor GetGlicFormFactor(ui::DeviceFormFactor form_factor);
 
@@ -92,7 +134,8 @@ mojom::Platform GetGlicPlatform();
 void PopulateGlobalClientInitialState(mojom::WebClientInitialState* state,
                                       Profile* profile);
 
-#if !BUILDFLAG(IS_ANDROID)
+// Returns the Glic zoom factor calculated from the zoom level pref.
+double GetZoomFactor(PrefService* pref_service);
 
 // Called before the OS clipboard writes the sequence number. Checks and stashes
 // the eligibility for the upcoming copy event.
@@ -113,7 +156,6 @@ bool IsClipboardPasteAllowed(const content::ClipboardEndpoint& source,
 // Logs the format of the clipboard data being pasted into Glic.
 void LogPasteAttempt(const content::ClipboardEndpoint& source,
                      const ui::ClipboardMetadata& metadata);
-#endif
 }  // namespace glic
 
 #endif  // CHROME_BROWSER_GLIC_HOST_GUEST_UTIL_H_

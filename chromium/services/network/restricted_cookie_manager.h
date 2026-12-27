@@ -24,7 +24,6 @@
 #include "net/base/isolation_info.h"
 #include "net/cookies/cookie_partition_key_collection.h"
 #include "net/cookies/cookie_setting_override.h"
-#include "net/first_party_sets/first_party_set_metadata.h"
 #include "net/storage_access_api/status.h"
 #include "services/network/public/mojom/cookie_access_observer.mojom.h"
 #include "services/network/public/mojom/restricted_cookie_manager.mojom.h"
@@ -90,9 +89,11 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
   // not be used for cookie access decisions, but should be the same as `origin`
   // if the `role` is mojom::RestrictedCookieManagerRole::SCRIPT.
   //
-  // `first_party_set_metadata` should have been previously computed by
-  // `ComputeFirstPartySetMetadata` using the same `origin`, `cookie_store` and
-  // `isolation_info` as were passed in here.
+  // When `prefer_bound_cookie_context` is true, cookie access decisions use
+  // `isolation_info`'s site_for_cookies and top_frame_origin instead of the
+  // renderer-provided per-call values. Set when the browser holds an
+  // authoritative cookie context the renderer cannot compute (e.g., a frame
+  // whose effective top frame for partitioning differs from the actual top).
   //
   // `metrics_updater` if not null will be used to record metrics about IPCs
   // serviced.
@@ -104,8 +105,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
       const net::IsolationInfo& isolation_info,
       const net::CookieSettingOverrides& cookie_setting_overrides,
       const net::CookieSettingOverrides& devtools_cookie_setting_overrides,
+      bool prefer_bound_cookie_context,
       mojo::PendingRemote<mojom::CookieAccessObserver> cookie_observer,
-      net::FirstPartySetMetadata first_party_set_metadata,
       UmaMetricsUpdater* metrics_updater = nullptr);
 
   RestrictedCookieManager(const RestrictedCookieManager&) = delete;
@@ -123,8 +124,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
   const CookieSettings& cookie_settings() const { return *cookie_settings_; }
 
   void GetAllForUrl(const GURL& url,
-                    const net::SiteForCookies& site_for_cookies,
-                    const url::Origin& top_frame_origin,
+                    const net::SiteForCookies& renderer_site_for_cookies,
+                    const url::Origin& renderer_top_frame_origin,
                     net::StorageAccessApiStatus storage_access_api_status,
                     mojom::CookieManagerGetOptionsPtr options,
                     bool is_ad_tagged,
@@ -135,8 +136,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
   void SetCanonicalCookie(
       mojom::RestrictedCanonicalCookieParamsPtr cookie_params,
       const GURL& url,
-      const net::SiteForCookies& site_for_cookies,
-      const url::Origin& top_frame_origin,
+      const net::SiteForCookies& renderer_site_for_cookies,
+      const url::Origin& renderer_top_frame_origin,
       net::StorageAccessApiStatus storage_access_api_status,
       bool is_ad_tagged,
       bool apply_devtools_overrides,
@@ -144,24 +145,24 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
 
   void AddChangeListener(
       const GURL& url,
-      const net::SiteForCookies& site_for_cookies,
-      const url::Origin& top_frame_origin,
+      const net::SiteForCookies& renderer_site_for_cookies,
+      const url::Origin& renderer_top_frame_origin,
       net::StorageAccessApiStatus storage_access_api_status,
       mojo::PendingRemote<mojom::CookieChangeListener> listener,
       AddChangeListenerCallback callback) override;
 
   void SetCookieFromString(
       const GURL& url,
-      const net::SiteForCookies& site_for_cookies,
-      const url::Origin& top_frame_origin,
+      const net::SiteForCookies& renderer_site_for_cookies,
+      const url::Origin& renderer_top_frame_origin,
       net::StorageAccessApiStatus storage_access_api_status,
       bool is_ad_tagged,
       bool apply_devtools_overrides,
       const std::string& cookie) override;
 
   void GetCookiesString(const GURL& url,
-                        const net::SiteForCookies& site_for_cookies,
-                        const url::Origin& top_frame_origin,
+                        const net::SiteForCookies& renderer_site_for_cookies,
+                        const url::Origin& renderer_top_frame_origin,
                         net::StorageAccessApiStatus storage_access_api_status,
                         bool get_version_shared_memory,
                         bool is_ad_tagged,
@@ -169,8 +170,8 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
                         bool force_disable_third_party_cookies,
                         GetCookiesStringCallback callback) override;
   void CookiesEnabledFor(const GURL& url,
-                         const net::SiteForCookies& site_for_cookies,
-                         const url::Origin& top_frame_origin,
+                         const net::SiteForCookies& renderer_site_for_cookies,
+                         const url::Origin& renderer_top_frame_origin,
                          net::StorageAccessApiStatus storage_access_api_status,
                          bool apply_devtools_overrides,
                          CookiesEnabledForCallback callback) override;
@@ -180,13 +181,6 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
   void InstallReceiver(
       mojo::PendingReceiver<mojom::RestrictedCookieManager> pending_receiver,
       base::OnceClosure on_disconnect_callback);
-
-  // Computes the First-Party Set metadata corresponding to the given `origin`,
-  // `cookie_store`, and `isolation_info`.
-  static net::FirstPartySetMetadata ComputeFirstPartySetMetadata(
-      const url::Origin& origin,
-      const net::CookieStore* cookie_store,
-      const net::IsolationInfo& isolation_info);
 
   // The owner of this class has context into cookie settings changes. Calling
   // this function makes sure the appropriate state is updated internally to
@@ -273,21 +267,27 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
                                  const url::Origin& top_frame_origin,
                                  bool record_metrics = true);
 
-  // Ensures that `cookie` and `status` are domain-matches for `url`. Returns
-  // true if `cookie` and `status` match `url`, or false otherwise.
-  //
-  // If this returns false, it also calls `mojo::ReportBadMessage()` to close
-  // the pipe.
-  bool ValidateCookieDomain(const GURL& url,
-                            const net::CanonicalCookie* cookie,
-                            const net::CookieInclusionStatus& status);
-
   const net::SiteForCookies& BoundSiteForCookies() const {
     return isolation_info_.site_for_cookies();
   }
 
   const url::Origin& BoundTopFrameOrigin() const {
     return isolation_info_.top_frame_origin().value();
+  }
+
+  // Cookie access decisions use the renderer-provided per-call context,
+  // unless `prefer_bound_cookie_context_` is set - then the bound
+  // `isolation_info_` context wins.
+  const net::SiteForCookies& EffectiveSiteForCookies(
+      const net::SiteForCookies& renderer_site_for_cookies) const {
+    return prefer_bound_cookie_context_ ? BoundSiteForCookies()
+                                        : renderer_site_for_cookies;
+  }
+
+  const url::Origin& EffectiveTopFrameOrigin(
+      const url::Origin& renderer_top_frame_origin) const {
+    return prefer_bound_cookie_context_ ? BoundTopFrameOrigin()
+                                        : renderer_top_frame_origin;
   }
 
   CookieAccesses* GetCookieAccessesForURLAndSite(
@@ -335,15 +335,15 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) RestrictedCookieManager
   // directly, but must match the `origin_` if the RCM role is SCRIPT.)
   net::IsolationInfo isolation_info_;
 
+  // Whether cookie access decisions use the bound `isolation_info_` context
+  // instead of the renderer-provided per-call values.
+  const bool prefer_bound_cookie_context_;
+
   mojo::Remote<mojom::CookieAccessObserver> cookie_observer_;
 
   base::LinkedList<Listener> listeners_;
 
   SEQUENCE_CHECKER(sequence_checker_);
-
-  // The First-Party Set metadata for the context this RestrictedCookieManager
-  // is associated with.
-  net::FirstPartySetMetadata first_party_set_metadata_;
 
   // Cookie partition key that the instance of RestrictedCookieManager will have
   // access to. Must be set only in the constructor or in *ForTesting methods.

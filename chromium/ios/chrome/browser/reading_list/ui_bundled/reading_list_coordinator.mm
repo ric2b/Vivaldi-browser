@@ -315,8 +315,8 @@ using vivaldi::IsVivaldiRunning;
 }
 
 - (void)dealloc {
-  CHECK(!_authServiceObserverBridge, base::NotFatalUntil::M145);
-  CHECK(!self.mediator, base::NotFatalUntil::M145);
+  CHECK(!_authServiceObserverBridge);
+  CHECK(!self.mediator);
 }
 
 #pragma mark - ReadingListListViewControllerAudience
@@ -616,11 +616,8 @@ using vivaldi::IsVivaldiRunning;
 #pragma mark - SigninPromoViewConsumer
 
 - (void)configureSigninPromoWithConfigurator:
-            (SigninPromoViewConfigurator*)configurator
-                             identityChanged:(BOOL)identityChanged {
-  [self.tableViewController
-      configureSigninPromoWithConfigurator:configurator
-                           identityChanged:identityChanged];
+    (SigninPromoViewConfigurator*)configurator {
+  [self.tableViewController configureSigninPromoWithConfigurator:configurator];
 }
 
 - (void)promoProgressStateDidChange {
@@ -641,7 +638,7 @@ using vivaldi::IsVivaldiRunning;
     (const signin::PrimaryAccountChangeEvent&)event {
   switch (event.GetEventTypeFor(signin::ConsentLevel::kSignin)) {
     case signin::PrimaryAccountChangeEvent::Type::kSet:
-      if (!_signinPromoViewMediator.showSpinner) {
+      if (!_signinPromoViewMediator.spinnerVisible) {
         self.shouldShowSignInPromo = NO;
       }
       break;
@@ -662,7 +659,7 @@ using vivaldi::IsVivaldiRunning;
 #pragma mark - Private
 
 - (void)dismissReadingList {
-  CHECK([self canDismiss], base::NotFatalUntil::M145);
+  CHECK([self canDismiss]);
   [self.tableViewController willBeDismissed];
   [_delegate closeReadingList];
 }
@@ -699,7 +696,7 @@ using vivaldi::IsVivaldiRunning;
     return;
   }
 
-  if (_signinPromoViewMediator.showSpinner) {
+  if (_signinPromoViewMediator.spinnerVisible) {
     // If the user is signed-in with the promo (thus opted-in for Reading List
     // account storage), the promo should stay visible during the initial sync
     // and a spinner should be shown on it.
@@ -736,7 +733,7 @@ using vivaldi::IsVivaldiRunning;
                                 promoDelegate:_signinPromoViewMediator
                                     promoText:[self promoTextForPromoAction]];
   if (shouldShowSignInPromo) {
-    [_signinPromoViewMediator signinPromoViewIsVisible];
+    [_signinPromoViewMediator signingPromoDidBecomeVisible];
   } else {
     if (_signinPromoViewMediator.isUsable) {
       [_signinPromoViewMediator signinPromoViewIsHidden];

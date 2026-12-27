@@ -7,6 +7,7 @@
 #include <absl/cleanup/cleanup.h>
 
 #include <optional>
+#include <ranges>
 #include <utility>
 
 #include "ash/accessibility/accessibility_controller.h"
@@ -41,12 +42,11 @@
 #include "ash/wm/wm_metrics.h"
 #include "base/check_is_test.h"
 #include "base/check_op.h"
-#include "base/containers/adapters.h"
 #include "base/containers/fixed_flat_map.h"
-#include "base/debug/crash_logging.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/notimplemented.h"
+#include "cc/base/math_util.h"
 #include "chromeos/constants/chromeos_features.h"
 #include "chromeos/ui/base/chromeos_ui_constants.h"
 #include "chromeos/ui/base/window_properties.h"
@@ -574,6 +574,7 @@ bool WindowState::IsRestoring(WindowStateType previous_state) const {
 void WindowState::DisableZOrdering(aura::Window* window_on_top) {
   ui::ZOrderLevel z_order = GetZOrdering();
   if (z_order != ui::ZOrderLevel::kNormal && !IsPip()) {
+    aura::Window::ScopedDeleteBlocker blocker(window_);
     // |window_| is hidden first to avoid canceling fullscreen mode when it is
     // no longer always on top and gets added to default container. This avoids
     // sending redundant OnFullscreenStateChanged to the layout manager. The
@@ -1047,8 +1048,10 @@ void WindowState::NotifyPreStateTypeChange(
 void WindowState::NotifyPostStateTypeChange(
     ExtendedWindowStateType old_window_state_type) {
   WindowStateType old_plain_type = IgnoreGrouping(old_window_state_type);
-  for (auto& observer : observer_list_)
-    observer.OnPostWindowStateTypeChange(this, old_plain_type);
+  // Allow reentrancy here since a call that triggers
+  // `NotifyPreStateTypeChange()` will also trigger this function.
+  observer_list_.NotifyAllowReentrancy(
+      &WindowStateObserver::OnPostWindowStateTypeChange, this, old_plain_type);
   OnPostPipStateChange(old_plain_type);
   UpdateWindowStateRestoreHistoryStack(old_window_state_type);
   SaveWindowForWindowRestore(this);
@@ -1185,9 +1188,6 @@ void WindowState::SetBoundsDirectCrossFade(const gfx::Rect& bounds_in_parent,
     return;
   }
 
-  SCOPED_CRASH_KEY_NUMBER("333095196", "state_type",
-                          std::to_underlying(GetStateType()));
-
   CrossFadeAnimation(window_, std::move(old_layer_owner));
 }
 
@@ -1299,7 +1299,7 @@ void WindowState::RestoreHistoryStack::Clear() {
 
 void WindowState::RestoreHistoryStack::PopIncompatible(
     WindowStateType current_state_type) {
-  for (auto state_type : base::Reversed(window_states_)) {
+  for (auto state_type : std::views::reverse(window_states_)) {
     if (CanRestoreState(current_state_type, IgnoreGrouping(state_type))) {
       break;
     }

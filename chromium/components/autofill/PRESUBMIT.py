@@ -160,14 +160,20 @@ def CheckWebViewExposedExperiments(input_api, output_api):
       'android_webview/common/ProductionSupportedFlagList.java')
 
   warnings = []
-  if (IsComponentsAutofillFileAffected(input_api, 'features.cc') and
-      not AnyAffectedFileMatches(
-          input_api, lambda f: f.LocalPath() == _PRODUCTION_SUPPORT_FILE)):
+  if (
+      IsComponentsAutofillFileAffected(input_api, 'features.cc')
+      and not AnyAffectedFileMatches(
+          input_api, lambda f: f.LocalPath() == _PRODUCTION_SUPPORT_FILE
+      )
+      and not 'Bypass-Webview-Feature-Check'
+      in input_api.change.GitFootersFromDescription()
+  ):
     warnings += [
         output_api.PresubmitPromptWarning(
             (
                 'You may need to modify {} instructions if your feature affects'
-                ' WebView.'
+                ' WebView.\nAdd "Bypass-WebView-Feature-Check: <Explanation>"'
+                ' to the footer of the CL description to skip this check.'
             ).format(_PRODUCTION_SUPPORT_FILE)
         )
     ]
@@ -288,3 +294,18 @@ def CheckFeatureFilesOrdering(input_api, output_api):
             )
         )
   return errors
+
+def CheckUtilityFileNaming(input_api, output_api):
+  """Checks that utility files have the suffix '_util'."""
+
+  warnings = []
+  if IsComponentsAutofillFileAffected(
+      input_api, '_utils.h'
+  ) or IsComponentsAutofillFileAffected(input_api, '_utils.cc'):
+    warnings += [
+        output_api.PresubmitPromptWarning(
+                f'All utility files in //components/autofill/ should have the suffix "_util".'
+        )
+    ]
+
+  return warnings

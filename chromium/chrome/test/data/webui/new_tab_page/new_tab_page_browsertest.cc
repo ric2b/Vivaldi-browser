@@ -2,6 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <tuple>
+
+#include "base/strings/stringprintf.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/webui/new_tab_page/composebox/variations/composebox_fieldtrial.h"
@@ -93,10 +96,6 @@ IN_PROC_BROWSER_TEST_F(NewTabPageTest, BackgroundImage) {
   RunTest("new_tab_page/background_image_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, MiddleSlotPromo) {
-  RunTest("new_tab_page/middle_slot_promo_test.js", "mocha.run()");
-}
-
 IN_PROC_BROWSER_TEST_F(NewTabPageTest, ImageProcessor) {
   RunTest("new_tab_page/image_processor_test.js", "mocha.run()");
 }
@@ -105,7 +104,13 @@ IN_PROC_BROWSER_TEST_F(NewTabPageTest, Transparency) {
   RunTest("new_tab_page/transparency_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, Composebox) {
+// TODO(crbug.com/545788432): Flaky on Linux.
+#if BUILDFLAG(IS_LINUX)
+#define MAYBE_Composebox DISABLED_Composebox
+#else
+#define MAYBE_Composebox Composebox
+#endif
+IN_PROC_BROWSER_TEST_F(NewTabPageTest, MAYBE_Composebox) {
   RunTest("new_tab_page/composebox/composebox_test.js",
           "runMochaSuite('NewTabPageComposeboxTest')");
 }
@@ -119,41 +124,9 @@ IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxSubmit) {
   RunTest("new_tab_page/composebox/composebox_submit_test.js", "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxAutocompleteDropdown) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('NewTabPageComposeboxAutocompleteDropdownTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(NewTabPageTest,
-                       ComposeboxAutocompleteKeyboardNavigation) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('"
-          "NewTabPageComposeboxAutocompleteKeyboardNavigationTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxAutocompleteMatchRemoval) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('NewTabPageComposeboxAutocompleteMatchRemovalTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxAutocompleteSmartCompose) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('NewTabPageComposeboxAutocompleteSmartComposeTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxAutocompleteQuerying) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('NewTabPageComposeboxAutocompleteQueryingTest')");
-}
-
 IN_PROC_BROWSER_TEST_F(NewTabPageTest, CrComposeboxAutocompleteContextTest) {
   RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
           "runMochaSuite('CrComposeboxAutocompleteContextTest')");
-}
-
-IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxAutocompleteVoiceSearch) {
-  RunTest("new_tab_page/composebox/composebox_autocomplete_test.js",
-          "runMochaSuite('NewTabPageComposeboxAutocompleteVoiceSearchTest')");
 }
 
 IN_PROC_BROWSER_TEST_F(NewTabPageTest, ComposeboxContextMenu) {
@@ -193,7 +166,6 @@ IN_PROC_BROWSER_TEST_F(NewTabPageTest, ThreadsRail) {
 IN_PROC_BROWSER_TEST_F(NewTabPageTest, ActionChips) {
   RunTest("new_tab_page/action_chips/action_chips_test.js", "mocha.run()");
 }
-
 
 using NewTabPageNtpPromoTest = NewTabPageBrowserTest;
 
@@ -351,6 +323,40 @@ IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, Composebox) {
           "runMochaSuite('NewTabPageAppTest Composebox')");
 }
 
+class NewTabPageAppComposeboxInvariantTest
+    : public NewTabPageBrowserTest,
+      public testing::WithParamInterface<std::tuple<const char*, bool>> {
+ public:
+  const char* GetVariant() const { return std::get<0>(GetParam()); }
+  bool GetAnimationEnabled() const { return std::get<1>(GetParam()); }
+};
+
+// TODO(crbug.com/564567296): Flaky timeout on Linux debug builds.
+#if BUILDFLAG(IS_LINUX) && !defined(NDEBUG)
+#define MAYBE_InvariantChecks DISABLED_InvariantChecks
+#else
+#define MAYBE_InvariantChecks InvariantChecks
+#endif
+IN_PROC_BROWSER_TEST_P(NewTabPageAppComposeboxInvariantTest,
+                       MAYBE_InvariantChecks) {
+  RunTest("new_tab_page/app_test.js",
+          base::StringPrintf("runMochaSuite('NewTabPageAppTest "
+                             "ComposeboxInvariantChecks_%s_%s')",
+                             GetVariant(),
+                             GetAnimationEnabled() ? "AnimationEnabled"
+                                                   : "AnimationDisabled"));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    All,
+    NewTabPageAppComposeboxInvariantTest,
+    testing::Combine(testing::Values("Control",
+                                     "energy-effect-original",
+                                     "energy-effect-darker-shadow",
+                                     "pre-energy-effect-with-border",
+                                     "energy-effect-fusebox"),
+                     testing::Bool()));
+
 IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ComposeEntryPoint) {
   RunTest("new_tab_page/app_test.js",
           "runMochaSuite('NewTabPageAppTest ComposeEntryPoint')");
@@ -361,7 +367,13 @@ IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, RealboxNext) {
           "runMochaSuite('NewTabPageAppTest RealboxNext')");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, ActionChips) {
+// TODO(crbug.com/554367777): Disabled by Gardener due to flakiness.
+#if BUILDFLAG(IS_LINUX) && !defined(NDEBUG)
+#define MAYBE_ActionChips DISABLED_ActionChips
+#else
+#define MAYBE_ActionChips ActionChips
+#endif
+IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, MAYBE_ActionChips) {
   RunTest("new_tab_page/app_test.js",
           "runMochaSuite('NewTabPageAppTest ActionChips')");
 }
@@ -397,7 +409,13 @@ IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, AutoRemovalToast) {
           "runMochaSuite('NewTabPageAppTest AutoRemovalToast')");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, VoiceSearchCoherence) {
+// TODO(crbug.com/527605085): Flaky timeout on Linux debug builds.
+#if BUILDFLAG(IS_LINUX) && !defined(NDEBUG)
+#define MAYBE_VoiceSearchCoherence DISABLED_VoiceSearchCoherence
+#else
+#define MAYBE_VoiceSearchCoherence VoiceSearchCoherence
+#endif
+IN_PROC_BROWSER_TEST_F(NewTabPageAppTest, MAYBE_VoiceSearchCoherence) {
   RunTest("new_tab_page/app_test.js",
           "runMochaSuite('NewTabPageAppTest VoiceSearchCoherence')");
 }

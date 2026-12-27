@@ -28,8 +28,8 @@
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_keyed_service_factory.h"
+#include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/glic/test_support/glic_test_environment.h"
-#include "chrome/browser/glic/test_support/non_interactive_glic_test.h"
 #include "chrome/browser/policy/dm_token_utils.h"
 #include "chrome/browser/policy/profile_policy_connector.h"
 #include "chrome/browser/profiles/profile.h"
@@ -59,6 +59,7 @@
 #include "components/variations/service/variations_service.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/mock_navigation_handle.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "net/dns/mock_host_resolver.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -91,7 +92,7 @@ constexpr TestAccount kEnterpriseAccount = {"foo@testenterprise.com",
 }  // namespace
 
 // TODO(crbug.com/537849136): Simplify this test suite to GlicBrowserTest.
-class GlicActorPolicyCheckerBrowserTestBase : public NonInteractiveGlicTest {
+class GlicActorPolicyCheckerBrowserTestBase : public GlicBrowserTest {
  public:
   GlicActorPolicyCheckerBrowserTestBase() {
     scoped_feature_list_.InitWithFeaturesAndParameters(
@@ -105,10 +106,14 @@ class GlicActorPolicyCheckerBrowserTestBase : public NonInteractiveGlicTest {
 
   void SetUpOnMainThread() override {
     content::SetupCrossSiteRedirector(embedded_test_server());
-    InProcessBrowserTest::SetUpOnMainThread();
+    embedded_test_server()->ServeFilesFromSourceDirectory(
+        "components/test/data");
+    embedded_https_test_server().ServeFilesFromSourceDirectory(
+        "components/test/data");
+
+    GlicBrowserTest::SetUpOnMainThread();
+
     host_resolver()->AddRule("*", "127.0.0.1");
-    ASSERT_TRUE(embedded_test_server()->Start());
-    ASSERT_TRUE(embedded_https_test_server().Start());
 
     adaptor_ =
         std::make_unique<IdentityTestEnvironmentProfileAdaptor>(GetProfile());
@@ -124,12 +129,11 @@ class GlicActorPolicyCheckerBrowserTestBase : public NonInteractiveGlicTest {
   }
 
   void TearDownOnMainThread() override {
-    ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
     identity_manager_ = nullptr;
     identity_test_env_ = nullptr;
     adaptor_.reset();
 
-    InProcessBrowserTest::TearDownOnMainThread();
+    GlicBrowserTest::TearDownOnMainThread();
   }
 
   void SetUpBrowserContextKeyedServices(
@@ -140,7 +144,7 @@ class GlicActorPolicyCheckerBrowserTestBase : public NonInteractiveGlicTest {
         context, base::BindRepeating(&BuildChromeSigninClientWithURLLoader,
                                      &test_url_loader_factory_));
 
-    InProcessBrowserTest::SetUpBrowserContextKeyedServices(context);
+    GlicBrowserTest::SetUpBrowserContextKeyedServices(context);
   }
 
   void SimulatePrimaryAccountChangedSignIn(const TestAccount* account) {
@@ -156,8 +160,8 @@ class GlicActorPolicyCheckerBrowserTestBase : public NonInteractiveGlicTest {
     identity_test_env_->UpdateAccountInfoForAccount(account_info);
 
     identity_test_env_->SimulateSuccessfulFetchOfAccountInfo(
-        account_info.account_id, account_info.email, account_info.gaia,
-        std::string(account->host_domain),
+        account_info.GetAccountId(), account_info.GetEmail(),
+        account_info.GetGaiaId(), account->host_domain,
         base::StrCat({"full_name-", account->email}),
         base::StrCat({"given_name-", account->email}),
         base::StrCat({"local-", account->email}),
@@ -475,10 +479,13 @@ class GlicActorPolicyCheckerBrowserTestManagedBrowser
     ActorTask* task = GetActorService().GetTask(task_id);
     ASSERT_TRUE(task);
 
-    base::test::TestFuture<actor::MayActOnUrlBlockReason> allowed;
-    task->GetExecutionEngine().IsAcceptableNavigationDestination(
-        url_to_check, allowed.GetCallback());
-    EXPECT_EQ(expected_result.may_act_on_url_block_reason, allowed.Get());
+    base::test::TestFuture<actor::MayActOnUrlBlockReason> future;
+    content::MockNavigationHandle navigation_handle(
+        url_to_check, web_contents()->GetPrimaryMainFrame());
+    navigation_handle.set_is_in_primary_main_frame(true);
+    task->GetExecutionEngine().ShouldNavigationCommit(navigation_handle,
+                                                      future.GetCallback());
+    EXPECT_EQ(expected_result.may_act_on_url_block_reason, future.Get());
   }
 
  private:
@@ -683,12 +690,9 @@ IN_PROC_BROWSER_TEST_F(GlicActorPolicyCheckerBrowserTestManagedBrowser,
 
   ActResultFuture result;
   task->Act(ToRequestList(click), result.GetCallback());
-  const auto expected_result =
-      base::FeatureList::IsEnabled(
-          actor::kGlicGranularBlockingActionResultCodes)
-          ? actor::mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy
-          : actor::mojom::ActionResultCode::kUrlBlocked;
-  ExpectErrorResult(result, expected_result);
+  ExpectErrorResult(
+      result,
+      actor::mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy);
 }
 
 IN_PROC_BROWSER_TEST_F(GlicActorPolicyCheckerBrowserTestManagedBrowser,
@@ -752,12 +756,9 @@ IN_PROC_BROWSER_TEST_F(GlicActorPolicyCheckerBrowserTestManagedBrowser,
 
   ActResultFuture result;
   task->Act(ToRequestList(click), result.GetCallback());
-  const auto expected_result =
-      base::FeatureList::IsEnabled(
-          actor::kGlicGranularBlockingActionResultCodes)
-          ? actor::mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy
-          : actor::mojom::ActionResultCode::kTriggeredNavigationBlocked;
-  ExpectErrorResult(result, expected_result);
+  ExpectErrorResult(
+      result,
+      actor::mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy);
 }
 
 IN_PROC_BROWSER_TEST_F(GlicActorPolicyCheckerBrowserTestManagedBrowser,
@@ -1091,8 +1092,7 @@ IN_PROC_BROWSER_TEST_F(
 IN_PROC_BROWSER_TEST_F(
     ActorPolicyCheckerBrowserTestWithManagedAccountWithPolicy,
     InvalidPolicyValueFallsSafeAndDoesNotCrash) {
-  browser()->GetProfile()->GetPrefs()->SetInteger(
-      glic::prefs::kGlicActuationOnWeb, 2);
+  GetProfile()->GetPrefs()->SetInteger(glic::prefs::kGlicActuationOnWeb, 2);
   EXPECT_FALSE(GetPolicyChecker().CanActOnWeb());
   EXPECT_EQ(GetPolicyChecker().CannotActOnWebReason(),
             CannotActReason::kDisabledByPolicy);

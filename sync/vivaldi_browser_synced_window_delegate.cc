@@ -15,7 +15,7 @@
 #include "ui/vivaldi_browser_window.h"
 
 VivaldiBrowserSyncedWindowDelegate::VivaldiBrowserSyncedWindowDelegate(
-    Browser* browser,
+    BrowserWindowInterface* browser,
     TabStripModel* tab_strip_model,
     SessionID session_id,
     BrowserWindowInterface::Type type)
@@ -28,11 +28,11 @@ sync_sessions::SyncedTabDelegate* VivaldiBrowserSyncedWindowDelegate::GetTabAt(
     int index) const {
   // Inline BrowserSyncedWindowDelegate::GetTabAt(index) to avoid crash on
   // null WebContents.
-  content::WebContents* contents =
-      browser_copy_->tab_strip_model()->GetWebContentsAt(index);
-  if (contents) {
+  tabs::TabInterface* tab=
+      browser_copy_->tab_strip_model()->GetTabAtIndex(index);
+  if (tab) {
     sync_sessions::SyncedTabDelegate* delegate =
-        BrowserSyncedTabDelegate::FromWebContents(contents);
+        BrowserSyncedTabDelegate::From(tab);
     if (delegate)
       return delegate;
   }
@@ -43,8 +43,8 @@ sync_sessions::SyncedTabDelegate* VivaldiBrowserSyncedWindowDelegate::GetTabAt(
                 "tab position "
              << index << " with " << browser_copy_->tab_strip_model()->count()
              << " entries in tab strip. This may lead to a crash.";
-  if (!contents) {
-    LOG(ERROR) << "WebContents for given index was a nullptr.";
+  if (!tab) {
+    LOG(ERROR) << "TabInterface for given index was a nullptr.";
   }
   LOG(ERROR) << "Window had title: " << window->GetTitle();
   LOG(ERROR) << "Window top level url: "

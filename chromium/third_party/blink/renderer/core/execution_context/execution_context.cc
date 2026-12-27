@@ -517,7 +517,10 @@ void ExecutionContext::SetReferrerPolicy(
   if (GetReferrerPolicy() != network::mojom::ReferrerPolicy::kDefault)
     UseCounter::Count(this, WebFeature::kResetReferrerPolicy);
 
-  policy_container_->UpdateReferrerPolicy(referrer_policy);
+  InitiatorStateToken new_initiator_state_token;
+  policy_container_->UpdateReferrerPolicy(referrer_policy,
+                                          new_initiator_state_token);
+  SetInitiatorStateToken(new_initiator_state_token);
 }
 
 void ExecutionContext::SetPolicyContainer(

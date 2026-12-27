@@ -10,11 +10,14 @@ import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
 
+import org.chromium.base.ThreadUtils;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * Provides utility methods relating to measuring accessibility state on Android. See native
@@ -23,6 +26,12 @@ import java.util.Set;
 @JNINamespace("ui")
 @NullMarked
 public class AccessibilityState {
+    /**
+     * The default text cursor blink interval in milliseconds. This value is used as a fallback on
+     * versions of Android where the setting is not user-configurable.
+     */
+    public static final int DEFAULT_TEXT_CURSOR_BLINK_INTERVAL_MS = 500;
+
     public static final int EVENT_TYPE_MASK_ALL = ~0;
     public static final int EVENT_TYPE_MASK_NONE = 0;
 
@@ -33,6 +42,9 @@ public class AccessibilityState {
     // if more screen readers appear in the ecosystem.
     public static final String KNOWN_SCREEN_READER_SERVICE_IDS =
             "com.google.android.marvin.talkback/.TalkBackService";
+
+    public static final String SAMSUNG_TALKBACK_PACKAGE_NAME =
+            "com.samsung.android.accessibility.talkback";
 
     /** Interface for the observers of the system's accessibility state. */
     public interface Listener {
@@ -55,89 +67,6 @@ public class AccessibilityState {
          * @param newAccessibilityState The new accessibility state
          */
         void onAccessibilityStateChanged(State oldAccessibilityState, State newAccessibilityState);
-    }
-
-    /** Builder for {@link State} used in tests. */
-    public static class StateBuilderForTests {
-        private boolean mIsComplexUserInteractionServiceEnabled;
-        private boolean mIsTouchExplorationEnabled;
-        private boolean mIsPerformGesturesEnabled;
-        private boolean mIsAnyAccessibilityServiceEnabled;
-        private boolean mIsAccessibilityToolPresent;
-        private boolean mIsTextShowPasswordEnabled;
-        private boolean mIsOnlyAutofillRunning;
-        private boolean mIsOnlyPasswordManagersEnabled;
-        private boolean mIsKnownScreenReaderEnabled;
-
-        public StateBuilderForTests(AccessibilityState.State state) {
-            mIsComplexUserInteractionServiceEnabled = state.isComplexUserInteractionServiceEnabled;
-            mIsTouchExplorationEnabled = state.isTouchExplorationEnabled;
-            mIsPerformGesturesEnabled = state.isPerformGesturesEnabled;
-            mIsAnyAccessibilityServiceEnabled = state.isAnyAccessibilityServiceEnabled;
-            mIsAccessibilityToolPresent = state.isAccessibilityToolPresent;
-            mIsTextShowPasswordEnabled = state.isTextShowPasswordEnabled;
-            mIsOnlyAutofillRunning = state.isOnlyAutofillRunning;
-            mIsOnlyPasswordManagersEnabled = state.isOnlyPasswordManagersEnabled;
-            mIsKnownScreenReaderEnabled = state.isKnownScreenReaderEnabled;
-        }
-
-        public StateBuilderForTests setIsComplexUserInteractionServiceEnabled(boolean isEnabled) {
-            mIsComplexUserInteractionServiceEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsTouchExplorationEnabled(boolean isEnabled) {
-            mIsTouchExplorationEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsPerformGesturesEnabled(boolean isEnabled) {
-            mIsPerformGesturesEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsAnyAccessibilityServiceEnabled(boolean isEnabled) {
-            mIsAnyAccessibilityServiceEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsAccessibilityToolPresent(boolean isPresent) {
-            mIsAccessibilityToolPresent = isPresent;
-            return this;
-        }
-
-        public StateBuilderForTests setIsTextShowPasswordEnabled(boolean isEnabled) {
-            mIsTextShowPasswordEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsOnlyAutofillRunning(boolean isOnlyAutofillRunning) {
-            mIsOnlyAutofillRunning = isOnlyAutofillRunning;
-            return this;
-        }
-
-        public StateBuilderForTests setIsOnlyPasswordManagersEnabled(boolean isEnabled) {
-            mIsOnlyPasswordManagersEnabled = isEnabled;
-            return this;
-        }
-
-        public StateBuilderForTests setIsKnownScreenReaderEnabled(boolean isEnabled) {
-            mIsKnownScreenReaderEnabled = isEnabled;
-            return this;
-        }
-
-        public AccessibilityState.State build() {
-            return new AccessibilityState.State(
-                    mIsComplexUserInteractionServiceEnabled,
-                    mIsTouchExplorationEnabled,
-                    mIsPerformGesturesEnabled,
-                    mIsAnyAccessibilityServiceEnabled,
-                    mIsAccessibilityToolPresent,
-                    mIsTextShowPasswordEnabled,
-                    mIsOnlyAutofillRunning,
-                    mIsOnlyPasswordManagersEnabled,
-                    mIsKnownScreenReaderEnabled);
-        }
     }
 
     /** A representation of the current accessibility state. */
@@ -179,6 +108,9 @@ public class AccessibilityState {
         // True when a known screen reader is enabled, based on service IDs. False otherwise.
         public final boolean isKnownScreenReaderEnabled;
 
+        // True when Samsung TalkBack is enabled, based on service IDs. False otherwise.
+        public final boolean isSamsungTalkBackEnabled;
+
         public State(
                 boolean isComplexUserInteractionServiceEnabled,
                 boolean isTouchExplorationEnabled,
@@ -188,7 +120,8 @@ public class AccessibilityState {
                 boolean isTextShowPasswordEnabled,
                 boolean isOnlyAutofillRunning,
                 boolean isOnlyPasswordManagersEnabled,
-                boolean isKnownScreenReaderEnabled) {
+                boolean isKnownScreenReaderEnabled,
+                boolean isSamsungTalkBackEnabled) {
             this.isComplexUserInteractionServiceEnabled = isComplexUserInteractionServiceEnabled;
             this.isTouchExplorationEnabled = isTouchExplorationEnabled;
             this.isPerformGesturesEnabled = isPerformGesturesEnabled;
@@ -198,6 +131,7 @@ public class AccessibilityState {
             this.isOnlyAutofillRunning = isOnlyAutofillRunning;
             this.isOnlyPasswordManagersEnabled = isOnlyPasswordManagersEnabled;
             this.isKnownScreenReaderEnabled = isKnownScreenReaderEnabled;
+            this.isSamsungTalkBackEnabled = isSamsungTalkBackEnabled;
         }
 
         @Override
@@ -221,6 +155,8 @@ public class AccessibilityState {
                     + isOnlyPasswordManagersEnabled
                     + ", isKnownScreenReaderEnabled="
                     + isKnownScreenReaderEnabled
+                    + ", isSamsungTalkBackEnabled="
+                    + isSamsungTalkBackEnabled
                     + '}';
         }
 
@@ -238,19 +174,37 @@ public class AccessibilityState {
                     && isTextShowPasswordEnabled == other.isTextShowPasswordEnabled
                     && isOnlyAutofillRunning == other.isOnlyAutofillRunning
                     && isOnlyPasswordManagersEnabled == other.isOnlyPasswordManagersEnabled
-                    && isKnownScreenReaderEnabled == other.isKnownScreenReaderEnabled;
+                    && isKnownScreenReaderEnabled == other.isKnownScreenReaderEnabled
+                    && isSamsungTalkBackEnabled == other.isSamsungTalkBackEnabled;
         }
     }
 
-    private static final AccessibilityStateDelegateImpl sDelegate =
-            new AccessibilityStateDelegateImpl();
+    private static @Nullable AccessibilityStateDelegate sDelegate;
 
-    static AccessibilityStateDelegateImpl getDelegate() {
+    // The set of listeners of AccessibilityState, implemented using
+    // a WeakHashSet behind the scenes so that listeners can be garbage-collected
+    // and will be automatically removed from this set.
+    // Not a member of delegate because {@code sListeners} can outlive the delegate in JUnit
+    // tests. Static instances such as {@link DeviceAccessibilitySettingsHandler} add listeners to
+    // AccessibilityState. These static instances are reused between JUnit test suites.
+    private static final Set<Listener> sListeners =
+            Collections.newSetFromMap(new WeakHashMap<Listener, Boolean>());
+
+    static AccessibilityStateDelegate getDelegate() {
+        if (sDelegate == null) {
+            sDelegate = new AccessibilityStateDelegateImpl(() -> sListeners);
+        }
         return sDelegate;
     }
 
+    /** Should be called on UI thread. */
     public static void addListener(Listener listener) {
-        getDelegate().addListener(listener);
+        assert ThreadUtils.runningOnUiThread();
+        sListeners.add(listener);
+    }
+
+    public static Set<Listener> getListeners() {
+        return sListeners;
     }
 
     public static boolean isComplexUserInteractionServiceEnabled() {
@@ -265,25 +219,10 @@ public class AccessibilityState {
         return getDelegate().isPerformGesturesEnabled();
     }
 
-    /**
-     * True when at least one accessibility service is enabled on the system. Since a client can
-     * call this after observers are registered, but before the State has been queried for the first
-     * time, we allow for an early return. This is a lighter weight query than the other State
-     * booleans, which require manual calculation and heuristics. In this case we return the value
-     * directly from AccessibilityManager.
-     *
-     * @return true if any service is enabled (includes pseudo-accessibility services).
-     */
     public static boolean isAnyAccessibilityServiceEnabled() {
         return getDelegate().isAnyAccessibilityServiceEnabled();
     }
 
-    /**
-     * Returns the value of AccessibilityManager.isEnabled(). This indicates whether the
-     * accessibility manager is currently enabled.
-     *
-     * @return true if the accessibility manager is enabled.
-     */
     public static boolean isAccessibilityManagerEnabled() {
         return getDelegate().isAccessibilityManagerEnabled();
     }
@@ -308,6 +247,10 @@ public class AccessibilityState {
         return getDelegate().isKnownScreenReaderEnabled();
     }
 
+    public static boolean isSamsungTalkBackEnabled() {
+        return getDelegate().isSamsungTalkBackEnabled();
+    }
+
     public static boolean isDisplayInversionEnabled() {
         return getDelegate().isDisplayInversionEnabled();
     }
@@ -320,13 +263,6 @@ public class AccessibilityState {
         return getDelegate().getNumberOfRunningServices();
     }
 
-    /**
-     * The current font weight adjustment set at the Android-OS level. Initialized to be 0, the
-     * default font weight. If a user has the bold text setting enabled, this will be 300. This is
-     * not included as a part of the {State} object since it is only needed for the web contents
-     * rendering (native widgets have font weight adjusted by the framework). This is only available
-     * on Android S+, on previous versions of Android this is always 0.
-     */
     public static int getFontWeightAdjustment() {
         return getDelegate().getFontWeightAdjustment();
     }
@@ -350,48 +286,19 @@ public class AccessibilityState {
                 || AccessibilityState.isPerformGesturesEnabled();
     }
 
-    /**
-     * Convenience method to get a recommended timeout on all versions of Android. The method that
-     * is part of AccessibilityManager is only available on Android >= Q. For earlier versions of
-     * Android, we will multiply by an arbitrary constant.
-     *
-     * <p>This method will query the AccessibilityManager, which considers the currently running
-     * services, to provide a suggested timeout. On Android >= Q, the returned value may not be
-     * either of the provided timeouts, and for versions < Q this will return the maximum of the two
-     * timeouts.
-     *
-     * @param minimumTimeout - minimum allowed timeout for the calling feature.
-     * @param nonA11yTimeout - the timeout if no a11y services are running for the feature.
-     * @return Suggested timeout given the currently running services (in milliseconds).
-     */
     public static int getRecommendedTimeoutMillis(int minimumTimeout, int nonA11yTimeout) {
         return getDelegate().getRecommendedTimeoutMillis(minimumTimeout, nonA11yTimeout);
     }
 
-    /**
-     * Convenience method to send an AccessibilityEvent to the system's AccessibilityManager without
-     * requiring a hard dependency on AccessibilityManager or an instance of a View. If this method
-     * is called when accessibility has been disabled (e.g. stale state after calling off the main
-     * thread), then the event will be ignored. If an event is sent, this does not guarantee a
-     * correct user experience for downstream AT.
-     *
-     * <p>Note: This should only be used in exceptional situations. Apps can generally achieve the
-     * correct behavior for accessibility with a semantically correct UI. Deprecated to prompt dev
-     * to reconsider their approach.
-     *
-     * @param event AccessibilityEvent to send to the AccessibilityManager
-     */
     @Deprecated
     public static void sendAccessibilityEvent(AccessibilityEvent event) {
         getDelegate().sendAccessibilityEvent(event);
     }
 
-    /** Returns the current ANIMATOR_DURATION_SCALE from the users OS accessibility settings. */
     public static float getAnimatorDurationScale() {
         return getDelegate().getAnimatorDurationScale();
     }
 
-    /** Returns the current TEXT_CURSOR_BLINK_INTERVAL from the users OS accessibility settings. */
     @CalledByNative
     public static int getTextCursorBlinkInterval() {
         return getDelegate().getTextCursorBlinkInterval();
@@ -416,68 +323,42 @@ public class AccessibilityState {
         return relevantEventTypes;
     }
 
-    /**
-     * Return a bitmask containing the union of all event types that running accessibility services
-     * listen to.
-     */
     @CalledByNative
     private static int getAccessibilityServiceEventTypeMask() {
         return getDelegate().getAccessibilityServiceEventTypeMask();
     }
 
-    /**
-     * Return a bitmask containing the union of all feedback types that running accessibility
-     * services provide.
-     */
     @CalledByNative
     private static int getAccessibilityServiceFeedbackTypeMask() {
         return getDelegate().getAccessibilityServiceFeedbackTypeMask();
     }
 
-    /** Return a bitmask containing the union of all flags from running accessibility services. */
     @CalledByNative
     private static int getAccessibilityServiceFlagsMask() {
         return getDelegate().getAccessibilityServiceFlagsMask();
     }
 
-    /**
-     * Return a bitmask containing the union of all service capabilities from running accessibility
-     * services.
-     */
     @CalledByNative
     private static int getAccessibilityServiceCapabilitiesMask() {
         return getDelegate().getAccessibilityServiceCapabilitiesMask();
     }
 
-    /** Return a list of ids of all running accessibility services. */
     @CalledByNative
     private static String[] getAccessibilityServiceIds() {
         return getDelegate().getAccessibilityServiceIds();
     }
 
-    /**
-     * Return a list of whether running accessibility services have {@code isAccessibilityTool=true}
-     * declared in their manifest. Note that {@code isAccessibilityTool} was introduced in Android
-     * S; on earlier Android versions this will return all {@code false}. The returned array will
-     * have the same length as the array returned by {@link #getAccessibilityServiceIds()}.
-     */
     @CalledByNative
     private static boolean[] getAccessibilityToolFlags() {
         return getDelegate().getAccessibilityToolFlags();
     }
 
-    /**
-     * Register observers of various system properties and initialize a state for clients.
-     *
-     * <p>Note: This should only be called once, and before any client queries of accessibility
-     * state. The first time any client queries the state, |this| will be initialized.
-     */
     public static void registerObservers() {
         getDelegate().registerObservers();
     }
 
-    public static void initializeOnStartup() {
-        getDelegate().initializeOnStartup();
+    public static void initializeOnStartup(AccessibilityStateVisibilityManager visibilityManager) {
+        getDelegate().initializeOnStartup(visibilityManager);
     }
 
     @NativeMethods
@@ -490,56 +371,15 @@ public class AccessibilityState {
 
         void onTextCursorBlinkIntervalChanged(int textCursorBlinkInterval);
 
+        void onSamsungTalkBackStateChanged(boolean enabled);
+
         void recordAccessibilityServiceInfoHistograms();
     }
 
-    // ForTesting methods.
-
-    public static void setIsComplexUserInteractionServiceEnabledForTesting(boolean enabled) {
-        getDelegate().setIsComplexUserInteractionServiceEnabledForTesting(enabled);
-    }
-
-    public static void setIsTouchExplorationEnabledForTesting(boolean enabled) {
-        getDelegate().setIsTouchExplorationEnabledForTesting(enabled);
-    }
-
-    public static void setIsPerformGesturesEnabledForTesting(boolean enabled) {
-        getDelegate().setIsPerformGesturesEnabledForTesting(enabled);
-    }
-
-    public static void setIsAnyAccessibilityServiceEnabledForTesting(boolean enabled) {
-        getDelegate().setIsAnyAccessibilityServiceEnabledForTesting(enabled);
-    }
-
-    public static void setIsAccessibilityToolPresentForTesting(boolean enabled) {
-        getDelegate().setIsAccessibilityToolPresentForTesting(enabled);
-    }
-
-    public static void setIsTextShowPasswordEnabledForTesting(boolean enabled) {
-        getDelegate().setIsTextShowPasswordEnabledForTesting(enabled);
-    }
-
-    public static void setIsOnlyAutofillRunningForTesting(boolean enabled) {
-        getDelegate().setIsOnlyAutofillRunningForTesting(enabled);
-    }
-
-    public static void setIsOnlyPasswordManagersEnabledForTesting(boolean enabled) {
-        getDelegate().setIsOnlyPasswordManagersEnabledForTesting(enabled);
-    }
-
-    public static void setIsKnownScreenReaderEnabledForTesting(boolean enabled) {
-        getDelegate().setIsKnownScreenReaderEnabledForTesting(enabled);
-    }
-
-    public static void setEventMaskForTesting(int eventMask) {
-        getDelegate().setEventMaskForTesting(eventMask);
-    }
-
-    public static void setServiceIdsForTesting(String newServiceId, boolean isAccessibilityTool) {
-        getDelegate().setServiceIdsForTesting(newServiceId, isAccessibilityTool);
-    }
-
-    public static void uninitializeForTesting() {
-        getDelegate().uninitializeForTesting();
+    public static void setDelegateForTesting(@Nullable AccessibilityStateDelegate delegate) {
+        if (sDelegate != null) {
+            sDelegate.uninitializeForTesting();
+        }
+        sDelegate = delegate;
     }
 }

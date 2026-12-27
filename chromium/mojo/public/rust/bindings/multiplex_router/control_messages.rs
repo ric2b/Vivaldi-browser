@@ -33,7 +33,8 @@ pub const RUN_OR_CLOSE_PIPE_MESSAGE_ID: u32 = 0xFFFFFFFE;
  * *********************************************************** */
 
 #[derive(Debug, PartialEq, Clone, MojomParse)]
-#[mojom(in_bindings_crate)] // Lets us derive `MojomParse` from the bindings crate
+#[mojom(in_bindings_crate)] // Lets us derive `MojomParse` from the bindings
+                            // crate
 pub struct DisconnectReason {
     pub custom_reason: u32,
     pub description: String,
@@ -107,7 +108,7 @@ pub fn parse_incoming_control_message(mut message: MojomMessage) -> Option<RunOr
     }
 
     let mut opt_handles: Vec<Option<system::mojo_types::UntypedHandle>> =
-        message.handles.into_iter().map(Some).collect();
+        std::mem::take(&mut message.handles).into_iter().map(Some).collect();
 
     let params: RunOrClosePipeMessageParams = match mojom_value_parser::deserialize_exact(
         &message.payload,
@@ -117,10 +118,7 @@ pub fn parse_incoming_control_message(mut message: MojomMessage) -> Option<RunOr
     ) {
         Ok(p) => p,
         Err(_) => {
-            let _ = message
-                .raw_message_handle
-                .unwrap()
-                .report_bad_message("Control message failed deserialization");
+            let _ = message.report_bad_message("Control message failed deserialization");
             return None;
         }
     };

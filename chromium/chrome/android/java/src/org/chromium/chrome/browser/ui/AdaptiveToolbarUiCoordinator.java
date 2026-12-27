@@ -69,6 +69,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+// Vivaldi
+import org.chromium.build.BuildConfig;
+
 /**
  * Acts as a bridge between {@link RootUiCoordinator} and {@link AdaptiveToolbarButtonController}.
  */
@@ -137,8 +140,6 @@ public class AdaptiveToolbarUiCoordinator {
             Supplier<ScrimManager> scrimSupplier,
             Supplier<@Nullable ReaderModeIphController> readerModeIphControllerSupplier,
             View toolbarContainer) {
-        if (!toolbarBehavior.shouldInitialize()) return;
-
         mBottomSheetController = bottomSheetController;
         mProfileSupplier = profileSupplier;
         mScrimSupplier = scrimSupplier;
@@ -245,6 +246,12 @@ public class AdaptiveToolbarUiCoordinator {
                         bookmarkModelSupplier);
         mAdaptiveToolbarButtonController = adaptiveToolbarButtonController;
         toolbarBehavior.registerPerSurfaceButtons(adaptiveToolbarButtonController, trackerSupplier);
+
+        // Vivaldi VAB-13761
+        if (BuildConfig.IS_VIVALDI) {
+            mButtonDataProviders = List.of(adaptiveToolbarButtonController);
+            return;
+        }
 
         if (SigninFeatureMap.sSigninLevelUpButton.isEnabled()) {
             mButtonDataProviders = List.of(adaptiveToolbarButtonController);

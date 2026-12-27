@@ -45,5 +45,10 @@
     void copyElementImageToTexture(
         GPUCopyElementImageSource source,
         GPUCopyElementImageDestination destination);
+
+    [RuntimeEnabled=CanvasDrawElement, RaisesException, MeasureAs=HTMLInCanvas]
+    void drawElementImageToTexture(
+        GPUDrawElementImageSource source,
+        GPUDrawElementImageDestination destination);
 };
 GPUQueue includes GPUObjectBase;

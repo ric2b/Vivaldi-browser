@@ -15,6 +15,11 @@
 #include "net/ssl/ssl_connection_status_flags.h"
 #include "services/network/public/cpp/is_potentially_trustworthy.h"
 
+// Vivaldi VAB-13280
+#if defined(VIVALDI_BUILD) && BUILDFLAG(IS_ANDROID)
+#include "app/vivaldi_apptools.h"
+#endif
+
 namespace security_state {
 
 namespace {
@@ -129,6 +134,11 @@ SecurityLevel GetSecurityLevel(
       // security level. On Desktop, Reader Mode is only run on SECURE pages and
       // and does not load mixed content or bad certificate subresources.
       if (visible_security_state.is_reader_mode) {
+        return NONE;
+      }
+#elif defined(VIVALDI_BUILD)
+      // Vivaldi VAB-13280
+      if (vivaldi::IsVivaldiRunning() && visible_security_state.is_reader_mode) {
         return NONE;
       }
 #endif  // !BUILDFLAG(IS_ANDROID)

@@ -88,8 +88,10 @@ void ForEachBlob(const Environment& env, StopCondition& stop_condition) {
     auto blob_reader = DefaultBlobFileReaderFactory();
     absl::Status open_status = blob_reader->Open(arg);
     if (!open_status.ok()) {
-      FUZZTEST_LOG(INFO) << "Failed to open " << arg << ": " << open_status;
-      stop_condition.RequestEarlyStop(EXIT_FAILURE);
+      const std::string stop_reason =
+          absl::StrCat("Failed to open ", arg, ": ", open_status);
+      FUZZTEST_LOG(WARNING) << stop_reason;
+      stop_condition.RequestStop(EXIT_FAILURE, stop_reason);
       return;
     }
     ByteSpan blob;
@@ -145,6 +147,9 @@ BinaryInfo PopulateBinaryInfoAndSavePCsIfNecessary(
     ScopedCentipedeCallbacks scoped_callbacks(callbacks_factory, env,
                                               stop_condition);
     scoped_callbacks.callbacks()->PopulateBinaryInfo(binary_info);
+    if (stop_condition.ShouldStop()) {
+      return binary_info;
+    }
   }
   if (env.save_binary_info) {
     const std::string binary_info_dir = WorkDir{env}.BinaryInfoDirPath();
@@ -335,6 +340,85 @@ PeriodicAction RecordFuzzingTime(std::string_view fuzzing_time_file,
           PeriodicAction::ZeroDelayConstInterval(absl::Seconds(15))};
 }
 
+struct DatabasePaths {
+  std::filesystem::path fuzztest_db_path;
+  std::filesystem::path regression_dir;
+  std::filesystem::path coverage_dir;
+  std::filesystem::path crashing_dir;
+  std::filesystem::path incubating_dir;
+};
+
+DatabasePaths GetDatabasePaths(const Environment& env) {
+  const auto fuzztest_db_path =
+      std::filesystem::path(env.fuzztest_corpus_database) /
+      env.fuzztest_binary_identifier / env.test_name;
+  return {
+      fuzztest_db_path,
+      fuzztest_db_path / "regression",
+      fuzztest_db_path / "coverage",
+      fuzztest_db_path / "crashing",
+      fuzztest_db_path / "incubating",
+  };
+}
+
+void RecordFuzzingResults(const Environment& env, const DatabasePaths& db_paths,
+                          CentipedeCallbacksFactory& callbacks_factory,
+                          StopCondition& stop_condition) {
+  const WorkDir workdir{env};
+
+  const bool update_crashing_db =
+      env.fuzztest_update_corpus_database.value_or(!env.fuzztest_only_replay);
+  const bool update_coverage_db =
+      update_crashing_db && !env.fuzztest_only_replay;
+  if (!update_crashing_db && !env.report_crash_summary) {
+    return;
+  }
+
+  // Deduplicate and optionally update the crashing inputs.
+  CrashSummary crash_summary{env.fuzztest_binary_identifier, env.test_name};
+  const absl::flat_hash_map<std::string, CrashDetails> crashes_by_signature =
+      GetCrashesFromWorkdir(workdir, env.total_shards);
+  if (update_crashing_db) {
+    const absl::Status status = OrganizeCrashingInputs(
+        db_paths.regression_dir, db_paths.crashing_dir, db_paths.incubating_dir,
+        env, callbacks_factory, crashes_by_signature, crash_summary,
+        stop_condition, kDefaultRegressionTtl);
+    FUZZTEST_LOG_IF(ERROR, !status.ok())
+        << "Failed to organize crashing inputs: " << status;
+    if (env.report_crash_summary) crash_summary.Report(&std::cerr);
+  } else if (env.report_crash_summary) {
+    // Just report the crashes.
+    for (const auto& [crash_signature, crash_details] : crashes_by_signature) {
+      crash_summary.AddCrash({/*id=*/crash_details.input_signature,
+                              /*category=*/crash_details.description,
+                              crash_signature, crash_details.description});
+    }
+    crash_summary.Report(&std::cerr);
+  }
+
+  if (update_coverage_db) {
+    // Distill and store the coverage corpus.
+    Distill(env);
+    if (RemotePathExists(db_paths.coverage_dir.c_str())) {
+      // In the future, we will store k latest coverage corpora for some k, but
+      // for now we only keep the latest one.
+      FUZZTEST_CHECK_OK(RemotePathDelete(db_paths.coverage_dir.c_str(),
+                                         /*recursively=*/true));
+    }
+    FUZZTEST_CHECK_OK(RemoteMkdir(db_paths.coverage_dir.c_str()));
+    std::vector<std::string> distilled_corpus_files;
+    FUZZTEST_CHECK_OK(
+        RemoteGlobMatch(workdir.DistilledCorpusFilePaths().AllShardsGlob(),
+                        distilled_corpus_files));
+    for (const std::string& corpus_file : distilled_corpus_files) {
+      const std::string file_name =
+          std::filesystem::path(corpus_file).filename();
+      FUZZTEST_CHECK_OK(RemoteFileRename(
+          corpus_file, (db_paths.coverage_dir / file_name).c_str()));
+    }
+  }
+}
+
 void UpdateCorpusDatabase(Environment env,
                           CentipedeCallbacksFactory& callbacks_factory,
                           StopCondition& stop_condition) {
@@ -381,9 +465,12 @@ void UpdateCorpusDatabase(Environment env,
   std::string pcs_file_path;
   BinaryInfo binary_info = PopulateBinaryInfoAndSavePCsIfNecessary(
       env, callbacks_factory, pcs_file_path, stop_condition);
+  if (stop_condition.StopRequested()) return;
 
   FUZZTEST_LOG(INFO) << "Test shard index: " << test_shard_index
                      << " Total test shards: " << total_test_shards;
+
+  StopCondition::StopRequest stop_request;
 
   // Step 2: Run the fuzz test.
 
@@ -429,7 +516,7 @@ void UpdateCorpusDatabase(Environment env,
     }
   }
 
-  if (RemotePathExists(env.workdir) && !is_resuming) {
+  if (!is_workdir_specified && RemotePathExists(env.workdir) && !is_resuming) {
     // This could be a workdir from a failed run that used a different version
     // of the binary. We delete it so that we don't have to deal with
     // the assumptions under which it is safe to reuse an old workdir.
@@ -450,23 +537,21 @@ void UpdateCorpusDatabase(Environment env,
 
   absl::Cleanup clean_up_workdir = [is_workdir_specified, &env,
                                     &stop_condition] {
-    if (!is_workdir_specified && !stop_condition.EarlyStopRequested()) {
+    if (!is_workdir_specified && !stop_condition.StopRequested()) {
       FUZZTEST_CHECK_OK(RemotePathDelete(env.workdir, /*recursively=*/true));
     }
   };
 
-  const std::filesystem::path fuzztest_db_path =
-      corpus_database_path / env.test_name;
-  const std::filesystem::path regression_dir = fuzztest_db_path / "regression";
-  const std::filesystem::path coverage_dir = fuzztest_db_path / "coverage";
+  const DatabasePaths db_paths = GetDatabasePaths(env);
 
   // Seed the fuzzing session with the latest coverage corpus and regression
   // inputs from the previous fuzzing session.
   if (!is_resuming) {
     FUZZTEST_CHECK_OK(GenerateSeedCorpusFromConfig(
-        GetSeedCorpusConfig(
-            env, regression_dir.c_str(),
-            env.fuzztest_replay_coverage_inputs ? coverage_dir.c_str() : ""),
+        GetSeedCorpusConfig(env, db_paths.regression_dir.c_str(),
+                            env.fuzztest_replay_coverage_inputs
+                                ? db_paths.coverage_dir.c_str()
+                                : ""),
         env.binary_name, env.binary_hash))
         << "while generating the seed corpus";
   }
@@ -481,11 +566,11 @@ void UpdateCorpusDatabase(Environment env,
   }
   is_resuming = false;
 
-  if (stop_condition.EarlyStopRequested()) {
-    if (const auto exit_code = stop_condition.ExitCode();
-        exit_code != EXIT_SUCCESS) {
+  if (stop_condition.StopRequested(&stop_request)) {
+    if (stop_request.exit_code != EXIT_SUCCESS) {
       FUZZTEST_LOG(ERROR) << "Early stop requested for test " << env.test_name
-                          << " with failure exit code " << exit_code;
+                          << " with failure exit code "
+                          << stop_request.exit_code;
     } else {
       FUZZTEST_LOG(INFO) << "Skipping test " << env.test_name
                          << " due to early stop requested without failure.";
@@ -513,68 +598,21 @@ void UpdateCorpusDatabase(Environment env,
         (stats_dir / absl::StrCat("fuzzing_stats_", execution_stamp)).c_str()));
   }
 
-  if (stop_condition.EarlyStopRequested()) {
-    if (const auto exit_code = stop_condition.ExitCode();
-        exit_code != EXIT_SUCCESS) {
+  if (stop_condition.StopRequested(&stop_request)) {
+    if (stop_request.exit_code != EXIT_SUCCESS) {
       FUZZTEST_LOG(ERROR) << "Early stop requested for test " << env.test_name
-                          << " with failure exit code " << exit_code;
+                          << " with failure exit code "
+                          << stop_request.exit_code;
     } else {
       FUZZTEST_LOG(INFO) << "Skip updating corpus database due to early stop "
                             "requested without failure.";
     }
     return;
   }
-  // The test time limit does not apply for the rest of the steps.
+
+  // The test time limit does not apply for updating the corpus database.
   stop_condition.SetStopTime(absl::InfiniteFuture());
-
-  // TODO(xinhaoyuan): Have a separate flag to skip corpus updating instead
-  // of checking whether workdir is specified or not.
-  const bool skip_corpus_db_update =
-      env.fuzztest_only_replay || is_workdir_specified;
-  if (skip_corpus_db_update && !env.report_crash_summary) return;
-
-  // Deduplicate and optionally update the crashing inputs.
-  CrashSummary crash_summary{env.fuzztest_binary_identifier, env.test_name};
-  const absl::flat_hash_map<std::string, CrashDetails> crashes_by_signature =
-      GetCrashesFromWorkdir(workdir, env.total_shards);
-  if (skip_corpus_db_update) {
-    // Just report the crashes.
-    FUZZTEST_CHECK(env.report_crash_summary);
-    for (const auto& [crash_signature, crash_details] : crashes_by_signature) {
-      crash_summary.AddCrash({/*id=*/crash_details.input_signature,
-                              /*category=*/crash_details.description,
-                              crash_signature, crash_details.description});
-    }
-    crash_summary.Report(&std::cerr);
-    return;
-  }
-  const absl::Status status = OrganizeCrashingInputs(
-      regression_dir, fuzztest_db_path / "crashing",
-      fuzztest_db_path / "incubating", env, callbacks_factory,
-      crashes_by_signature, crash_summary, stop_condition,
-      kDefaultRegressionTtl);
-  FUZZTEST_LOG_IF(ERROR, !status.ok())
-      << "Failed to organize crashing inputs: " << status;
-  if (env.report_crash_summary) crash_summary.Report(&std::cerr);
-
-  // Distill and store the coverage corpus.
-  Distill(env);
-  if (RemotePathExists(coverage_dir.c_str())) {
-    // In the future, we will store k latest coverage corpora for some k, but
-    // for now we only keep the latest one.
-    FUZZTEST_CHECK_OK(
-        RemotePathDelete(coverage_dir.c_str(), /*recursively=*/true));
-  }
-  FUZZTEST_CHECK_OK(RemoteMkdir(coverage_dir.c_str()));
-  std::vector<std::string> distilled_corpus_files;
-  FUZZTEST_CHECK_OK(
-      RemoteGlobMatch(workdir.DistilledCorpusFilePaths().AllShardsGlob(),
-                      distilled_corpus_files));
-  for (const std::string& corpus_file : distilled_corpus_files) {
-    const std::string file_name = std::filesystem::path(corpus_file).filename();
-    FUZZTEST_CHECK_OK(
-        RemoteFileRename(corpus_file, (coverage_dir / file_name).c_str()));
-  }
+  RecordFuzzingResults(env, db_paths, callbacks_factory, stop_condition);
 }
 
 int ListCrashIds(const Environment& env) {
@@ -583,9 +621,7 @@ int ListCrashIds(const Environment& env) {
   FUZZTEST_CHECK(!env.test_name.empty());
   std::vector<std::string> crash_paths;
   // TODO: b/406003594 - move the path construction to a library.
-  const auto crash_dir = std::filesystem::path(env.fuzztest_corpus_database) /
-                         env.fuzztest_binary_identifier / env.test_name /
-                         "crashing";
+  const auto crash_dir = GetDatabasePaths(env).crashing_dir;
   if (RemotePathExists(crash_dir.string())) {
     FUZZTEST_CHECK(RemotePathIsDirectory(crash_dir.string()))
         << "Crash dir " << crash_dir << " in the corpus database "
@@ -634,6 +670,7 @@ void ReplayCrash(const Environment& env,
       crash_corpus_config, env.binary_name, env.binary_hash));
   Environment run_crash_env = env;
   run_crash_env.load_shards_only = true;
+  run_crash_env.persistent_mode = false;
   Fuzz(run_crash_env, {}, "", callbacks_factory, stop_condition);
   if (env.report_crash_summary) {
     CrashSummary crash_summary{env.fuzztest_binary_identifier, env.test_name};
@@ -689,6 +726,16 @@ int CentipedeMain(const Environment& env,
   }
   stop_condition->SetStopTime(env.stop_at);
 
+  auto SaveStopReasonAndGetExitCode = [&]() -> int {
+    StopCondition::StopRequest stop_request;
+    const bool stop_requested = stop_condition->StopRequested(&stop_request);
+    if (!stop_requested) return EXIT_SUCCESS;
+    if (!env.stop_reason_file.empty()) {
+      WriteToLocalFile(env.stop_reason_file, stop_request.reason);
+    }
+    return stop_request.exit_code;
+  };
+
   if (!env.corpus_to_files.empty()) {
     Centipede::CorpusToFiles(env, env.corpus_to_files);
     return EXIT_SUCCESS;
@@ -704,14 +751,14 @@ int CentipedeMain(const Environment& env,
 
   if (!env.for_each_blob.empty()) {
     ForEachBlob(env, *stop_condition);
-    return stop_condition->ExitCode();
+    return SaveStopReasonAndGetExitCode();
   }
 
   if (!env.minimize_crash_file_path.empty()) {
     ByteArray crashy_input;
     ReadFromLocalFile(env.minimize_crash_file_path, crashy_input);
     MinimizeCrash(crashy_input, env, callbacks_factory, *stop_condition);
-    return stop_condition->ExitCode();
+    return SaveStopReasonAndGetExitCode();
   }
 
   // Just export the corpus from a local dir and exit.
@@ -770,7 +817,9 @@ int CentipedeMain(const Environment& env,
                 *serialized_target_config);
         FUZZTEST_CHECK_OK(target_config.status())
             << "Failed to deserialize target configuration";
-        updated_env.UpdateWithTargetConfig(*target_config);
+        if (!target_config->corpus_database.empty()) {
+          updated_env.UpdateWithTargetConfig(*target_config);
+        }
       }
     }
     if (!updated_env.fuzztest_corpus_database.empty()) {
@@ -785,7 +834,7 @@ int CentipedeMain(const Environment& env,
       }
       if (env.replay_crash) {
         ReplayCrash(updated_env, callbacks_factory, *stop_condition);
-        return stop_condition->ExitCode();
+        return SaveStopReasonAndGetExitCode();
       }
       if (env.export_crash) {
         return ExportCrash(updated_env);
@@ -799,7 +848,7 @@ int CentipedeMain(const Environment& env,
                      absl::Seconds(1))
           << "Time limit per fuzz test must be at least 1 second.";
       UpdateCorpusDatabase(updated_env, callbacks_factory, *stop_condition);
-      return stop_condition->ExitCode();
+      return SaveStopReasonAndGetExitCode();
     }
   }
 
@@ -812,11 +861,14 @@ int CentipedeMain(const Environment& env,
   std::string pcs_file_path;
   BinaryInfo binary_info = PopulateBinaryInfoAndSavePCsIfNecessary(
       env, callbacks_factory, pcs_file_path, *stop_condition);
+  if (stop_condition->StopRequested()) {
+    return SaveStopReasonAndGetExitCode();
+  }
 
   if (env.analyze) return Analyze(env);
 
   Fuzz(env, binary_info, pcs_file_path, callbacks_factory, *stop_condition);
-  return stop_condition->ExitCode();
+  return SaveStopReasonAndGetExitCode();
 
   // TODO: fniksic - Report the crash summary here if requested. What are the
   // binary identifier and the fuzz test name here?

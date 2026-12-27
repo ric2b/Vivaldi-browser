@@ -208,7 +208,7 @@ size_t OmniboxFieldTrial::GetProviderMaxMatches(
 
       if (kv_pair.first == "*") {
         default_max_matches_per_provider = v;
-      } else if (static_cast<AutocompleteProvider::Type>(k) == provider) {
+      } else if (k == static_cast<int>(provider)) {
         return v;
       }
     }
@@ -598,6 +598,7 @@ bool IsZeroSuggestPrefetchingEnabledInContext(
     metrics::OmniboxEventProto::PageClassification page_classification) {
   switch (page_classification) {
     case metrics::OmniboxEventProto::NTP_ZPS_PREFETCH:
+    case metrics::OmniboxEventProto::NTP_ACTION_CHIPS:
       return true;
     case metrics::OmniboxEventProto::SRP_ZPS_PREFETCH:
       return base::FeatureList::IsEnabled(

@@ -47,8 +47,7 @@ namespace {
 struct HlslWriterDecomposeStorageAccessTest : public core::ir::transform::TransformTest {
   protected:
     void SetUp() override {
-        mod.properties.Add(core::ir::Property::kAllow8BitIntegers,
-                           core::ir::Property::kAllow16BitFloats,
+        mod.properties.Add(core::ir::Property::kAllow16BitFloats,
                            core::ir::Property::kAllowBufferTypes);
     }
 };
@@ -89,9 +88,8 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, AccessChainFromUnnamedAccessChain) 
     auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
     b.Append(func->Block(), [&] {
         auto* x = b.Access(ty.ptr(storage, sb, core::Access::kReadWrite), var, 2_u);
-        auto* y = b.Access(ty.ptr(storage, Inner, core::Access::kReadWrite), x->Result(), 1_u);
-        b.Let("b", b.Load(b.Access(ty.ptr(storage, ty.u32(), core::Access::kReadWrite), y->Result(),
-                                   1_u)));
+        auto* y = b.Access(ty.ptr(storage, Inner, core::Access::kReadWrite), x, 1_u);
+        b.Let("b", b.Load(b.Access(ty.ptr(storage, ty.u32(), core::Access::kReadWrite), y, 1_u)));
         b.Return(func);
     });
 
@@ -1706,9 +1704,10 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixLoad) {
 
     auto* func = b.Function("foo", ty.void_());
     b.Append(func->Block(), [&] {
-        auto* load = b.CallExplicit(sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
-                                    Vector<core::ir::TemplateParameter, 1>{sm_ty}, var, 0_u,
-                                    b.Constant(false), 8_u);
+        auto* load = b.CallExplicit(
+            sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{sm_ty, core::Majorness::kRowMajor}, var, 0_u,
+            8_u);
         b.Let("x", load);
         b.Return(func);
     });
@@ -1720,7 +1719,7 @@ $B1: {  # root
 
 %foo = func():void {
   $B2: {
-    %3:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>> %v, 0u, false, 8u
+    %3:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>, row_major> %v, 0u, 8u
     %x:subgroup_matrix_left<f32, 8, 8> = let %3
     ret
   }
@@ -1759,9 +1758,10 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixLoad_SignedOff
     auto* stride = b.FunctionParam("stride", ty.i32());
     func->SetParams({offset, stride});
     b.Append(func->Block(), [&] {
-        auto* load = b.CallExplicit(sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
-                                    Vector<core::ir::TemplateParameter, 1>{sm_ty}, var, offset,
-                                    b.Constant(false), stride);
+        auto* load = b.CallExplicit(
+            sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{sm_ty, core::Majorness::kRowMajor}, var, offset,
+            stride);
         b.Let("x", load);
         b.Return(func);
     });
@@ -1773,7 +1773,7 @@ $B1: {  # root
 
 %foo = func(%offset:i32, %stride:i32):void {
   $B2: {
-    %5:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>> %v, %offset, false, %stride
+    %5:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>, row_major> %v, %offset, %stride
     %x:subgroup_matrix_left<f32, 8, 8> = let %5
     ret
   }
@@ -1814,9 +1814,10 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixLoadColMajor) 
 
     auto* func = b.Function("foo", ty.void_());
     b.Append(func->Block(), [&] {
-        auto* load = b.CallExplicit(sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
-                                    Vector<core::ir::TemplateParameter, 1>{sm_ty}, var, 0_u,
-                                    b.Constant(true), 8_u);
+        auto* load = b.CallExplicit(
+            sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{sm_ty, core::Majorness::kColMajor}, var, 0_u,
+            8_u);
         b.Let("x", load);
         b.Return(func);
     });
@@ -1828,7 +1829,7 @@ $B1: {  # root
 
 %foo = func():void {
   $B2: {
-    %3:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>> %v, 0u, true, 8u
+    %3:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>, col_major> %v, 0u, 8u
     %x:subgroup_matrix_left<f32, 8, 8> = let %3
     ret
   }
@@ -2020,9 +2021,10 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixLoadDynamicStr
     func->SetParams({stride_param});
 
     b.Append(func->Block(), [&] {
-        auto* load = b.CallExplicit(sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
-                                    Vector<core::ir::TemplateParameter, 1>{sm_ty}, var, 0_u,
-                                    b.Constant(false), stride_param);
+        auto* load = b.CallExplicit(
+            sm_ty, core::BuiltinFn::kSubgroupMatrixLoad,
+            Vector<core::ir::TemplateParameter, 2>{sm_ty, core::Majorness::kRowMajor}, var, 0_u,
+            stride_param);
         b.Let("x", load);
         b.Return(func);
     });
@@ -2034,7 +2036,7 @@ $B1: {  # root
 
 %foo = func(%stride:u32):void {
   $B2: {
-    %4:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>> %v, 0u, false, %stride
+    %4:subgroup_matrix_left<f32, 8, 8> = subgroupMatrixLoad<subgroup_matrix_left<f32, 8, 8>, row_major> %v, 0u, %stride
     %x:subgroup_matrix_left<f32, 8, 8> = let %4
     ret
   }
@@ -2074,8 +2076,9 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixStore) {
     func->SetParams({mat_param});
 
     b.Append(func->Block(), [&] {
-        b.Call(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore, var, 0_u, mat_param,
-               b.Constant(false), 8_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, var, 0_u,
+                       mat_param, 8_u);
         b.Return(func);
     });
 
@@ -2086,7 +2089,7 @@ $B1: {  # root
 
 %foo = func(%mat:subgroup_matrix_left<f32, 8, 8>):void {
   $B2: {
-    %4:void = subgroupMatrixStore %v, 0u, %mat, false, 8u
+    %4:void = subgroupMatrixStore<row_major> %v, 0u, %mat, 8u
     ret
   }
 }
@@ -2125,8 +2128,9 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixStore_SignedOf
     func->SetParams({mat_param, offset, stride});
 
     b.Append(func->Block(), [&] {
-        b.Call(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore, var, offset, mat_param,
-               b.Constant(false), stride);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, var,
+                       offset, mat_param, stride);
         b.Return(func);
     });
 
@@ -2137,7 +2141,7 @@ $B1: {  # root
 
 %foo = func(%mat:subgroup_matrix_left<f32, 8, 8>, %offset:i32, %stride:i32):void {
   $B2: {
-    %6:void = subgroupMatrixStore %v, %offset, %mat, false, %stride
+    %6:void = subgroupMatrixStore<row_major> %v, %offset, %mat, %stride
     ret
   }
 }
@@ -2179,8 +2183,9 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixStoreColMajor)
     func->SetParams({mat_param});
 
     b.Append(func->Block(), [&] {
-        b.Call(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore, var, 0_u, mat_param,
-               b.Constant(true), 8_u);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kColMajor}, var, 0_u,
+                       mat_param, 8_u);
         b.Return(func);
     });
 
@@ -2191,7 +2196,7 @@ $B1: {  # root
 
 %foo = func(%mat:subgroup_matrix_left<f32, 8, 8>):void {
   $B2: {
-    %4:void = subgroupMatrixStore %v, 0u, %mat, true, 8u
+    %4:void = subgroupMatrixStore<col_major> %v, 0u, %mat, 8u
     ret
   }
 }
@@ -2379,8 +2384,9 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StorageSubgroupMatrixStoreDynamicSt
     func->SetParams({mat_param, stride_param});
 
     b.Append(func->Block(), [&] {
-        b.Call(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore, var, 0_u, mat_param,
-               b.Constant(false), stride_param);
+        b.CallExplicit(ty.void_(), core::BuiltinFn::kSubgroupMatrixStore,
+                       Vector<core::ir::TemplateParameter, 1>{core::Majorness::kRowMajor}, var, 0_u,
+                       mat_param, stride_param);
         b.Return(func);
     });
 
@@ -2391,7 +2397,7 @@ $B1: {  # root
 
 %foo = func(%mat:subgroup_matrix_left<f32, 8, 8>, %stride:u32):void {
   $B2: {
-    %5:void = subgroupMatrixStore %v, 0u, %mat, false, %stride
+    %5:void = subgroupMatrixStore<row_major> %v, 0u, %mat, %stride
     ret
   }
 }
@@ -2470,10 +2476,9 @@ $B1: {  # root
 %foo = @fragment func():void {
   $B2: {
     %3:ptr<function, i32, read_write> = var 0i
-    %4:i32 = sub 0i, 123i
-    %5:void = %v.InterlockedAdd 16u, %4, %3
-    %6:i32 = load %3
-    %x:i32 = let %6
+    %4:void = %v.InterlockedAdd 16u, -123i, %3
+    %5:i32 = load %3
+    %x:i32 = let %5
     ret
   }
 }
@@ -2552,12 +2557,11 @@ $B1: {  # root
     %4:u32 = mul %3, 32u
     %5:u32 = mul %3, 4u
     %6:ptr<function, i32, read_write> = var 0i
-    %7:i32 = sub 0i, 123i
-    %8:u32 = add 16u, %4
-    %9:u32 = add %8, %5
-    %10:void = %v.InterlockedAdd %9, %7, %6
-    %11:i32 = load %6
-    %x:i32 = let %11
+    %7:u32 = add 16u, %4
+    %8:u32 = add %7, %5
+    %9:void = %v.InterlockedAdd %8, -123i, %6
+    %10:i32 = load %6
+    %x:i32 = let %10
     ret
   }
 }
@@ -2601,10 +2605,9 @@ $B1: {  # root
 %foo = @fragment func():void {
   $B2: {
     %3:ptr<function, i32, read_write> = var 0i
-    %4:i32 = sub 0i, 123i
-    %5:void = %v.InterlockedAdd 0u, %4, %3
-    %6:i32 = load %3
-    %x:i32 = let %6
+    %4:void = %v.InterlockedAdd 0u, -123i, %3
+    %5:i32 = load %3
+    %x:i32 = let %5
     ret
   }
 }
@@ -3081,12 +3084,17 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreVecF32) {
     var->SetBindingPoint(0, 0);
     b.ir.root_block->Append(var);
 
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val0 = b.FunctionParam("val0", ty.f32());
+    auto* val1 = b.FunctionParam("val1", ty.f32());
+    auto* val2 = b.FunctionParam("val2", ty.f32());
+    auto* val3 = b.FunctionParam("val3", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val0, val1, val2, val3});
     b.Append(func->Block(), [&] {
-        b.StoreVectorElement(var, 0_u, 2_f);
-        b.StoreVectorElement(var, 1_u, 4_f);
-        b.StoreVectorElement(var, 2_u, 8_f);
-        b.StoreVectorElement(var, 3_u, 16_f);
+        b.StoreVectorElement(var, 0_u, val0);
+        b.StoreVectorElement(var, 1_u, val1);
+        b.StoreVectorElement(var, 2_u, val2);
+        b.StoreVectorElement(var, 3_u, val3);
         b.Return(func);
     });
 
@@ -3095,12 +3103,12 @@ $B1: {  # root
   %v:ptr<storage, vec4<f32>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val0:f32, %val1:f32, %val2:f32, %val3:f32):void {
   $B2: {
-    store_vector_element %v, 0u, 2.0f
-    store_vector_element %v, 1u, 4.0f
-    store_vector_element %v, 2u, 8.0f
-    store_vector_element %v, 3u, 16.0f
+    store_vector_element %v, 0u, %val0
+    store_vector_element %v, 1u, %val1
+    store_vector_element %v, 2u, %val2
+    store_vector_element %v, 3u, %val3
     ret
   }
 }
@@ -3112,16 +3120,16 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val0:f32, %val1:f32, %val2:f32, %val3:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 2.0f
-    %4:void = %v.Store 0u, %3
-    %5:u32 = bitcast<u32> 4.0f
-    %6:void = %v.Store 4u, %5
-    %7:u32 = bitcast<u32> 8.0f
-    %8:void = %v.Store 8u, %7
-    %9:u32 = bitcast<u32> 16.0f
-    %10:void = %v.Store 12u, %9
+    %7:u32 = bitcast<u32> %val0
+    %8:void = %v.Store 0u, %7
+    %9:u32 = bitcast<u32> %val1
+    %10:void = %v.Store 4u, %9
+    %11:u32 = bitcast<u32> %val2
+    %12:void = %v.Store 8u, %11
+    %13:u32 = bitcast<u32> %val3
+    %14:void = %v.Store 12u, %13
     ret
   }
 }
@@ -3136,9 +3144,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreScalar) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(var, 2_f);
+        b.Store(var, val);
         b.Return(func);
     });
 
@@ -3147,9 +3157,9 @@ $B1: {  # root
   %v:ptr<storage, f32, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    store %v, 2.0f
+    store %v, %val
     ret
   }
 }
@@ -3161,10 +3171,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 2.0f
-    %4:void = %v.Store 0u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 0u, %4
     ret
   }
 }
@@ -3219,9 +3229,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreVectorElement) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.StoreVectorElement(var, 1_u, 2_f);
+        b.StoreVectorElement(var, 1_u, val);
         b.Return(func);
     });
 
@@ -3230,9 +3242,9 @@ $B1: {  # root
   %v:ptr<storage, vec3<f32>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    store_vector_element %v, 1u, 2.0f
+    store_vector_element %v, 1u, %val
     ret
   }
 }
@@ -3244,10 +3256,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 2.0f
-    %4:void = %v.Store 4u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 4u, %4
     ret
   }
 }
@@ -3302,9 +3314,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreVector) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.vec3f());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(var, b.Composite(ty.vec3f(), 2_f, 3_f, 4_f));
+        b.Store(var, val);
         b.Return(func);
     });
 
@@ -3313,9 +3327,9 @@ $B1: {  # root
   %v:ptr<storage, vec3<f32>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:vec3<f32>):void {
   $B2: {
-    store %v, vec3<f32>(2.0f, 3.0f, 4.0f)
+    store %v, %val
     ret
   }
 }
@@ -3327,10 +3341,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:vec3<f32>):void {
   $B2: {
-    %3:vec3<u32> = bitcast<vec3<u32>> vec3<f32>(2.0f, 3.0f, 4.0f)
-    %4:void = %v.Store3 0u, %3
+    %4:vec3<u32> = bitcast<vec3<u32>> %val
+    %5:void = %v.Store3 0u, %4
     ret
   }
 }
@@ -3386,10 +3400,12 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreMatrixElement) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
         b.StoreVectorElement(
-            b.Access(ty.ptr<storage, vec3<f32>, core::Access::kReadWrite>(), var, 1_u), 2_u, 5_f);
+            b.Access(ty.ptr<storage, vec3<f32>, core::Access::kReadWrite>(), var, 1_u), 2_u, val);
         b.Return(func);
     });
 
@@ -3398,10 +3414,10 @@ $B1: {  # root
   %v:ptr<storage, mat2x3<f32>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:ptr<storage, vec3<f32>, read_write> = access %v, 1u
-    store_vector_element %3, 2u, 5.0f
+    %4:ptr<storage, vec3<f32>, read_write> = access %v, 1u
+    store_vector_element %4, 2u, %val
     ret
   }
 }
@@ -3413,10 +3429,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 5.0f
-    %4:void = %v.Store 24u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 24u, %4
     ret
   }
 }
@@ -3473,10 +3489,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreMatrixColumn) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.vec3f());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(b.Access(ty.ptr<storage, vec3<f32>, core::Access::kReadWrite>(), var, 1_u),
-                b.Splat<vec3<f32>>(5_f));
+        b.Store(b.Access(ty.ptr<storage, vec3<f32>, core::Access::kReadWrite>(), var, 1_u), val);
         b.Return(func);
     });
 
@@ -3485,10 +3502,10 @@ $B1: {  # root
   %v:ptr<storage, mat2x3<f32>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:vec3<f32>):void {
   $B2: {
-    %3:ptr<storage, vec3<f32>, read_write> = access %v, 1u
-    store %3, vec3<f32>(5.0f)
+    %4:ptr<storage, vec3<f32>, read_write> = access %v, 1u
+    store %4, %val
     ret
   }
 }
@@ -3500,10 +3517,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:vec3<f32>):void {
   $B2: {
-    %3:vec3<u32> = bitcast<vec3<u32>> vec3<f32>(5.0f)
-    %4:void = %v.Store3 16u, %3
+    %4:vec3<u32> = bitcast<vec3<u32>> %val
+    %5:void = %v.Store3 16u, %4
     ret
   }
 }
@@ -3666,9 +3683,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreArrayElement) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 3_u), 1_f);
+        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 3_u), val);
         b.Return(func);
     });
 
@@ -3677,10 +3696,10 @@ $B1: {  # root
   %v:ptr<storage, array<f32, 5>, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:ptr<storage, f32, read_write> = access %v, 3u
-    store %3, 1.0f
+    %4:ptr<storage, f32, read_write> = access %v, 3u
+    store %4, %val
     ret
   }
 }
@@ -3692,10 +3711,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 1.0f
-    %4:void = %v.Store 12u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 12u, %4
     ret
   }
 }
@@ -3828,9 +3847,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreStructMember) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 1_u), 3_f);
+        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 1_u), val);
         b.Return(func);
     });
 
@@ -3844,10 +3865,10 @@ $B1: {  # root
   %v:ptr<storage, SB, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:ptr<storage, f32, read_write> = access %v, 1u
-    store %3, 3.0f
+    %4:ptr<storage, f32, read_write> = access %v, 1u
+    store %4, %val
     ret
   }
 }
@@ -3864,10 +3885,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 3.0f
-    %4:void = %v.Store 4u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 4u, %4
     ret
   }
 }
@@ -3953,9 +3974,11 @@ TEST_F(HlslWriterDecomposeStorageAccessTest, StoreStructNested) {
     var->SetBindingPoint(0, 0);
 
     b.ir.root_block->Append(var);
-    auto* func = b.Function("foo", ty.void_(), core::ir::Function::PipelineStage::kFragment);
+    auto* val = b.FunctionParam("val", ty.f32());
+    auto* func = b.Function("foo", ty.void_());
+    func->SetParams({val});
     b.Append(func->Block(), [&] {
-        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 1_u, 0_u), 2_f);
+        b.Store(b.Access(ty.ptr<storage, f32, core::Access::kReadWrite>(), var, 1_u, 0_u), val);
         b.Return(func);
     });
 
@@ -3979,10 +4002,10 @@ $B1: {  # root
   %v:ptr<storage, SB, read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:ptr<storage, f32, read_write> = access %v, 1u, 0u
-    store %3, 2.0f
+    %4:ptr<storage, f32, read_write> = access %v, 1u, 0u
+    store %4, %val
     ret
   }
 }
@@ -4009,10 +4032,10 @@ $B1: {  # root
   %v:hlsl.byte_address_buffer<read_write> = var undef @binding_point(0, 0)
 }
 
-%foo = @fragment func():void {
+%foo = func(%val:f32):void {
   $B2: {
-    %3:u32 = bitcast<u32> 2.0f
-    %4:void = %v.Store 16u, %3
+    %4:u32 = bitcast<u32> %val
+    %5:void = %v.Store 16u, %4
     ret
   }
 }

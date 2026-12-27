@@ -44,14 +44,15 @@ import * as ComputedStyle from '../../models/computed_style/computed_style.js';
 import * as PanelCommon from '../../panels/common/common.js';
 import type * as Adorners from '../../ui/components/adorners/adorners.js';
 import * as UI from '../../ui/legacy/legacy.js';
+import * as SettingsUI from '../../ui/settings/settings.js';
 import * as VisualLogging from '../../ui/visual_logging/visual_logging.js';
 
 import {AccessibilityTreeView} from './AccessibilityTreeView.js';
 import {ColorSwatchPopoverIcon} from './ColorSwatchPopoverIcon.js';
 import * as ElementsComponents from './components/components.js';
 import {ComputedStyleWidget} from './ComputedStyleWidget.js';
+import {DOMTreeWidget, type ElementsTreeOutline} from './DOMTreeWidget.js';
 import elementsPanelStyles from './elementsPanel.css.js';
-import {DOMTreeWidget, type ElementsTreeOutline} from './ElementsTreeOutline.js';
 import {LayoutPane} from './LayoutPane.js';
 import type {MarkerDecorator} from './MarkerDecorator.js';
 import {MetricsSidebarPane} from './MetricsSidebarPane.js';
@@ -64,59 +65,59 @@ import {
 
 const UIStrings = {
   /**
-   * @description Placeholder text for the search box the Elements Panel. Selector refers to CSS
+   * @description Placeholder text for the search box in the Elements panel. Selector refers to CSS
    * selectors.
    */
   findByStringSelectorOrXpath: 'Find by string, selector, or `XPath`',
   /**
-   * @description Tooltip for the the Computed Styles sidebar toggle in the Styles pane. Command to
+   * @description Tooltip for the computed styles sidebar toggle in the Styles tab of the Elements panel. Command to
    * open/show the sidebar.
    */
-  showComputedStylesSidebar: 'Show Computed Styles sidebar',
+  showComputedStylesSidebar: 'Show Computed styles sidebar',
   /**
-   * @description Tooltip for the the Computed Styles sidebar toggle in the Styles pane. Command to
+   * @description Tooltip for the computed styles sidebar toggle in the Styles tab of the Elements panel. Command to
    * close/hide the sidebar.
    */
-  hideComputedStylesSidebar: 'Hide Computed Styles sidebar',
+  hideComputedStylesSidebar: 'Hide Computed styles sidebar',
   /**
    * @description Screen reader announcement when the computed styles sidebar is shown in the Elements panel.
    */
-  computedStylesShown: 'Computed Styles sidebar shown',
+  computedStylesShown: 'Computed styles sidebar shown',
   /**
    * @description Screen reader announcement when the computed styles sidebar is hidden in the Elements panel.
    */
-  computedStylesHidden: 'Computed Styles sidebar hidden',
+  computedStylesHidden: 'Computed styles sidebar hidden',
   /**
-   * @description Title of a pane in the Elements panel that shows computed styles for the selected
+   * @description Title of a tab in the Elements panel sidebar that shows computed styles for the selected
    * HTML element. Computed styles are the final, actual styles of the element, including all
    * implicit and specified styles.
    */
   computed: 'Computed',
   /**
-   * @description Title of a pane in the Elements panel that shows the CSS styles for the selected
+   * @description Title of a tab in the Elements panel sidebar that shows the CSS styles for the selected
    * HTML element.
    */
   styles: 'Styles',
   /**
-   * @description A context menu item to reveal a node in the DOM tree of the Elements Panel
+   * @description A context menu item to reveal a node in the DOM tree of the Elements panel.
    */
   openInElementsPanel: 'Open in Elements panel',
   /**
    * @description Warning/error text displayed when a node cannot be found in the current page.
    */
-  nodeCannotBeFoundInTheCurrent: 'Node cannot be found in the current page.',
+  nodeCannotBeFoundInTheCurrent: 'Node cannot be found in the current page',
   /**
    * @description Console warning when a user tries to reveal a non-node type Remote Object. A remote
    * object is a JavaScript object that is not stored in DevTools, that DevTools has a connection to.
    * It should correspond to a local node.
    */
-  theRemoteObjectCouldNotBe: 'The remote object could not be resolved to a valid node.',
+  theRemoteObjectCouldNotBe: 'The remote object could not be resolved to a valid node',
   /**
    * @description Console warning when the user tries to reveal a deferred DOM Node that resolves as
    * null. A deferred DOM node is a node we know about but have not yet fetched from the backend (we
    * defer the work until later).
    */
-  theDeferredDomNodeCouldNotBe: 'The deferred `DOM` Node could not be resolved to a valid node.',
+  theDeferredDomNodeCouldNotBe: 'The deferred `DOM` Node could not be resolved to a valid node',
   /**
    * @description Text in Elements Panel of the Elements panel. Shows the current CSS Pseudo-classes
    * applicable to the selected HTML element.
@@ -227,7 +228,14 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
     return this.#domTreeWidget.getTreeOutlineForTesting();
   }
 
-  constructor(targetManager?: SDK.TargetManager.TargetManager, settings?: Common.Settings.Settings) {
+  getDOMTreeWidgetForTesting(): DOMTreeWidget {
+    return this.#domTreeWidget;
+  }
+
+  constructor(
+      targetManager?: SDK.TargetManager.TargetManager,
+      settings?: Common.Settings.Settings,
+  ) {
     super('elements');
     this.#targetManager = targetManager ?? SDK.TargetManager.TargetManager.instance();
     this.#settings = settings ?? Common.Settings.Settings.instance();
@@ -294,7 +302,8 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
 
     this.metricsWidget = new MetricsSidebarPane(this.#computedStyleModel);
 
-    this.#settings.moduleSetting('sidebar-position').addChangeListener(this.updateSidebarPosition.bind(this));
+    this.#settings.resolve(SettingsUI.MainSettings.sidebarPositionSettingDescriptor)
+        .addChangeListener(this.updateSidebarPosition.bind(this));
     this.updateSidebarPosition();
 
     this.cssStyleTrackerByCSSModel = new Map();
@@ -859,7 +868,8 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
 
         // If any of these properties are undefined or reset to an invalid value,
         // this means the search/highlight request is outdated.
-        const highlightRequestValid = this.searchConfig && this.searchResults && (this.currentSearchResultIndex !== -1);
+        const highlightRequestValid =
+            this.searchConfig && this.searchResults && (this.currentSearchResultIndex === index);
         if (highlightRequestValid) {
           this.highlightCurrentSearchResult();
         }
@@ -868,12 +878,11 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
     }
 
     void searchResult.node.scrollIntoView();
-    if (searchResult.node) {
-      this.#domTreeWidget.highlightMatch(searchResult.node, this.searchConfig?.query);
-    }
+    this.#domTreeWidget.highlightMatch(searchResult.node, this.searchConfig?.query);
   }
 
   private hideSearchHighlights(): void {
+    SDK.OverlayModel.OverlayModel.hideDOMNodeHighlight(this.#targetManager);
     if (!this.searchResults?.length || this.currentSearchResultIndex === -1) {
       return;
     }
@@ -1180,7 +1189,7 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
       return;
     }  // We can't reparent extension iframes.
 
-    const position = this.#settings.moduleSetting('sidebar-position').get();
+    const position = this.#settings.resolve(SettingsUI.MainSettings.sidebarPositionSettingDescriptor).get();
     let splitMode = SplitMode.HORIZONTAL;
     if (position === 'right' || (position === 'auto' && this.splitWidget.element.offsetWidth > 680)) {
       splitMode = SplitMode.VERTICAL;
@@ -1295,7 +1304,7 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
   }
 
   toggleHideElement(node: SDK.DOMModel.DOMNode): void {
-    this.#domTreeWidget.toggleHideElement(node);
+    void this.#domTreeWidget.toggleHideElement(node);
   }
 
   toggleEditAsHTML(node: SDK.DOMModel.DOMNode): void {
@@ -1307,7 +1316,7 @@ export class ElementsPanel extends UI.Panel.Panel implements UI.SearchableView.S
   }
 
   copyStyles(node: SDK.DOMModel.DOMNode): void {
-    this.#domTreeWidget.copyStyles(node);
+    void this.#domTreeWidget.copyStyles(node);
   }
 
   protected static firstInspectElementCompletedForTest = function(): void {};

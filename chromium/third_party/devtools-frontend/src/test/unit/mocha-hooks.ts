@@ -2,10 +2,10 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+import sinon from 'sinon';
+
 export const mochaHooks = {
-  async afterEach() {
-    // Use the ESM module as the file pull CJS
-    const sinon = await import('sinon');
+  async afterEach(): Promise<void> {
     await sinon.clock?.runAllAsync();
     sinon.restore();
   },

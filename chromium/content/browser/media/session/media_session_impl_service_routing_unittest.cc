@@ -13,7 +13,9 @@
 #include "base/time/time.h"
 #include "content/browser/media/session/media_session_impl.h"
 #include "content/browser/media/session/mock_media_session_service_impl.h"
+#include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/public/browser/media_session_player_observer.h"
+#include "content/public/test/navigation_simulator.h"
 #include "content/public/test/test_media_session_client.h"
 #include "content/test/test_render_view_host.h"
 #include "content/test/test_web_contents.h"
@@ -347,6 +349,27 @@ TEST_F(MediaSessionImplServiceRoutingTest,
   CreateServiceForFrame(sub_frame_);
 
   ASSERT_EQ(services_[sub_frame_].get(), ComputeServiceForRouting());
+}
+
+TEST_F(MediaSessionImplServiceRoutingTest,
+       MainFrameProducesAudio_CrossOriginSubFrameHasService_NotRouted) {
+  auto* cross_origin_sub_frame = static_cast<TestRenderFrameHost*>(
+      NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("http://www.cross-origin.com"),
+          main_frame_->AppendChild("cross_origin_sub_frame")));
+
+  StartPlayerForFrame(main_frame_);
+  CreateServiceForFrame(cross_origin_sub_frame);
+
+  EXPECT_EQ(nullptr, ComputeServiceForRouting());
+}
+
+TEST_F(MediaSessionImplServiceRoutingTest,
+       MainFrameProducesAudio_SameOriginSubFrameHasService_Routed) {
+  StartPlayerForFrame(main_frame_);
+  CreateServiceForFrame(sub_frame_);
+
+  EXPECT_EQ(services_[sub_frame_].get(), ComputeServiceForRouting());
 }
 
 TEST_F(MediaSessionImplServiceRoutingTest,
@@ -1484,6 +1507,36 @@ TEST_F(MediaSessionImplServiceRoutingThrottleTest,
 
     observer.WaitForExpectedPosition(expected_position);
   }
+}
+
+TEST_F(MediaSessionImplServiceRoutingTest, InactiveFrameIgnoredForRouting) {
+  CreateServiceForFrame(main_frame_);
+  CreateServiceForFrame(sub_frame_);
+  StartPlayerForFrame(sub_frame_);
+
+  ASSERT_EQ(services_[sub_frame_].get(), ComputeServiceForRouting());
+
+  // Make sub_frame inactive.
+  static_cast<RenderFrameHostImpl*>(sub_frame_.get())
+      ->SetLifecycleState(
+          RenderFrameHostLifecycleStateImpl::kRunningUnloadHandlers);
+  ASSERT_FALSE(sub_frame_->IsActive());
+
+  // sub_frame must not be routed. main_frame (which is active) should be
+  // routed.
+  ASSERT_EQ(services_[main_frame_].get(), ComputeServiceForRouting());
+}
+
+TEST_F(MediaSessionImplServiceRoutingTest, CannotAddPlayerForInactiveFrame) {
+  static_cast<RenderFrameHostImpl*>(sub_frame_.get())
+      ->SetLifecycleState(
+          RenderFrameHostLifecycleStateImpl::kRunningUnloadHandlers);
+  ASSERT_FALSE(sub_frame_->IsActive());
+
+  auto observer = std::make_unique<NiceMock<MockMediaSessionPlayerObserver>>(
+      sub_frame_, MediaAudioVideoState::kAudioOnly,
+      media::MediaContentType::kPersistent);
+  EXPECT_FALSE(GetMediaSession()->AddPlayer(observer.get(), 0));
 }
 
 class MediaSessionImplServiceRoutingFencedFrameTest

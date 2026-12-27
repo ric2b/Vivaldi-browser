@@ -5,6 +5,8 @@
 package org.chromium.chrome.browser.compositor.overlays.strip;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -28,7 +30,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
-import org.robolectric.annotation.Config;
 
 import org.chromium.base.Token;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -38,16 +39,15 @@ import org.chromium.chrome.browser.compositor.layouts.components.CompositorButto
 import org.chromium.chrome.browser.compositor.overlays.strip.TabLoadTracker.TabLoadTrackerCallback;
 import org.chromium.chrome.browser.compositor.overlays.strip.TabStripIphController.IphType;
 import org.chromium.chrome.browser.feature_engagement.TrackerFactory;
-import org.chromium.chrome.browser.tab.MediaState;
 import org.chromium.chrome.browser.user_education.IphCommand;
 import org.chromium.chrome.browser.user_education.UserEducationHelper;
 import org.chromium.components.feature_engagement.FeatureConstants;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.tabs.TabAlert;
 import org.chromium.ui.base.LocalizationUtils;
 
 /** Unit tests for {@link TabStripIphController}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class TabStripIphControllerUnitTest {
     private static final float TAB_STRIP_HEIGHT = 40f;
     private static final float TAB_WIDTH = 150f;
@@ -109,7 +109,7 @@ public class TabStripIphControllerUnitTest {
                         mUpdateHost,
                         /* incognito= */ false,
                         /* isPinned= */ false,
-                        MediaState.NONE);
+                        /* alertState= */ TabAlert.NONE);
         mGroupTitle.setWidth(GROUP_TITLE_WIDTH);
         mGroupTitle.setHeight(TAB_STRIP_HEIGHT);
         mTab.setWidth(TAB_WIDTH);
@@ -305,7 +305,7 @@ public class TabStripIphControllerUnitTest {
 
         // Assert: feature name and iph string.
         assertEquals(FeatureConstants.GLIC_PROMO_ANDROID_FEATURE, cmd.featureName);
-        assertEquals(R.string.iph_glic_promo_text, cmd.stringId);
+        assertEquals(R.string.iph_tab_strip_glic_promo_text, cmd.stringId);
 
         // Assert: anchor rect bounds.
         assertEquals(10, cmd.anchorRect.left);
@@ -329,5 +329,12 @@ public class TabStripIphControllerUnitTest {
         // Assert: anchor rect bounds.
         Rect anchorRect = cmd.anchorRect;
         assertEquals("Iph anchor rect bottom bound is incorrect ", 40, anchorRect.bottom);
+
+        // Assert: show and dismiss callbacks update isVerticalTabsIphShowing().
+        assertFalse(mController.isVerticalTabsIphShowing());
+        cmd.onShowCallback.run();
+        assertTrue(mController.isVerticalTabsIphShowing());
+        cmd.onDismissCallback.run();
+        assertFalse(mController.isVerticalTabsIphShowing());
     }
 }

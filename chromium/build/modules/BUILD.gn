@@ -95,7 +95,7 @@ if (use_unified_system_module) {
   if (is_win) {
     foreach(include_flag, current_win_toolchain_data.include_flags_I_list) {
       system_headers +=
-          expand_directory(string_replace(include_flag, "/I", "", 1), true)
+          expand_directory(string_replace(string_replace(include_flag, "/I", "", 1), "../../chromium/", "//",1) , true)
     }
   } else if (is_ios) {
     extra_headers += [ ":ios_sysroot(${default_toolchain})" ]

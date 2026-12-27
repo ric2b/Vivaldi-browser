@@ -205,6 +205,7 @@ public class ExternalNavigationHandlerTest {
 
     @Before
     public void setUp() {
+        mDelegate.reset();
         mRealApplicationContext = ContextUtils.getApplicationContext();
         mContext = new TestContext(InstrumentationRegistry.getTargetContext(), mDelegate);
         mModalDialogManager = new FakeModalDialogManager(ModalDialogManager.ModalDialogType.APP);
@@ -450,7 +451,8 @@ public class ExternalNavigationHandlerTest {
                     "intent:chrome-urls#Intent;package=com.android.chrome;scheme=CHROME;end;",
                     "intent://com.android.chrome.FileProvider/foo.html#Intent;scheme=content;end;",
                     "intent://com.android.chrome.FileProvider/foo.html#Intent;scheme=CONTENT;end;",
-                    "intent:///x.mhtml#Intent;package=com.android.chrome;action=android.intent.action.VIEW;scheme=file;end;"
+                    "intent:///x.mhtml#Intent;package=com.android.chrome;action="
+                            + "android.intent.action.VIEW;scheme=file;end;"
                 };
         for (String url : urlsToIgnore) {
             checkUrl(url, redirectHandlerForLinkClick())
@@ -2260,6 +2262,31 @@ public class ExternalNavigationHandlerTest {
 
     @Test
     @SmallTest
+    public void testReparentTopLevelNavigationToSamePwaWhenInScope() {
+        mDelegate.add(new IntentActivity(YOUTUBE_MOBILE_URL, YOUTUBE_PACKAGE_NAME));
+        mDelegate.setIsUrlInPwaScope(true);
+
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(
+                                new GURL(SEARCH_RESULT_URL_FOR_TOM_HANKS), false)
+                        .setOpenInNewTab(true)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(true)
+                        .setIsTabInPWA(true)
+                        .setIsInitialNavigationInFrame(true)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(
+                OverrideUrlLoadingResultType.OVERRIDE_WITH_REPARENT_TO_SAME_PWA,
+                result.getResultType());
+        Assert.assertNull(mUrlHandler.mStartActivityIntent);
+    }
+
+    @Test
+    @SmallTest
     public void testDoNotReparentTopLevelNavigationWithSpecializedHandler() {
         mDelegate.add(new IntentActivity(YOUTUBE_MOBILE_URL, YOUTUBE_PACKAGE_NAME));
 
@@ -2297,6 +2324,116 @@ public class ExternalNavigationHandlerTest {
         OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
         Assert.assertEquals(OverrideUrlLoadingResultType.NO_OVERRIDE, result.getResultType());
         Assert.assertTrue(mUrlHandler.mStartActivityIntent == null);
+    }
+
+    @Test
+    @SmallTest
+    public void testDesktopBrowserSameTabNavigation_blocksCapturing() {
+        // Verifies that same-tab HTTP/HTTPS navigations in a browser tab are blocked from capturing
+        // when in Desktop Windowing Mode, keeping the user in the browser.
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        mDelegate.add(new IntentActivity(YOUTUBE_URL, YOUTUBE_PACKAGE_NAME));
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(new GURL(YOUTUBE_URL), false)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(true)
+                        .setIsTabInBrowser(true)
+                        .setIsInitialNavigationInFrame(false)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(OverrideUrlLoadingResultType.NO_OVERRIDE, result.getResultType());
+        Assert.assertNull(mUrlHandler.mStartActivityIntent);
+    }
+
+    @Test
+    @SmallTest
+    public void testDesktopBrowserSameTabNavigation_doesNotBlockIfInitial() {
+        // Verifies that initial navigations (like loading a URL in a new tab) are not blocked from
+        // capturing, even when in Desktop Windowing Mode.
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        mDelegate.add(new IntentActivity(YOUTUBE_URL, YOUTUBE_PACKAGE_NAME));
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(new GURL(YOUTUBE_URL), false)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(true)
+                        .setIsTabInBrowser(true)
+                        .setIsInitialNavigationInFrame(true)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(
+                OverrideUrlLoadingResultType.OVERRIDE_WITH_EXTERNAL_INTENT, result.getResultType());
+        Assert.assertNotNull(mUrlHandler.mStartActivityIntent);
+    }
+
+    @Test
+    @SmallTest
+    public void testDesktopBrowserSameTabNavigation_doesNotBlockIfNotDesktop() {
+        // Verifies that standard mobile navigations are not blocked by the same-tab Desktop mode
+        // rule.
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        mDelegate.add(new IntentActivity(YOUTUBE_URL, YOUTUBE_PACKAGE_NAME));
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(new GURL(YOUTUBE_URL), false)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(false)
+                        .setIsTabInBrowser(true)
+                        .setIsInitialNavigationInFrame(false)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(
+                OverrideUrlLoadingResultType.OVERRIDE_WITH_EXTERNAL_INTENT, result.getResultType());
+        Assert.assertNotNull(mUrlHandler.mStartActivityIntent);
+    }
+
+    @Test
+    @SmallTest
+    public void testDesktopBrowserSameTabNavigation_doesNotBlockIfNotBrowserTab() {
+        // Verifies that same-tab navigations occurring in non-browser contexts (like PWAs or Custom
+        // Tabs) are not blocked from capturing, even when in Desktop Windowing Mode.
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        mDelegate.add(new IntentActivity(YOUTUBE_URL, YOUTUBE_PACKAGE_NAME));
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(new GURL(YOUTUBE_URL), false)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(true)
+                        .setIsTabInBrowser(false)
+                        .setIsInitialNavigationInFrame(false)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(
+                OverrideUrlLoadingResultType.OVERRIDE_WITH_EXTERNAL_INTENT, result.getResultType());
+        Assert.assertNotNull(mUrlHandler.mStartActivityIntent);
+    }
+
+    @Test
+    @SmallTest
+    public void testDesktopBrowserSameTabNavigation_doesNotBlockIfNotHttp() {
+        // Verifies that same-tab navigations to custom schemes (non-HTTP/HTTPS protocols) are not
+        // blocked on Desktop, since the browser cannot render them natively.
+        mUrlHandler = new ExternalNavigationHandlerForTesting(mDelegate);
+        String customUrl = "customscheme://test";
+        mDelegate.add(new IntentActivity(customUrl, "customapp"));
+        ExternalNavigationParams params =
+                new ExternalNavigationParams.Builder(new GURL(customUrl), false)
+                        .setIsMainFrame(true)
+                        .setIsRendererInitiated(true)
+                        .setIsInDesktopWindowingMode(true)
+                        .setIsTabInBrowser(true)
+                        .setIsInitialNavigationInFrame(false)
+                        .setRedirectHandler(redirectHandlerForLinkClick())
+                        .build();
+        OverrideUrlLoadingResult result = mUrlHandler.shouldOverrideUrlLoading(params);
+        Assert.assertEquals(
+                OverrideUrlLoadingResultType.OVERRIDE_WITH_EXTERNAL_INTENT, result.getResultType());
+        Assert.assertNotNull(mUrlHandler.mStartActivityIntent);
     }
 
     @Test
@@ -3336,20 +3473,20 @@ public class ExternalNavigationHandlerTest {
 
     @Test
     @SmallTest
-    public void testReportToSafeBrowsing() {
-        // Because this test uses a TestContext, we don't actually send
-        // the intent for real. This does, however, ensure we call
-        // ExternalNavigationHandler.doStartActivity, which triggers the
-        // report to Safe Browsing.
-        mUrlHandler.sendIntentsForReal();
+    public void testHttpBlockBypassedByMarketCategory() {
+        mDelegate.setAllowExternalNavigationForHttpProtocols(false);
 
-        checkUrl("tel:012345678", redirectHandlerForLinkClick())
+        // 1. Resolve to a specialized app (not market). It should be blocked.
+        mDelegate.add(new IntentActivity("https://example.com", "com.example.app"));
+        checkUrl("https://example.com", redirectHandlerForLinkClick())
+                .expecting(OverrideUrlLoadingResultType.NO_OVERRIDE, IGNORE);
+
+        // 2. Resolve to a market app. It should NOT be blocked.
+        mDelegate.setResolvesToMarketApp(true);
+        checkUrl("https://example.com", redirectHandlerForLinkClick())
                 .expecting(
                         OverrideUrlLoadingResultType.OVERRIDE_WITH_EXTERNAL_INTENT,
                         START_OTHER_ACTIVITY);
-
-        Assert.assertEquals(
-                "tel:012345678", mDelegate.intentReportedToSafeBrowsing().getDataString());
     }
 
     private static List<ResolveInfo> makeResolveInfos(ResolveInfo... infos) {
@@ -3364,6 +3501,13 @@ public class ExternalNavigationHandlerTest {
         ResolveInfo ri = new ResolveInfo();
         ri.activityInfo = ai;
         return ri;
+    }
+
+    private static ResolveInfo newMarketResolveInfo(String packageName) {
+        ResolveInfo info = newResolveInfo(packageName);
+        info.filter = new IntentFilter(Intent.ACTION_VIEW);
+        info.filter.addCategory(Intent.CATEGORY_APP_MARKET);
+        return info;
     }
 
     private static ResolveInfo newSpecializedResolveInfo(
@@ -3557,6 +3701,7 @@ public class ExternalNavigationHandlerTest {
 
     private static class TestExternalNavigationDelegate implements ExternalNavigationDelegate {
         private WindowAndroid mWindowAndroid;
+        private boolean mAllowExternalNavigationForHttpProtocols = true;
 
         public List<ResolveInfo> queryIntentActivities(Intent intent) {
             List<ResolveInfo> list = new ArrayList<>();
@@ -3591,6 +3736,9 @@ public class ExternalNavigationHandlerTest {
             if (mResolvesToOtherBrowser) {
                 list.add(newResolveInfo(OTHER_BROWSER_PACKAGE));
             }
+            if (mResolvesToMarketApp) {
+                list.add(newMarketResolveInfo("com.example.market"));
+            }
             return list;
         }
 
@@ -3600,6 +3748,9 @@ public class ExternalNavigationHandlerTest {
             }
             if (mResolvesToOtherBrowser) {
                 return newResolveInfo(OTHER_BROWSER_PACKAGE);
+            }
+            if (mResolvesToMarketApp) {
+                return newMarketResolveInfo("com.example.market");
             }
 
             List<ResolveInfo> list = queryIntentActivities(intent);
@@ -3738,11 +3889,6 @@ public class ExternalNavigationHandlerTest {
         public void notifyCctPasswordSavingRecorderOfExternalNavigation() {}
 
         @Override
-        public void reportIntentToSafeBrowsing(Intent intent) {
-            mSafeBrowsingIntent = intent;
-        }
-
-        @Override
         public Intent createIntentToPreventIncognitoAccess(GURL url) {
             return null;
         }
@@ -3770,13 +3916,37 @@ public class ExternalNavigationHandlerTest {
         @Override
         public void setExternalNavigationHelper(ExternalNavigationHelper helper) {}
 
+        private boolean mIsUrlInPwaScope;
+
+        public void setIsUrlInPwaScope(boolean isUrlInPwaScope) {
+            mIsUrlInPwaScope = isUrlInPwaScope;
+        }
+
+        @Override
+        public boolean isUrlInPwaScope(GURL url) {
+            return mIsUrlInPwaScope;
+        }
+
+        public void setAllowExternalNavigationForHttpProtocols(boolean value) {
+            mAllowExternalNavigationForHttpProtocols = value;
+        }
+
         @Override
         public boolean allowExternalNavigationForHttpProtocols(GURL url) {
-            return false;
+            return mAllowExternalNavigationForHttpProtocols;
         }
 
         public void reset() {
             startIncognitoIntentCalled = false;
+            mIsUrlInPwaScope = false;
+            reparentTabToSamePwaCalled = false;
+        }
+
+        public boolean reparentTabToSamePwaCalled;
+
+        @Override
+        public void reparentTabToSamePwa() {
+            reparentTabToSamePwaCalled = true;
         }
 
         public void setContext(Context context) {
@@ -3843,6 +4013,10 @@ public class ExternalNavigationHandlerTest {
             mResolvesToOtherBrowser = value;
         }
 
+        public void setResolvesToMarketApp(boolean value) {
+            mResolvesToMarketApp = value;
+        }
+
         public void setWindowAndroid(WindowAndroid windowAndroid) {
             mWindowAndroid = windowAndroid;
         }
@@ -3853,10 +4027,6 @@ public class ExternalNavigationHandlerTest {
 
         public void setShouldReturnAsActivityResult(boolean returnResult) {
             mShouldReturnAsActivityResult = returnResult;
-        }
-
-        public Intent intentReportedToSafeBrowsing() {
-            return mSafeBrowsingIntent;
         }
 
         public boolean startIncognitoIntentCalled;
@@ -3879,9 +4049,9 @@ public class ExternalNavigationHandlerTest {
         private boolean mWillResolveToDisambiguationDialog;
         private Context mContext;
         private boolean mResolvesToOtherBrowser;
+        private boolean mResolvesToMarketApp;
         private boolean mShouldDisableAllExternalIntents;
         private boolean mShouldReturnAsActivityResult;
-        private Intent mSafeBrowsingIntent;
     }
 
     private void checkIntentValidity(Intent intent, String name) {

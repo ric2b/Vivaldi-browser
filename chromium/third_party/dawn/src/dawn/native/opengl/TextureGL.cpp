@@ -130,7 +130,7 @@ bool RequiresCreatingNewTextureView(
     // nonexistent. We don't bother to optimize that, because such swizzles are not actually useful.
     // (Also, this code is only reached on Desktop GL anyway.)
     if (auto* swizzleDesc = textureViewDescriptor.Get<TextureComponentSwizzleDescriptor>()) {
-        auto swizzle = swizzleDesc->swizzle.WithTrivialFrontendDefaults();
+        auto swizzle = WithTrivialFrontendDefaults(swizzleDesc->swizzle);
         if (*ToCppAPI(&swizzle) != kRGBASwizzle) {
             return true;
         }
@@ -206,7 +206,7 @@ MaybeError AllocateTexture(const OpenGLFunctions& gl,
                                        levelSize.height, 0, format.format, format.type, nullptr));
                     break;
                 case GL_TEXTURE_CUBE_MAP:
-                    for (size_t faceIdx = 0; faceIdx < 6; faceIdx++) {
+                    for (uint32_t faceIdx = 0; faceIdx < 6; faceIdx++) {
                         GLenum faceTarget = GL_TEXTURE_CUBE_MAP_POSITIVE_X + faceIdx;
                         DAWN_GL_TRY_ALWAYS_CHECK(
                             gl,
@@ -263,7 +263,7 @@ ResultOrError<Ref<Texture>> Texture::Create(Device* device,
     Ref<Texture> texture = AcquireRef(new Texture(device, descriptor, 0, OwnsHandle::Yes));
 
     if (texture->IsRenderbuffer()) {
-        DAWN_TRY(device->EnqueueGL([texture](const OpenGLFunctions& gl) -> MaybeError {
+        DAWN_TRY(device->EnqueueGL([texture, device](const OpenGLFunctions& gl) -> MaybeError {
             DAWN_GL_TRY(gl, GenRenderbuffers(1, &texture->mRenderbufferHandle));
 
             const GLFormat& glFormat = texture->GetGLFormat();
@@ -272,9 +272,19 @@ ResultOrError<Ref<Texture>> Texture::Create(Device* device,
             auto width = texture->GetBaseSize().width;
             auto height = texture->GetBaseSize().height;
             if (texture->GetSampleCount() > 1) {
-                DAWN_GL_TRY(
-                    gl, RenderbufferStorageMultisample(GL_RENDERBUFFER, texture->GetSampleCount(),
-                                                       glFormat.internalFormat, width, height));
+                // GL_EXT_multisampled_render_to_texture requires that depth/stencil renderbuffers
+                // are allocated with the EXT flavour of this function. The non-EXT version of the
+                // function creates depth/stencil textures that can only be used with regular
+                // (ES 3.0-style) multisampling.
+                if (device->HasFeature(Feature::MSAARenderToSingleSampled)) {
+                    DAWN_GL_TRY(gl, RenderbufferStorageMultisampleEXT(
+                                        GL_RENDERBUFFER, texture->GetSampleCount(),
+                                        glFormat.internalFormat, width, height));
+                } else {
+                    DAWN_GL_TRY(gl, RenderbufferStorageMultisample(
+                                        GL_RENDERBUFFER, texture->GetSampleCount(),
+                                        glFormat.internalFormat, width, height));
+                }
             } else {
                 DAWN_GL_TRY(gl, RenderbufferStorage(GL_RENDERBUFFER, glFormat.internalFormat, width,
                                                     height));
@@ -454,6 +464,7 @@ MaybeError Texture::ClearTexture(const OpenGLFunctions& gl,
                     }
                     DAWN_TRY(FramebufferTextureHelper(gl, mTarget, GL_DRAW_FRAMEBUFFER, attachment,
                                                       GetTextureHandle(), level, layer));
+                    DAWN_TRY(CheckFramebufferComplete(gl, GL_DRAW_FRAMEBUFFER));
                     DAWN_TRY(DoClear(aspectsToClear));
                 }
             }
@@ -466,13 +477,13 @@ MaybeError Texture::ClearTexture(const OpenGLFunctions& gl,
             // For gl.ClearBufferiv/uiv calls
             constexpr std::array<GLuint, 4> kClearColorDataUint0 = {0u, 0u, 0u, 0u};
             constexpr std::array<GLuint, 4> kClearColorDataUint1 = {1u, 1u, 1u, 1u};
-            std::array<GLuint, 4> clearColorData;
+            std::array<GLuint, 4> clearColorData{};
             clearColorData.fill((clearValue == TextureBase::ClearValue::Zero) ? 0u : 1u);
 
             // For gl.ClearBufferfv calls
             constexpr std::array<GLfloat, 4> kClearColorDataFloat0 = {0.f, 0.f, 0.f, 0.f};
             constexpr std::array<GLfloat, 4> kClearColorDataFloat1 = {1.f, 1.f, 1.f, 1.f};
-            std::array<GLfloat, 4> fClearColorData;
+            std::array<GLfloat, 4> fClearColorData{};
             fClearColorData.fill((clearValue == TextureBase::ClearValue::Zero) ? 0.f : 1.f);
 
             static constexpr uint32_t MAX_TEXEL_SIZE = 16;
@@ -560,12 +571,14 @@ MaybeError Texture::ClearTexture(const OpenGLFunctions& gl,
                         for (GLint z = 0; z < static_cast<GLint>(depth); ++z) {
                             DAWN_GL_TRY(gl, FramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, attachment,
                                                                     GetTextureHandle(), level, z));
+                            DAWN_TRY(CheckFramebufferComplete(gl, GL_DRAW_FRAMEBUFFER));
                             DAWN_TRY(DoClear());
                         }
                     } else {
                         DAWN_TRY(FramebufferTextureHelper(gl, mTarget, GL_DRAW_FRAMEBUFFER,
                                                           attachment, GetTextureHandle(), level,
                                                           layer));
+                        DAWN_TRY(CheckFramebufferComplete(gl, GL_DRAW_FRAMEBUFFER));
                         DAWN_TRY(DoClear());
                     }
 
@@ -610,7 +623,7 @@ MaybeError Texture::ClearTexture(const OpenGLFunctions& gl,
         DAWN_TRY_ASSIGN(srcBuffer, Buffer::CreateInternalBuffer(device, &descriptor, false));
 
         // Fill the buffer with clear color
-        DAWN_UNSAFE_TODO(memset(srcBuffer->GetMappedRange(0, bufferSize), clearColor, bufferSize));
+        srcBuffer->GetMappedRange().FillBytes(std::byte(clearColor));
         DAWN_TRY(srcBuffer->Unmap());
 
         DAWN_GL_TRY(gl, BindBuffer(GL_PIXEL_UNPACK_BUFFER, srcBuffer->GetHandle()));
@@ -755,9 +768,9 @@ GLenum TextureView::GetGLTarget() const {
 MaybeError TextureView::BindToFramebuffer(const OpenGLFunctions& gl,
                                           GLenum target,
                                           GLenum attachment,
-                                          GLuint depthSlice) {
-    DAWN_ASSERT(depthSlice <
-                static_cast<GLuint>(GetSingleSubresourceVirtualSize().depthOrArrayLayers));
+                                          GLuint layer,
+                                          std::optional<uint32_t> passSampleCount) {
+    DAWN_ASSERT(layer < static_cast<GLuint>(GetSingleSubresourceVirtualSize().depthOrArrayLayers));
 
     if (ToBackend(GetTexture())->IsRenderbuffer()) {
         DAWN_ASSERT(GetDimension() == wgpu::TextureViewDimension::e2D);
@@ -788,14 +801,21 @@ MaybeError TextureView::BindToFramebuffer(const OpenGLFunctions& gl,
         textureHandle = ToBackend(GetTexture())->GetTextureHandle();
         textarget = ToBackend(GetTexture())->GetGLTarget();
         mipLevel = GetBaseMipLevel();
-        // We have validated that the depthSlice in render pass's colorAttachments must be undefined
+        // We have validated that the layer in render pass's colorAttachments must be undefined
         // for 2d RTVs, which value is set to 0. For 3d RTVs, the baseArrayLayer must be 0. So here
-        // we can simply use baseArrayLayer + depthSlice to specify the slice in RTVs without
+        // we can simply use baseArrayLayer + layer to specify the slice in RTVs without
         // checking the view's dimension.
-        arrayLayer = GetBaseArrayLayer() + depthSlice;
+        arrayLayer = GetBaseArrayLayer() + layer;
     }
 
     DAWN_ASSERT(textureHandle != 0);
+
+    if (passSampleCount.has_value() && passSampleCount.value() != GetTexture()->GetSampleCount()) {
+        DAWN_GL_TRY(gl,
+                    FramebufferTexture2DMultisampleEXT(target, attachment, textarget, textureHandle,
+                                                       mipLevel, *passSampleCount));
+        return {};
+    }
 
     return FramebufferTextureHelper(gl, textarget, target, attachment, textureHandle, mipLevel,
                                     arrayLayer);

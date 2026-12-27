@@ -60,6 +60,8 @@
 #import "ios/chrome/browser/infobars/model/infobar_ios.h"
 #import "ios/chrome/browser/infobars/model/infobar_manager_impl.h"
 #import "ios/chrome/browser/infobars/model/infobar_type.h"
+#import "ios/chrome/browser/level_up/model/level_up_service.h"
+#import "ios/chrome/browser/level_up/model/level_up_service_factory.h"
 #import "ios/chrome/browser/passwords/infobars/model/ios_chrome_password_saved_infobar_delegate.h"
 #import "ios/chrome/browser/passwords/infobars/model/ios_chrome_save_password_infobar_delegate.h"
 #import "ios/chrome/browser/passwords/model/ios_chrome_account_password_store_factory.h"
@@ -74,6 +76,7 @@
 #import "ios/chrome/browser/shared/public/commands/password_breach_commands.h"
 #import "ios/chrome/browser/shared/public/commands/password_protection_commands.h"
 #import "ios/chrome/browser/shared/public/commands/password_suggestion_commands.h"
+#import "ios/chrome/browser/shared/public/commands/promos_manager_commands.h"
 #import "ios/chrome/browser/shared/public/commands/settings_commands.h"
 #import "ios/chrome/browser/shared/public/commands/sync_presenter_commands.h"
 #import "ios/chrome/browser/sync/model/sync_service_factory.h"
@@ -403,8 +406,7 @@ constexpr int kNotifyAutoSigninDuration = 3;  // seconds
 }
 
 - (void)showCredentialProviderPromo:(CredentialProviderPromoTrigger)trigger {
-  [self.credentialProviderPromoHandler
-      showCredentialProviderPromoWithTrigger:trigger];
+  [self.promosManagerDispatcher showCredentialProviderPromoWithTrigger:trigger];
 }
 
 #pragma mark - Private methods
@@ -421,10 +423,10 @@ constexpr int kNotifyAutoSigninDuration = 3;  // seconds
   return HandlerForProtocol(self.dispatcher, PasswordProtectionCommands);
 }
 
-// The handler used for CredentialProviderPromoCommands.
-- (id<CredentialProviderPromoCommands>)credentialProviderPromoHandler {
+// The dispatcher used for PromosManagerCommands.
+- (id<PromosManagerCommands>)promosManagerDispatcher {
   DCHECK(self.dispatcher);
-  return HandlerForProtocol(self.dispatcher, CredentialProviderPromoCommands);
+  return HandlerForProtocol(self.dispatcher, PromosManagerCommands);
 }
 
 // The dispatcher used for PasswordSuggestionCommands.
@@ -559,7 +561,18 @@ constexpr int kNotifyAutoSigninDuration = 3;  // seconds
              didAcceptSuggestion:(FormSuggestion*)suggestion {
   if (suggestion.type == autofill::SuggestionType::kAllSavedPasswordsEntry) {
     // Navigate to the settings list.
-    [self.delegate displaySavedPasswordList];
+    id<SettingsCommands> settingsHandler =
+        HandlerForProtocol(self.dispatcher, SettingsCommands);
+    [settingsHandler showSavedPasswordsSettingsFromViewController:nil];
+  } else if (_webState) {
+    ProfileIOS* profile =
+        ProfileIOS::FromBrowserState(_webState->GetBrowserState());
+    LevelUpService* levelUpService =
+        LevelUpServiceFactory::GetForProfile(profile);
+    if (levelUpService) {
+      levelUpService->IncrementStatValue(
+          LevelUpTaskStatType::kPasswordsAutofilled);
+    }
   }
 }
 

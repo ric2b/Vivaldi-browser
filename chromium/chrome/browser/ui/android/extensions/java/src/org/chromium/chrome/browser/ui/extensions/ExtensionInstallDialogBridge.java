@@ -38,6 +38,12 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.text.EmptyTextWatcher;
 import org.chromium.ui.widget.TextViewWithLeading;
 
+// Vivaldi
+import android.app.Activity;
+import android.os.Build;
+
+import org.chromium.ui.widget.Toast;
+
 /** A JNI bridge to interact with the extension install dialog. */
 @JNINamespace("extensions")
 @NullMarked
@@ -48,7 +54,11 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
     private final PropertyModel.Builder mPropertyModelBuilder;
     private @Nullable PropertyModel mDialogModel;
     private @Nullable View mContentView;
+
     private @Nullable TextInputEditText mJustificationInputText;
+
+    // Vivaldi VAB-13557
+    private boolean mOverlayWarningShown;
 
     @VisibleForTesting
     public ExtensionInstallDialogBridge(
@@ -62,6 +72,10 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
                 new PropertyModel.Builder(ModalDialogProperties.ALL_KEYS)
                         .with(ModalDialogProperties.CONTROLLER, this)
                         .with(ModalDialogProperties.FILTER_TOUCH_FOR_SECURITY, true)
+                        // Vivaldi VAB-13557
+                        .with(
+                                ModalDialogProperties.TOUCH_FILTERED_CALLBACK,
+                                this::onTouchFiltered)
                         .with(
                                 ModalDialogProperties.BUTTON_TAP_PROTECTION_PERIOD_MS,
                                 UiUtils.PROMPT_INPUT_PROTECTION_SHORT_DELAY_MS);
@@ -272,6 +286,7 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
     @CalledByNative
     public void showDialog() {
         mDialogModel = mPropertyModelBuilder.build();
+        setHideOverlayWindows(true); // Vivaldi VAB-13557
         mModalDialogManager.showDialog(mDialogModel, ModalDialogManager.ModalDialogType.TAB);
     }
 
@@ -287,6 +302,7 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
 
     @Override
     public void onDismiss(PropertyModel model, int dismissalCause) {
+        setHideOverlayWindows(false); // Vivaldi VAB-13557
         if (mNativeExtensionInstallDialogView == 0) return;
         switch (dismissalCause) {
             case DialogDismissalCause.POSITIVE_BUTTON_CLICKED:
@@ -352,4 +368,26 @@ public class ExtensionInstallDialogBridge implements ModalDialogProperties.Contr
 
         void onStoreLinkClicked(long nativeExtensionInstallDialogViewAndroid, String storeUrl);
     }
+
+    // Vivaldi VAB-13557: hides other apps' overlays while the dialog is up, so their
+    // windows cannot obscure it. Accessibility overlays are not covered by this.
+    private void setHideOverlayWindows(boolean hide) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        if (!(mContext instanceof Activity)) return;
+        ((Activity) mContext).getWindow().setHideOverlayWindows(hide);
+    }
+
+    // Vivaldi VAB-13557
+    private void onTouchFiltered() {
+        if (mOverlayWarningShown) return;
+        mOverlayWarningShown = true;
+        Toast.makeText(
+                        mContext,
+                        org.chromium.components.permissions.R.string
+                                .overlay_detected_dialog_message,
+                        Toast.LENGTH_LONG)
+                .show();
+    }
+    // End Vivaldi
+
 }

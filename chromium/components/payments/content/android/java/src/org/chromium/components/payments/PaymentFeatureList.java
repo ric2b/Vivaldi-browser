@@ -22,7 +22,8 @@ public abstract class PaymentFeatureList {
     public static final String ANDROID_PAYMENT_INTENTS_OMIT_DEPRECATED_PARAMETERS =
             "AndroidPaymentIntentsOmitDeprecatedParameters";
 
-    public static final String DEDUPLICATE_NATIVE_PAYMENT_APPS = "DeduplicateNativePaymentApps";
+    public static final String DELAY_NATIVE_PAYMENT_APP_SCRIM_SHOW =
+            "DelayNativePaymentAppScrimShow";
     public static final String ENFORCE_FULL_DELEGATION = "EnforceFullDelegation";
     public static final String GOOGLE_PAY_VIA_ANDROID_INTENTS = "GooglePayViaAndroidIntents";
     public static final String OMIT_PARAMETERS_IN_READY_TO_PAY = "OmitParametersInReadyToPay";
@@ -30,6 +31,8 @@ public abstract class PaymentFeatureList {
             "ReconnectOnLostConnectionToUpdatePaymentDetailsService";
     public static final String SERVICE_WORKER_PAYMENT_APPS = "ServiceWorkerPaymentApps";
     public static final String SHOW_READY_TO_PAY_DEBUG_INFO = "ShowReadyToPayDebugInfo";
+    public static final String SURFACE_WALLET_ERROR_CODE_FROM_INTENT =
+            "SurfaceWalletErrorCodeFromIntent";
     public static final String UPDATE_PAYMENT_DETAILS_INTENT_FILTER_IN_PAYMENT_APP =
             "UpdatePaymentDetailsIntentFilterInPaymentApp";
     public static final String WEB_PAYMENTS = "WebPayments";
@@ -43,6 +46,7 @@ public abstract class PaymentFeatureList {
     public static final String PAYMENT_HANDLER_DIALOG_USE_INITIATOR_IN_URL_LOAD =
             "PaymentHandlerDialogUseInitiatorInUrlLoad";
     public static final String SECURE_PAYMENT_CONFIRMATION = "SecurePaymentConfirmationBrowser";
+    public static final String THREE_D_SECURE_TELEMETRY = "ThreeDSecureTelemetry";
 
     /**
      * Returns whether the specified feature is enabled or not.

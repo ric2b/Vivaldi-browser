@@ -4,17 +4,15 @@
 # found in the LICENSE file.
 """Unit tests for presubmit_support.py and presubmit_canned_checks.py."""
 
-# pylint: disable=no-member,E1103
-
 import fnmatch
 import functools
 import io
-import itertools
+import itertools  # noqa: F401
 import logging
-import multiprocessing
+import multiprocessing  # noqa: F401
 import os
 import random
-import re
+import re  # noqa: F401
 import sys
 import tempfile
 import threading
@@ -23,23 +21,24 @@ import unittest
 
 from io import StringIO
 from unittest import mock
-import urllib.request as urllib_request
+import urllib.request as urllib_request  # noqa: F401
+from parameterized import parameterized  # noqa: E401
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 
-from testing_support.test_case_utils import TestCaseUtils
+from testing_support.test_case_utils import TestCaseUtils  # noqa: E402
 
-import auth
-import gclient_utils
-import git_cl
-import git_common as git
-import json
-import owners_client
-import presubmit_support as presubmit
-import rdb_wrapper
-import scm
-import subprocess2 as subprocess
+import auth  # noqa: E402, F401
+import gclient_utils  # noqa: E402
+import git_cl  # noqa: E402, F401
+import git_common as git  # noqa: E402, F401
+import json  # noqa: E402
+import owners_client  # noqa: E402
+import presubmit_support as presubmit  # noqa: E402
+import rdb_wrapper  # noqa: E402
+import scm  # noqa: E402
+import subprocess2 as subprocess  # noqa: E402
 
 # Shortcut.
 presubmit_canned_checks = presubmit.presubmit_canned_checks
@@ -47,12 +46,6 @@ presubmit_canned_checks = presubmit.presubmit_canned_checks
 RUNNING_PY_CHECKS_TEXT = (
     "Running presubmit upload checks on branch mychange ...\n"
 )
-
-# Access to a protected member XXX of a client class
-# pylint: disable=protected-access
-
-# TODO: Should fix these warnings.
-# pylint: disable=line-too-long
 
 
 class MockTemporaryFile(object):
@@ -195,8 +188,12 @@ index fe3de7b..54ae6e1 100755
         mock.patch(
             "presubmit_support.rdb_wrapper.client", return_value=self.rdb_client
         ).start()
-        mock.patch("presubmit_support.sigint_handler").start()
-        mock.patch("presubmit_support.time_time", return_value=0).start()
+        mock_sigint = mock.patch("presubmit_thread_pool.sigint_handler").start()
+        mock.patch("presubmit_support.sigint_handler", new=mock_sigint).start()
+        mock_time = mock.patch(
+            "presubmit_thread_pool.time_time", return_value=0
+        ).start()
+        mock.patch("presubmit_support.time_time", new=mock_time).start()
         mock.patch("presubmit_support.warn").start()
         mock.patch("random.randint").start()
         mock.patch("scm.GIT.GenerateDiff").start()
@@ -409,7 +406,7 @@ class PresubmitUnittest(PresubmitTestsBase):
             "+   erratically,",
             " into still different texts",
             "-from this.",
-            "\ No newline at end of file",
+            "\ No newline at end of file",  # noqa: W605
             "+from this.",
             "+",
             "+For the most part,",
@@ -423,7 +420,7 @@ class PresubmitUnittest(PresubmitTestsBase):
             "+or anything messed up like that,",
             "+because you parsed the header",
             "+correctly.",
-            "\ No newline at end of file",
+            "\ No newline at end of file",  # noqa: W605
             "",
         ]
         files = [
@@ -691,10 +688,86 @@ class PresubmitUnittest(PresubmitTestsBase):
             fake_presubmit,
         )
         self.assertEqual(["baz", "quux"], [r._items for r in result])
+        executer.Cleanup()
 
         self.assertEqual(
-            os.remove.mock_calls, [mock.call("baz"), mock.call("quux")]
+            os.remove.mock_calls, [mock.call("quux"), mock.call("baz")]
         )
+
+    def testExecPresubmitScriptTemporaryFilesDeferredToThreadPool(self):
+        tempfile.NamedTemporaryFile.side_effect = [
+            MockTemporaryFile("baz"),
+            MockTemporaryFile("quux"),
+        ]
+
+        fake_presubmit = os.path.join(self.fake_root_dir, "PRESUBMIT.py")
+        mock_pool = mock.Mock()
+        mock_pool.RegisterTemporaryFiles = mock.Mock()
+
+        executer = presubmit.PresubmitExecuter(
+            self.fake_change,
+            False,
+            None,
+            presubmit.GerritAccessor(),
+            thread_pool=mock_pool,
+        )
+
+        executer.ExecPresubmitScript(
+            (
+                "def CheckChangeOnUpload(input_api, output_api):\n"
+                "  with input_api.CreateTemporaryFile():\n"
+                "    pass\n"
+                "  with input_api.CreateTemporaryFile():\n"
+                "    pass\n"
+                "  return []\n"
+            ),
+            fake_presubmit,
+        )
+
+        # Files should be registered with the thread pool.
+        mock_pool.RegisterTemporaryFiles.assert_called_once_with(
+            ["quux", "baz"]
+        )
+        # Files should be popped from input_api, so Cleanup does not remove them.
+        self.assertEqual([], executer.input_apis[0]._named_temporary_files)
+        os.remove.reset_mock()
+        executer.Cleanup()
+        self.assertEqual([], os.remove.mock_calls)
+
+    def testExecPresubmitScriptTemporaryDirectoriesDeferredToThreadPool(self):
+        fake_presubmit = os.path.join(self.fake_root_dir, "PRESUBMIT.py")
+        mock_pool = mock.Mock()
+        mock_pool.RegisterTemporaryDirectories = mock.Mock()
+
+        executer = presubmit.PresubmitExecuter(
+            self.fake_change,
+            False,
+            None,
+            presubmit.GerritAccessor(),
+            thread_pool=mock_pool,
+        )
+
+        executer.ExecPresubmitScript(
+            (
+                "def CheckChangeOnUpload(input_api, output_api):\n"
+                "  input_api.CreateTemporaryDirectory()\n"
+                "  input_api.CreateTemporaryDirectory()\n"
+                "  return []\n"
+            ),
+            fake_presubmit,
+        )
+
+        # Directories should be registered with the thread pool.
+        self.assertEqual(1, mock_pool.RegisterTemporaryDirectories.call_count)
+        registered_dirs = mock_pool.RegisterTemporaryDirectories.call_args[0][0]
+        self.assertEqual(2, len(registered_dirs))
+        # Directories should be popped from input_api, so Cleanup does not cleanup them.
+        self.assertEqual([], executer.input_apis[0]._temporary_directories)
+        # Cleanup should be a no-op since list was drained into thread pool.
+        executer.Cleanup()
+        # Clean up the actual temporary directories created on disk.
+        for d in registered_dirs:
+            d.cleanup()
 
     def testExecPresubmitScriptInSourceDirectory(self):
         """Tests that the presubmits are executed with the current working
@@ -797,9 +870,9 @@ class PresubmitUnittest(PresubmitTestsBase):
         )
 
         expected = (
-            "Running post upload checks \.\.\.\n"
+            "Running post upload checks \.\.\.\n"  # noqa: W605
             "\n"
-            "\*\* Post Upload Hook Messages \*\*\n"
+            "\*\* Post Upload Hook Messages \*\*\n"  # noqa: W605
             "!!\n"
             "\n"
         )
@@ -2052,6 +2125,136 @@ class InputApiUnittest(PresubmitTestsBase):
             ),
         )
 
+    def testAffectedExtensions(self):
+        files = [
+            ["A", "base/foo.cc"],
+            ["M", "base/bar.H"],
+            ["D", "base/old.py"],
+            ["A", ".gn"],
+            ["A", "LICENSE"],
+            ["M", "docs/README.md"],
+        ]
+        change = presubmit.Change(
+            "mychange", "", self.fake_root_dir, files, 0, 0, None
+        )
+        api = presubmit.InputApi(
+            change=change,
+            presubmit_path=os.path.join(self.fake_root_dir, "PRESUBMIT.py"),
+            is_committing=True,
+            gerrit_obj=None,
+            verbose=False,
+        )
+        expected = frozenset({".cc", ".h", ".py", ".gn", "", ".md"})
+        self.assertEqual(api.AffectedExtensions(), expected)
+        # Test caching
+        self.assertIs(api.AffectedExtensions(), api.AffectedExtensions())
+
+    def testHasAffectedFiles(self):
+        files = [
+            ["A", "base/foo.cc"],
+            ["M", "base/bar.H"],
+            ["D", "base/old.py"],
+            ["A", "base/subdir/sub.py"],
+            ["A", ".gn"],
+            ["M", "docs/README.md"],
+        ]
+        change = presubmit.Change(
+            "mychange", "", self.fake_root_dir, files, 0, 0, None
+        )
+        api = presubmit.InputApi(
+            change=change,
+            presubmit_path=os.path.join(
+                self.fake_root_dir, "base", "PRESUBMIT.py"
+            ),
+            is_committing=True,
+            gerrit_obj=None,
+            verbose=False,
+        )
+
+        # Extensionless files
+        self.assertFalse(api.HasAffectedFiles(extensions=""))
+        files_extless = [
+            ["A", "base/BUILD"],
+        ]
+        change_extless = presubmit.Change(
+            "mychange", "", self.fake_root_dir, files_extless, 0, 0, None
+        )
+        api_extless = presubmit.InputApi(
+            change=change_extless,
+            presubmit_path=os.path.join(
+                self.fake_root_dir, "base", "PRESUBMIT.py"
+            ),
+            is_committing=True,
+            gerrit_obj=None,
+            verbose=False,
+        )
+        self.assertTrue(api_extless.HasAffectedFiles(extensions=""))
+        self.assertTrue(api_extless.HasAffectedFiles(extensions=[""]))
+        self.assertFalse(api_extless.HasAffectedFiles(extensions=".cc"))
+
+        # Scoped to base/ directory
+        # Missing both arguments raises ValueError
+        with self.assertRaises(ValueError):
+            api.HasAffectedFiles()
+        self.assertTrue(api.HasAffectedFiles(extensions=".cc"))
+        self.assertTrue(api.HasAffectedFiles(extensions="cc"))
+        self.assertTrue(api.HasAffectedFiles(extensions=".h"))
+        self.assertTrue(api.HasAffectedFiles(extensions=".py"))
+        self.assertFalse(api.HasAffectedFiles(extensions=".js"))
+        self.assertFalse(api.HasAffectedFiles(extensions=".gn"))
+
+        # Non-recursive
+        self.assertTrue(api.HasAffectedFiles(extensions=".cc", recursive=False))
+        self.assertTrue(
+            api.HasAffectedFiles(extensions=".py", recursive=False)
+        )  # matches deleted base/old.py
+        self.assertFalse(
+            api.HasAffectedFiles(
+                extensions=".py", recursive=False, include_deletes=False
+            )
+        )  # base/subdir/sub.py is in subdir/
+
+        # Subdirectory checking
+        self.assertTrue(api.HasAffectedFiles(path="subdir"))
+        self.assertFalse(api.HasAffectedFiles(path="nonexistent"))
+
+        # Path matching for specific files
+        self.assertTrue(api.HasAffectedFiles(path="foo.cc"))
+        self.assertTrue(api.HasAffectedFiles(path=["foo.cc", "missing.txt"]))
+        self.assertFalse(api.HasAffectedFiles(path="missing.txt"))
+
+        # Include deletes
+        self.assertTrue(
+            api.HasAffectedFiles(path="old.py", include_deletes=True)
+        )
+        self.assertFalse(
+            api.HasAffectedFiles(path="old.py", include_deletes=False)
+        )
+
+        # Keyword-only arguments
+        with self.assertRaises(TypeError):
+            api.HasAffectedFiles(".cc")
+
+        # Empty affected files test
+        change_empty = presubmit.Change(
+            "mychange", "", self.fake_root_dir, [], 0, 0, None
+        )
+        api_empty = presubmit.InputApi(
+            change=change_empty,
+            presubmit_path=os.path.join(
+                self.fake_root_dir, "base", "PRESUBMIT.py"
+            ),
+            is_committing=True,
+            gerrit_obj=None,
+            verbose=False,
+        )
+        self.assertFalse(api_empty.HasAffectedFiles(extensions=".cc"))
+        self.assertFalse(api_empty.HasAffectedFiles(path="foo.cc"))
+
+        # Mutually exclusive extensions and path
+        with self.assertRaises(ValueError):
+            api.HasAffectedFiles(extensions=".py", path="subdir")
+
     def testDeprecated(self):
         change = presubmit.Change(
             "mychange", "", self.fake_root_dir, [], 0, 0, None
@@ -2141,6 +2344,85 @@ class InputApiUnittest(PresubmitTestsBase):
             TypeError, input_api.CreateTemporaryFile, delete=False
         )
         self.assertEqual(["foo", "bar"], input_api._named_temporary_files)
+
+    def testCreateTemporaryDirectory(self):
+        input_api = presubmit.InputApi(
+            self.fake_change,
+            presubmit_path="foo/path/PRESUBMIT.py",
+            is_committing=False,
+            gerrit_obj=None,
+            verbose=False,
+        )
+        self.assertEqual(0, len(input_api._temporary_directories))
+        temp_dir = input_api.CreateTemporaryDirectory()
+        self.assertTrue(os.path.isdir(temp_dir))
+        self.assertEqual(1, len(input_api._temporary_directories))
+        self.assertEqual(temp_dir, input_api._temporary_directories[0].name)
+        input_api._temporary_directories[0].cleanup()
+        self.assertFalse(os.path.isdir(temp_dir))
+
+    def testRunTestsParallelFalseSynchronous(self):
+        input_api = presubmit.InputApi(
+            self.fake_change,
+            presubmit_path="foo/path/PRESUBMIT.py",
+            is_committing=False,
+            gerrit_obj=None,
+            verbose=False,
+            parallel=True,
+        )
+        queued_parallel_test = presubmit.CommandData(
+            name="queued_parallel_test",
+            cmd=["python", "-c", ""],
+            kwargs={},
+            message=presubmit.OutputApi.PresubmitError,
+        )
+        # Queue a parallel test first.
+        input_api.RunTests([queued_parallel_test], parallel=True)
+
+        sync_test1 = presubmit.CommandData(
+            name="sync_test1",
+            cmd=["python", "-c", ""],
+            kwargs={},
+            message=presubmit.OutputApi.PresubmitError,
+        )
+        sync_test2 = presubmit.CommandData(
+            name="sync_test2",
+            cmd=["python", "-c", ""],
+            kwargs={},
+            message=presubmit.OutputApi.PresubmitError,
+        )
+
+        def fake_call(test):
+            if test.name == "sync_test1":
+                return [
+                    presubmit.OutputApi.PresubmitError("error 1"),
+                    presubmit.OutputApi.PresubmitPromptWarning("warning 1"),
+                ]
+            if test.name == "sync_test2":
+                return [presubmit.OutputApi.PresubmitError("error 2")]
+            return []
+
+        with mock.patch.object(
+            input_api.thread_pool,
+            "CallCommand",
+            side_effect=fake_call,
+        ) as mock_call:
+            with mock.patch.object(
+                input_api.thread_pool,
+                "DrainInFlightParallelTasks",
+                wraps=input_api.thread_pool.DrainInFlightParallelTasks,
+            ) as mock_drain:
+                msgs = input_api.RunTests(
+                    [sync_test1, sync_test2], parallel=False
+                )
+                mock_drain.assert_called_once()
+                mock_call.assert_any_call(sync_test1)
+                mock_call.assert_any_call(sync_test2)
+                self.assertEqual(3, len(msgs))
+                # The nonparallel tests list should be empty.
+                self.assertEqual(
+                    0, len(input_api.thread_pool._nonparallel_tests)
+                )
 
 
 class OutputApiUnittest(PresubmitTestsBase):
@@ -2357,6 +2639,50 @@ class AffectedFileUnittest(PresubmitTestsBase):
             ).Extension()
             self.assertEqual(expectedExtension, extension)
 
+    def testOldContentsCached(self):
+        diff_cache = mock.MagicMock()
+        diff_cache.GetOldContents.return_value = "old line 1\nold line 2"
+        af = presubmit.GitAffectedFile(
+            "foo/blat.cc", "M", self.fake_root_dir, diff_cache
+        )
+        self.assertEqual(["old line 1", "old line 2"], af.OldContents())
+        self.assertEqual(["old line 1", "old line 2"], af.OldContents())
+        diff_cache.GetOldContents.assert_called_once_with(
+            presubmit.normpath("foo/blat.cc"), self.fake_root_dir
+        )
+
+    def testGitDiffCacheGetOldContentsCached(self):
+        with mock.patch.object(
+            presubmit.scm.GIT, "GetOldContents", return_value="content"
+        ) as mock_get:
+            diff_cache = presubmit._GitDiffCache("upstream", "HEAD")
+            res1 = diff_cache.GetOldContents("foo.cc", self.fake_root_dir)
+            res2 = diff_cache.GetOldContents("foo.cc", self.fake_root_dir)
+            self.assertEqual("content", res1)
+            self.assertEqual("content", res2)
+            mock_get.assert_called_once_with(
+                self.fake_root_dir, "foo.cc", branch="upstream"
+            )
+
+    def testProvidedDiffCacheGetOldContentsCached(self):
+        gclient_utils.FileRead.return_value = "file content"
+        os.path.isfile.return_value = True
+        diff_cache = presubmit._ProvidedDiffCache("")
+        self.assertNotIn("foo.cc", diff_cache._old_contents_by_file)
+
+        # First call: cache miss, computes content and populates cache.
+        res1 = diff_cache.GetOldContents("foo.cc", self.fake_root_dir)
+        self.assertEqual("file content", res1)
+        self.assertEqual(
+            "file content", diff_cache._old_contents_by_file.get("foo.cc")
+        )
+
+        # Second call: returns cached content without calling FileRead.
+        gclient_utils.FileRead.reset_mock()
+        res2 = diff_cache.GetOldContents("foo.cc", self.fake_root_dir)
+        self.assertEqual("file content", res2)
+        gclient_utils.FileRead.assert_not_called()
+
 
 class ChangeUnittest(PresubmitTestsBase):
     def testAffectedFiles(self):
@@ -2555,7 +2881,6 @@ class CannedChecksUnittest(PresubmitTestsBase):
     """Tests presubmit_canned_checks.py."""
 
     def MockInputApi(self, change, committing, gerrit=None):
-        # pylint: disable=no-self-use
         input_api = mock.MagicMock(presubmit.InputApi)
         input_api.thread_pool = presubmit.ThreadPool()
         input_api.parallel = False
@@ -3246,7 +3571,7 @@ class CannedChecksUnittest(PresubmitTestsBase):
         self.assertEqual(results1[0]._long_text, "makefile.foo:46")
 
     def testCannedCheckLongLines(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3259,7 +3584,7 @@ class CannedChecksUnittest(PresubmitTestsBase):
         )
 
     def testCannedCheckJavaLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         self.ContentTest(
             check,
             "A " * 50,
@@ -3270,7 +3595,7 @@ class CannedChecksUnittest(PresubmitTestsBase):
         )
 
     def testCannedCheckRustLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         # Rust files should pass even with long lines.
         self.ContentTest(
             check,
@@ -3282,7 +3607,7 @@ class CannedChecksUnittest(PresubmitTestsBase):
         )
 
     def testCannedCheckMojomLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         # Mojom files should pass with long LINT.ThenChange lines.
         self.ContentTest(
             check,
@@ -3295,7 +3620,7 @@ class CannedChecksUnittest(PresubmitTestsBase):
         )
 
     def testCannedCheckSpecialJavaLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         self.ContentTest(
             check,
             "import " + "A " * 150,
@@ -3392,7 +3717,7 @@ the current line as well!
             self.PythonLongLineTest(40, content, should_pass=False)
 
     def testCannedCheckJSLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)  # noqa: E731
         self.ContentTest(
             check,
             "GEN('#include \"c/b/ui/webui/fixture.h\"');",
@@ -3403,7 +3728,7 @@ the current line as well!
         )
 
     def testCannedCheckJSLongImports(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)  # noqa: E731
         self.ContentTest(
             check,
             "import {Name, otherName} from './dir/file.js';",
@@ -3414,7 +3739,7 @@ the current line as well!
         )
 
     def testCannedCheckTSLongImports(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 10)  # noqa: E731
         self.ContentTest(
             check,
             "import {Name, otherName} from './dir/file';",
@@ -3425,7 +3750,7 @@ the current line as well!
         )
 
     def testCannedCheckObjCExceptionLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         self.ContentTest(
             check,
             "#import " + "A " * 150,
@@ -3436,7 +3761,7 @@ the current line as well!
         )
 
     def testCannedCheckMakefileLongLines(self):
-        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)
+        check = lambda x, y, _: presubmit_canned_checks.CheckLongLines(x, y, 80)  # noqa: E731
         self.ContentTest(
             check,
             "A " * 100,
@@ -3447,7 +3772,7 @@ the current line as well!
         )
 
     def testCannedCheckLongLinesLF(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3460,7 +3785,7 @@ the current line as well!
         )
 
     def testCannedCheckCppExceptionLongLines(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3473,7 +3798,7 @@ the current line as well!
         )
 
     def testCannedCheckLongLinesHttp(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3486,7 +3811,7 @@ the current line as well!
         )
 
     def testCannedCheckLongLinesFile(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3499,7 +3824,7 @@ the current line as well!
         )
 
     def testCannedCheckLongLinesCssUrl(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3512,7 +3837,7 @@ the current line as well!
         )
 
     def testCannedCheckLongLinesLongSymbol(self):
-        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(
+        check = lambda x, y, z: presubmit_canned_checks.CheckLongLines(  # noqa: E731
             x, y, 10, z
         )
         self.ContentTest(
@@ -3912,7 +4237,7 @@ the current line as well!
 
     def testRunPythonUnitTestsNonExistentUpload(self):
         input_api = self.MockInputApi(None, False)
-        subprocess.Popen().returncode = 1  # pylint: disable=no-value-for-parameter
+        subprocess.Popen().returncode = 1
         presubmit.sigint_handler.wait.return_value = (b"foo", None)
 
         results = presubmit_canned_checks.RunPythonUnitTests(
@@ -3925,7 +4250,7 @@ the current line as well!
 
     def testRunPythonUnitTestsNonExistentCommitting(self):
         input_api = self.MockInputApi(None, True)
-        subprocess.Popen().returncode = 1  # pylint: disable=no-value-for-parameter
+        subprocess.Popen().returncode = 1
         presubmit.sigint_handler.wait.return_value = (b"foo", None)
 
         results = presubmit_canned_checks.RunPythonUnitTests(
@@ -3939,7 +4264,7 @@ the current line as well!
     def testRunPythonUnitTestsFailureUpload(self):
         input_api = self.MockInputApi(None, False)
         input_api.unittest = mock.MagicMock(unittest)
-        subprocess.Popen().returncode = 1  # pylint: disable=no-value-for-parameter
+        subprocess.Popen().returncode = 1
         presubmit.sigint_handler.wait.return_value = (b"foo", None)
 
         results = presubmit_canned_checks.RunPythonUnitTests(
@@ -3950,13 +4275,13 @@ the current line as well!
             results[0].__class__, presubmit.OutputApi.PresubmitNotifyResult
         )
         self.assertEqual(
-            "test_module\npyyyyython3 -m test_module (0.00s) failed\nfoo",
+            "test_module\npyyyyython3 -m test_module exit code 1 (0.00s)\nfoo",
             results[0]._message,
         )
 
     def testRunPythonUnitTestsFailureCommitting(self):
         input_api = self.MockInputApi(None, True)
-        subprocess.Popen().returncode = 1  # pylint: disable=no-value-for-parameter
+        subprocess.Popen().returncode = 1
         presubmit.sigint_handler.wait.return_value = (b"foo", None)
 
         results = presubmit_canned_checks.RunPythonUnitTests(
@@ -3967,14 +4292,14 @@ the current line as well!
             results[0].__class__, presubmit.OutputApi.PresubmitError
         )
         self.assertEqual(
-            "test_module\npyyyyython3 -m test_module (0.00s) failed\nfoo",
+            "test_module\npyyyyython3 -m test_module exit code 1 (0.00s)\nfoo",
             results[0]._message,
         )
 
     def testRunPythonUnitTestsSuccess(self):
         input_api = self.MockInputApi(None, False)
         input_api.unittest = mock.MagicMock(unittest)
-        subprocess.Popen().returncode = 0  # pylint: disable=no-value-for-parameter
+        subprocess.Popen().returncode = 0
         presubmit.sigint_handler.wait.return_value = (b"", None)
 
         presubmit_canned_checks.RunPythonUnitTests(
@@ -4028,12 +4353,214 @@ the current line as well!
             [
                 mock.call(
                     process,
-                    ("--rcfile=%s\nfile1.py" % pylintrc).encode("utf-8"),
+                    ("--rcfile=%s\n--score=no\nfile1.py" % pylintrc).encode(
+                        "utf-8"
+                    ),
                 ),
             ],
         )
 
         self.checkstdout("")
+
+    def testCannedGetPylintCyclicImportClosure(self):
+        change = mock.Mock()
+        change.RepositoryRoot.return_value = "CWD"
+        input_api = self.MockInputApi(change, False)
+        input_api.environ = mock.MagicMock(os.environ)
+        input_api.environ.copy.return_value = {}
+        input_api.cpu_count = 8
+        input_api.PresubmitLocalPath.return_value = "CWD"
+
+        files = [f"file_{i}.py" for i in range(15)]
+        input_api.os_walk.return_value = [("CWD", [], files)]
+
+        affected = mock.Mock()
+        affected.AbsoluteLocalPath.return_value = "CWD/file_0.py"
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected])
+
+        contents = {
+            "CWD/file_0.py": b"import file_1\n",
+            "CWD/file_1.py": b"import file_0\n",
+        }
+        input_api.ReadFile = lambda path, mode="r": contents.get(
+            path.replace("\\", "/"), b"# empty\n"
+        )
+
+        commands = presubmit_canned_checks.GetPylint(
+            input_api, presubmit.OutputApi, version="2.7"
+        )
+        self.assertEqual(len(commands), 2)
+        cmd_parallel, cmd_cyclic = commands
+        self.assertIn("15 files", cmd_parallel.name)
+        self.assertIn("--disable=cyclic-import", cmd_parallel.name)
+        self.assertIn("2 files", cmd_cyclic.name)
+        self.assertIn("--enable=cyclic-import", cmd_cyclic.name)
+
+        cyclic_stdin = cmd_cyclic.stdin.decode("utf-8").splitlines()
+        self.assertIn("--disable=all", cyclic_stdin)
+        self.assertIn("--enable=cyclic-import", cyclic_stdin)
+        self.assertIn("file_0.py", cyclic_stdin)
+        self.assertIn("file_1.py", cyclic_stdin)
+        self.assertNotIn("file_2.py", cyclic_stdin)
+
+    def testCannedGetPylintCyclicImportSkippedWhenNoCycles(self):
+        change = mock.Mock()
+        change.RepositoryRoot.return_value = "CWD"
+        input_api = self.MockInputApi(change, False)
+        input_api.environ = mock.MagicMock(os.environ)
+        input_api.environ.copy.return_value = {}
+        input_api.cpu_count = 8
+        input_api.PresubmitLocalPath.return_value = "CWD"
+
+        files = [f"file_{i}.py" for i in range(15)]
+        input_api.os_walk.return_value = [("CWD", [], files)]
+
+        affected = mock.Mock()
+        affected.AbsoluteLocalPath.return_value = "CWD/file_5.py"
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected])
+
+        input_api.ReadFile = lambda path, mode="r": (
+            b"# no internal imports\nimport os\n"
+        )
+
+        commands = presubmit_canned_checks.GetPylint(
+            input_api, presubmit.OutputApi, version="2.7"
+        )
+        self.assertEqual(len(commands), 1)
+        self.assertIn("15 files", commands[0].name)
+        self.assertIn("--disable=cyclic-import", commands[0].name)
+
+    def testCannedGetPylintParseFailureFallback(self):
+        change = mock.Mock()
+        change.RepositoryRoot.return_value = "CWD"
+        input_api = self.MockInputApi(change, False)
+        input_api.environ = mock.MagicMock(os.environ)
+        input_api.environ.copy.return_value = {}
+        input_api.cpu_count = 8
+        input_api.PresubmitLocalPath.return_value = "CWD"
+
+        files = [f"file_{i}.py" for i in range(15)]
+        input_api.os_walk.return_value = [("CWD", [], files)]
+
+        affected = mock.Mock()
+        affected.AbsoluteLocalPath.return_value = "CWD/file_0.py"
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected])
+
+        input_api.ReadFile = lambda path, mode="r": b"def syntax_error(\n"
+
+        commands = presubmit_canned_checks.GetPylint(
+            input_api, presubmit.OutputApi, version="2.7"
+        )
+        self.assertEqual(len(commands), 2)
+        cmd_parallel, cmd_cyclic = commands
+        self.assertIn("15 files", cmd_cyclic.name)
+
+    def testCannedRunRuff(self):
+        affected_file = mock.Mock()
+        affected_file.AbsoluteLocalPath.return_value = "/path/to/file1.py"
+        input_api = self.MockInputApi(mock.Mock(), True)
+        input_api.is_windows = sys.platform == "win32"
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected_file])
+        input_api.is_committing = False
+        input_api.no_diffs = False
+
+        commands = presubmit_canned_checks.GetRuff(
+            input_api, presubmit.OutputApi
+        )
+        self.assertEqual(len(commands), 1)
+        cmd = commands[0]
+        self.assertEqual(cmd.name, "Ruff (1 file)")
+        expected_tool = os.path.join(_ROOT, "ruff_chromium")
+        self.assertEqual(
+            cmd.cmd,
+            [
+                "vpython3",
+                expected_tool,
+                "check",
+                "--quiet",
+                "/path/to/file1.py",
+            ],
+        )
+
+    def testCannedRunRuffWindowsChunking(self):
+        # On Windows, GetRuff chunks by 50 files (matching ruff_chromium formatting)
+        # to avoid exceeding the 8,191 character limit.
+        affected_files = [mock.Mock() for _ in range(150)]
+        for i, f in enumerate(affected_files):
+            f.AbsoluteLocalPath.return_value = f"/path/to/file_{i}.py"
+        input_api = self.MockInputApi(mock.Mock(), True)
+        input_api.is_windows = True
+        input_api.AffectedSourceFiles = mock.Mock(return_value=affected_files)
+        input_api.is_committing = False
+        input_api.no_diffs = False
+
+        commands = presubmit_canned_checks.GetRuff(
+            input_api, presubmit.OutputApi
+        )
+        self.assertEqual(len(commands), 3)
+        self.assertEqual(commands[0].name, "Ruff (1-50 of 150 files)")
+        self.assertEqual(commands[1].name, "Ruff (51-100 of 150 files)")
+        self.assertEqual(commands[2].name, "Ruff (101-150 of 150 files)")
+        self.assertEqual(len(commands[0].cmd), 4 + 50)
+        self.assertEqual(len(commands[1].cmd), 4 + 50)
+        self.assertEqual(len(commands[2].cmd), 4 + 50)
+
+    def testCannedRunRuffMissingTool(self):
+        affected_file = mock.Mock()
+        affected_file.AbsoluteLocalPath.return_value = "/path/to/file1.py"
+        input_api = self.MockInputApi(mock.Mock(), True)
+        input_api.os_path = mock.Mock()
+        input_api.os_path.exists.return_value = False
+        input_api.os_path.join.side_effect = os.path.join
+        input_api.os_path.basename.side_effect = os.path.basename
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected_file])
+        input_api.is_committing = False
+        input_api.no_diffs = False
+
+        results = presubmit_canned_checks.GetRuff(
+            input_api, presubmit.OutputApi
+        )
+        self.assertEqual(len(results), 1)
+        self.assertIsInstance(
+            results[0], presubmit.OutputApi.PresubmitPromptWarning
+        )
+        self.assertIn("ruff_chromium wrapper not found", results[0]._message)
+
+    def testCannedGetRuffFailureHint(self):
+        affected_file = mock.Mock()
+        affected_file.AbsoluteLocalPath.return_value = "/path/to/file1.py"
+        input_api = self.MockInputApi(mock.Mock(), True)
+        input_api.is_windows = False
+        input_api.AffectedSourceFiles = mock.Mock(return_value=[affected_file])
+        input_api.is_committing = False
+        input_api.no_diffs = False
+
+        commands = presubmit_canned_checks.GetRuff(
+            input_api, presubmit.OutputApi
+        )
+        self.assertEqual(len(commands), 1)
+        cmd = commands[0]
+        self.assertIn("--quiet", cmd.cmd)
+        self.assertIsNotNone(cmd.output_parser)
+        results = cmd.output_parser(
+            1, "file1.py:1:1: F401 'os' imported but unused"
+        )
+        self.assertEqual(len(results), 1)
+        self.assertIn(
+            "file1.py:1:1: F401 'os' imported but unused", results[0]._message
+        )
+        self.assertIn(
+            "Hint: Run 'git cl lint' to re-run lint checks locally",
+            results[0]._message,
+        )
+        self.assertIn(
+            "and run 'git cl lint --fix' to auto-fix detected issues.",
+            results[0]._message,
+        )
+        # Exit code 0 returns None (no errors)
+        self.assertIsNone(cmd.output_parser(0, ""))
+        self.assertIsNone(cmd.output_parser(0, "   \n"))
+        self.assertIsNone(cmd.output_parser(0, "All checks passed!\n"))
 
     def GetInputApiWithFiles(self, files):
         change = mock.MagicMock(presubmit.Change)
@@ -4155,23 +4682,37 @@ the current line as well!
         self.assertEqual(1, len(results))
         self.assertIsInstance(results[0], presubmit.OutputApi.PresubmitError)
 
-    def GetInputApiWithOWNERS(self, owners_content):
+    def GetInputApiWithOWNERS(self, owners_content, gerrit_enabled=True):
         input_api = self.GetInputApiWithFiles({"OWNERS": ("M", owners_content)})
-        gerrit_mock = mock.MagicMock(presubmit.GerritAccessor)
-        gerrit_mock.IsCodeOwnersEnabledOnRepo = lambda: True
-        input_api.gerrit = gerrit_mock
+        if gerrit_enabled:
+            gerrit_mock = mock.MagicMock(presubmit.GerritAccessor)
+            gerrit_mock.IsCodeOwnersEnabledOnRepo = lambda: True
+            input_api.gerrit = gerrit_mock
+        else:
+            input_api.gerrit = None
 
         return input_api
 
-    def testCheckOwnersFormatWorks_CodeOwners(self):
-        # If code owners is enabled, we rely on it to check owners format
-        # instead of depot tools.
-        input_api = self.GetInputApiWithOWNERS("any content")
+    @parameterized.expand([(True,), (False,)])
+    def testCheckOwnersFormatWorks_CodeOwners(
+        self, gerrit_enabled: bool
+    ) -> None:
+        input_api = self.GetInputApiWithOWNERS(
+            "any content", gerrit_enabled=gerrit_enabled
+        )
         self.assertEqual(
             [],
             presubmit_canned_checks.CheckOwnersFormat(
                 input_api, presubmit.OutputApi
             ),
+        )
+
+    def testCheckOwners_NoGerrit(self) -> None:
+        input_api = self.MockInputApi(mock.MagicMock(presubmit.Change), False)
+        input_api.gerrit = None
+        self.assertEqual(
+            [],
+            presubmit_canned_checks.CheckOwners(input_api, presubmit.OutputApi),
         )
 
     def AssertOwnersWorks(
@@ -4372,7 +4913,7 @@ the current line as well!
 
         results[0].handle()
         self.assertIn(
-            "bar.py --verbose (0.00s) failed\nProcess timed out after 100s",
+            "bar.py --verbose exit code 1 (0.00s)\nProcess timed out after 100s",
             sys.stdout.getvalue(),
         )
 
@@ -4689,12 +5230,19 @@ the current line as well!
             "a", "b", self.fake_root_dir, None, 0, 0, None
         )
         input_api = self.MockInputApi(change, False)
-        affected_filenames = ["/path1/to/.vpython", "/path1/to/.vpython3"]
+        affected_local_paths = [
+            "path1/to/.vpython",
+            "path1/to/.vpython3",
+            "path1/to/vpython.toml",
+            "path1/to/script.py",
+        ]
         affected_files = []
 
-        for filename in affected_filenames:
+        for local_path in affected_local_paths:
+            filename = os.path.join(self.fake_root_dir, local_path)
             affected_file = mock.MagicMock(presubmit.GitAffectedFile)
             affected_file.AbsoluteLocalPath.return_value = filename
+            affected_file.LocalPath.return_value = local_path
             affected_files.append(affected_file)
         input_api.AffectedTestableFiles.return_value = affected_files
 
@@ -4702,23 +5250,34 @@ the current line as well!
             input_api, presubmit.OutputApi
         )
 
-        self.assertEqual(len(commands), len(affected_filenames))
+        depot_tools_dir = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))
+        )
+        verify_script = os.path.join(depot_tools_dir, "verify_lockfile.py")
+
+        self.assertEqual(len(commands), len(affected_local_paths))
         for i in range(0, len(commands)):
-            self.assertEqual(
-                commands[i].name, "Verify " + affected_filenames[i]
-            )
-            self.assertEqual(
-                commands[i].cmd,
-                [
+            local_path = affected_local_paths[i]
+            filename = os.path.join(self.fake_root_dir, local_path)
+            self.assertEqual(commands[i].name, "Verify " + local_path)
+            if local_path.endswith((".vpython", ".vpython3")):
+                expected_cmd = [
                     input_api.python3_executable,
                     "-vpython-spec",
-                    affected_filenames[i],
+                    filename,
                     "-vpython-tool",
                     "verify",
-                ],
-            )
+                ]
+            else:
+                expected_cmd = [
+                    input_api.python3_executable,
+                    verify_script,
+                    filename,
+                    filename + ".uv.lock",
+                ]
+            self.assertEqual(commands[i].cmd, expected_cmd)
             self.assertDictEqual(
-                commands[0].kwargs,
+                commands[i].kwargs,
                 {
                     "stderr": input_api.subprocess.STDOUT,
                     "stdout": input_api.subprocess.PIPE,
@@ -4726,59 +5285,169 @@ the current line as well!
                 },
             )
             self.assertEqual(
-                commands[0].message, presubmit.OutputApi.PresubmitError
+                commands[i].message, presubmit.OutputApi.PresubmitError
             )
-            self.assertIsNone(commands[0].info)
+            self.assertIsNone(commands[i].info)
 
+    def testCannedCheckVPythonSpecLockfileOnly(self):
+        change = presubmit.Change(
+            "a", "b", self.fake_root_dir, None, 0, 0, None
+        )
+        input_api = self.MockInputApi(change, False)
+        lockfile_local_path = "path1/to/vpython.toml.uv.lock"
+        spec_local_path = "path1/to/vpython.toml"
 
-class ThreadPoolTest(unittest.TestCase):
-    def setUp(self):
-        super(ThreadPoolTest, self).setUp()
-        mock.patch("subprocess2.Popen").start()
-        mock.patch("presubmit_support.sigint_handler").start()
-        mock.patch("presubmit_support.time_time", return_value=0).start()
-        presubmit.sigint_handler.wait.return_value = (b"stdout", "")
-        self.addCleanup(mock.patch.stopall)
+        filename = os.path.join(self.fake_root_dir, lockfile_local_path)
+        affected_file = mock.MagicMock(presubmit.GitAffectedFile)
+        affected_file.AbsoluteLocalPath.return_value = filename
+        affected_file.LocalPath.return_value = lockfile_local_path
+        input_api.AffectedTestableFiles.return_value = [affected_file]
 
-    def testSurfaceExceptions(self):
-        def FakePopen(cmd, **kwargs):
-            if cmd[0] == "3":
-                raise TypeError("TypeError")
-            if cmd[0] == "4":
-                raise OSError("OSError")
-            if cmd[0] == "5":
-                return mock.Mock(returncode=1)
-            return mock.Mock(returncode=0)
+        commands = presubmit_canned_checks.CheckVPythonSpec(
+            input_api, presubmit.OutputApi
+        )
 
-        subprocess.Popen.side_effect = FakePopen
+        depot_tools_dir = os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))
+        )
+        verify_script = os.path.join(depot_tools_dir, "verify_lockfile.py")
 
-        mock_tests = [
-            presubmit.CommandData(
-                name=str(i),
-                cmd=[str(i)],
-                kwargs={},
-                message=lambda x, **kwargs: x,
-            )
-            for i in range(10)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0].name, "Verify " + spec_local_path)
+        expected_spec_filename = os.path.join(
+            self.fake_root_dir, spec_local_path
+        )
+        self.assertEqual(
+            commands[0].cmd,
+            [
+                input_api.python3_executable,
+                verify_script,
+                expected_spec_filename,
+                expected_spec_filename + ".uv.lock",
+            ],
+        )
+
+    def testCheckVPythonSpecDefaultFilter(self):
+        change = presubmit.Change(
+            "a", "b", self.fake_root_dir, None, 0, 0, None
+        )
+        input_api = self.MockInputApi(change, False)
+
+        captured_filter = []
+
+        def mock_affected_testable_files(file_filter=None):
+            captured_filter.append(file_filter)
+            return []
+
+        input_api.AffectedTestableFiles = mock_affected_testable_files
+
+        presubmit_canned_checks.CheckVPythonSpec(input_api, presubmit.OutputApi)
+        self.assertEqual(len(captured_filter), 1)
+        filter_fn = captured_filter[0]
+
+        # Test .vpython and .vpython3
+        f_vpython = mock.MagicMock()
+        f_vpython.LocalPath.return_value = "foo/.vpython"
+        self.assertTrue(filter_fn(f_vpython))
+
+        f_vpython3 = mock.MagicMock()
+        f_vpython3.LocalPath.return_value = "foo/.vpython3"
+        self.assertTrue(filter_fn(f_vpython3))
+
+        # Test vpython.toml vs custom_vpython.toml
+        f_toml = mock.MagicMock()
+        f_toml.LocalPath.return_value = "foo/vpython.toml"
+        self.assertTrue(filter_fn(f_toml))
+
+        f_custom_toml = mock.MagicMock()
+        f_custom_toml.LocalPath.return_value = "foo/custom_vpython.toml"
+        f_custom_toml.AbsoluteLocalPath.return_value = (
+            "/foo/custom_vpython.toml"
+        )
+        self.assertFalse(filter_fn(f_custom_toml))
+
+        # Test .pyw script with PEP 723 marker
+        f_pyw_pep723 = mock.MagicMock()
+        f_pyw_pep723.LocalPath.return_value = "script.pyw"
+        f_pyw_pep723.AbsoluteLocalPath.return_value = "/foo/script.pyw"
+        f_pyw_pep723.NewContents.return_value = [
+            "#!/usr/bin/env vpython3",
+            "# /// script",
+            "# dependencies = ['six']",
+            "# ///",
         ]
+        self.assertTrue(filter_fn(f_pyw_pep723))
 
-        t = presubmit.ThreadPool(1)
-        t.AddTests(mock_tests)
-        messages = sorted(t.RunAsync())
+        # Test plain .py script without markers or lockfile
+        f_py_plain = mock.MagicMock()
+        f_py_plain.LocalPath.return_value = "plain.py"
+        f_py_plain.AbsoluteLocalPath.return_value = "/foo/plain.py"
+        f_py_plain.NewContents.return_value = ["print('hello')"]
+        self.assertFalse(filter_fn(f_py_plain))
 
-        self.assertEqual(3, len(messages))
-        self.assertIn(
-            "3\n3 exec failure (0.00s)\nTraceback (most recent call last):",
-            messages[0],
+        # Test malformed marker e.g. # /// script_extra
+        f_py_extra = mock.MagicMock()
+        f_py_extra.LocalPath.return_value = "extra.py"
+        f_py_extra.AbsoluteLocalPath.return_value = "/foo/extra.py"
+        f_py_extra.NewContents.return_value = ["# /// script_extra"]
+        self.assertFalse(filter_fn(f_py_extra))
+
+        # Test .vpython.uv.lock is ignored
+        f_vpython_lock = mock.MagicMock()
+        f_vpython_lock.LocalPath.return_value = "foo/.vpython.uv.lock"
+        self.assertFalse(filter_fn(f_vpython_lock))
+
+        # Test deleted .vpython and vpython.toml files are ignored
+        f_deleted_vpython = mock.MagicMock()
+        f_deleted_vpython.LocalPath.return_value = "foo/.vpython"
+        f_deleted_vpython.Action.return_value = "D"
+        self.assertFalse(filter_fn(f_deleted_vpython))
+
+        f_deleted_toml = mock.MagicMock()
+        f_deleted_toml.LocalPath.return_value = "foo/vpython.toml"
+        f_deleted_toml.Action.return_value = "D"
+        self.assertFalse(filter_fn(f_deleted_toml))
+
+        # Test deleted .uv.lock file triggers check if target spec file exists on disk
+        input_api.os_path = mock.MagicMock(wraps=os.path)
+        input_api.os_path.exists.side_effect = lambda path: (
+            path == "/foo/vpython.toml"
         )
-        self.assertIn(
-            "4\n4 exec failure (0.00s)\nTraceback (most recent call last):",
-            messages[1],
+
+        f_deleted_lock = mock.MagicMock()
+        f_deleted_lock.LocalPath.return_value = "vpython.toml.uv.lock"
+        f_deleted_lock.AbsoluteLocalPath.return_value = (
+            "/foo/vpython.toml.uv.lock"
         )
-        self.assertEqual("5\n5 (0.00s) failed\nstdout", messages[2])
+        f_deleted_lock.Action.return_value = "D"
+        self.assertTrue(filter_fn(f_deleted_lock))
+
+    def testCheckVPythonSpecDeduplication(self):
+        change = presubmit.Change(
+            "a", "b", self.fake_root_dir, None, 0, 0, None
+        )
+        input_api = self.MockInputApi(change, False)
+
+        spec_file = mock.MagicMock(presubmit.GitAffectedFile)
+        spec_file.LocalPath.return_value = "script.py"
+        spec_file.AbsoluteLocalPath.return_value = os.path.join(
+            self.fake_root_dir, "script.py"
+        )
+
+        lock_file = mock.MagicMock(presubmit.GitAffectedFile)
+        lock_file.LocalPath.return_value = "script.py.uv.lock"
+        lock_file.AbsoluteLocalPath.return_value = os.path.join(
+            self.fake_root_dir, "script.py.uv.lock"
+        )
+
+        input_api.AffectedTestableFiles.return_value = [spec_file, lock_file]
+
+        commands = presubmit_canned_checks.CheckVPythonSpec(
+            input_api, presubmit.OutputApi
+        )
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0].name, "Verify script.py")
 
 
 if __name__ == "__main__":
-    import unittest
-
     unittest.main()

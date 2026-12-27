@@ -115,7 +115,7 @@ void VivaldiSyncServiceImpl::ClearSyncData() {
   StopAndClear(ResetEngineReason::kResetLocalData);
 
   sync_pb::ClientToServerMessage request;
-  request.set_share(auth_manager_->GetCredentials().email);
+  request.set_share(auth_manager_->GetActiveAccountInfo().account_info.email);
   request.set_message_contents(
       sync_pb::ClientToServerMessage::CLEAR_SERVER_DATA);
   request.mutable_clear_server_data();
@@ -219,19 +219,27 @@ VivaldiSyncServiceImpl::GetEncryptionBootstrapTokenForBackup() const {
 
 bool VivaldiSyncServiceImpl::ResetEncryptionBootstrapTokenFromBackup(
     const std::string& token) {
-  StopAndClear(ResetEngineReason::kCredentialsChanged);
+  // The backup file holds a base64-encoded serialized NigoriKey proto,
+  // written by all Vivaldi versions.
   std::string decoded;
   if (!base::Base64Decode(token, &decoded)) {
     return false;
   }
+  // FromEncryptedPref expects the base64-encoded, locally encrypted form
+  // that ToEncryptedPref produces.
   std::string encrypted;
-  if (encryptor_->EncryptString(decoded, &encrypted)) {
+  if (!encryptor_->EncryptString(decoded, &encrypted)) {
     return false;
   }
-  SetEncryptionBootstrapToken(
-      syncer::CustomPassphraseBootstrapToken::FromEncryptedPref(encrypted,
-                                                                *encryptor_),
-      *encryptor_);
+  auto bootstrap_token =
+      syncer::CustomPassphraseBootstrapToken::FromEncryptedPref(
+          base::Base64Encode(encrypted), *encryptor_);
+  if (bootstrap_token.IsEmpty()) {
+    return false;
+  }
+
+  StopAndClear(ResetEngineReason::kCredentialsChanged);
+  SetEncryptionBootstrapToken(bootstrap_token, *encryptor_);
   return true;
 }
 }  // namespace vivaldi

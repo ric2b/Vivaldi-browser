@@ -7,7 +7,9 @@
 
 #import <map>
 #import <memory>
+#import <optional>
 #import <string>
+#import <string_view>
 #import <vector>
 
 #import "base/memory/raw_ptr.h"
@@ -18,7 +20,8 @@
 #import "ios/web/public/web_state_id.h"
 
 @class PageContextWrapper;
-@class SnackbarActorTaskUpdatesObserver;
+@protocol ActorTaskInterventionDelegate;
+@protocol ActorTaskUpdatesObserver;
 class ProfileIOS;
 
 namespace web {
@@ -69,8 +72,20 @@ class ActorService : public KeyedService {
                              web::WebState* web_state,
                              TabObservationCallback callback);
 
-  // Pauses a task.
+  // Pauses a task, cancelling in-progress actions and returning control of the
+  // WebState to the user.
   void PauseTask(ActorTaskId task_id, bool from_actor);
+
+  // Sets the intervention delegate for UI interaction on the given task.
+  void SetTaskInterventionDelegate(ActorTaskId task_id,
+                                   id<ActorTaskInterventionDelegate> delegate);
+
+  // Interrupts a task to wait for user input, suspending ongoing actions
+  // without cancelling them. Accepts an optional message to display to the
+  // user.
+  void InterruptTask(ActorTaskId task_id,
+                     ActorTaskInterruptReason reason,
+                     std::string_view message = "");
 
   // Stops a task.
   void StopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
@@ -82,6 +97,16 @@ class ActorService : public KeyedService {
 
   // Returns the aggregated journal for this service.
   AggregatedJournal* GetJournal() { return journal_.get(); }
+
+  // Registers an observer for task updates.
+  void AddTaskUpdatesObserver(id<ActorTaskUpdatesObserver> observer);
+
+  // Removes a registered observer for task updates.
+  void RemoveTaskUpdatesObserver(id<ActorTaskUpdatesObserver> observer);
+
+  // Returns the execution state of the currently active task, or `std::nullopt`
+  // if there are no active tasks.
+  std::optional<ActorTaskState> GetActiveTaskState() const;
 
   // Returns the WebState associated with the given ActorTask by its ID, or
   // nullptr if not found or is not in the set of the task's controlled
@@ -113,9 +138,8 @@ class ActorService : public KeyedService {
   // Map of active tasks, keyed by their task ID.
   std::map<ActorTaskId, std::unique_ptr<ActorTask>> active_tasks_;
 
-  // TODO(crbug.com/512521102): Cleanup observers lifecycle.
-  // Task observer for the latest task.
-  __strong SnackbarActorTaskUpdatesObserver* task_observer_;
+  // Observers for task updates.
+  std::vector<__weak id<ActorTaskUpdatesObserver>> task_observers_;
 
   // Map of pending PageContext extractions ("observations"). Used to keep the
   // wrapper alive while the extraction is in progress.
@@ -142,6 +166,12 @@ class ActorService : public KeyedService {
   // if it cannot be found.
   web::WebState* GetWebState(web::WebStateID web_state_id,
                              bool allows_incognito);
+
+  // Creates and registers a background continued processing task with the
+  // system for `task`, and sets the context on `task` if available. Returns
+  // whether registration was successful (does not guarantee the task will be
+  // executed by the system).
+  bool RegisterBackgroundTask(ActorTask* task);
 
   // Generator for unique task IDs.
   ActorTaskId::Generator next_task_id_;

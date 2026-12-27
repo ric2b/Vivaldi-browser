@@ -17,7 +17,6 @@
 #include "chrome/browser/autocomplete/shortcuts_backend_factory.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "components/omnibox/browser/autocomplete_classifier.h"
-#include "components/omnibox/browser/autocomplete_match_classification.h"
 #include "components/omnibox/browser/autocomplete_match_type.h"
 #include "components/omnibox/browser/shortcuts_backend.h"
 #include "components/omnibox/omnibox_input.h"
@@ -242,7 +241,7 @@ vivaldi::omnibox_private::OmniboxProviderName providerNameToVivaldiProviderName(
 
 OmniboxItem CreateOmniboxItem(AutocompleteMatch match,
                               TemplateURLService* template_url_service) {
-  std::string type_to_string = AutocompleteMatchType::ToString(match.type);
+  std::string type_to_string = AutocompleteMatchTypeToString(match.type);
   OmniboxItem res;
 
   res.allowed_to_be_default_match = match.allowed_to_be_default_match;
@@ -259,7 +258,7 @@ OmniboxItem CreateOmniboxItem(AutocompleteMatch match,
   res.inline_autocompletion = base::UTF16ToUTF8(match.inline_autocompletion);
   res.category = GetProviderCategory(type_to_string);
   res.deletable = match.deletable;
-  res.type = match.type;
+  res.type = static_cast<int>(match.type);
   res.folder_id = match.folder_id;
   if (res.category == OmniboxItemCategory::kDirectMatch) {
     res.favicon_url = base::UTF16ToUTF8(match.local_favicon_path);
@@ -289,28 +288,6 @@ OmniboxItem CreateOmniboxItem(AutocompleteMatch match,
   return res;
 }
 
-AutocompleteMatch CreateAutocompleteMatchForShortcutsBackend(
-    std::u16string text,
-    OmniboxItem& item) {
-  AutocompleteMatch match;
-  match.contents = base::UTF8ToUTF16(item.contents);
-  match.description = base::UTF8ToUTF16(item.description);
-  match.destination_url = GURL(item.destination_url);
-  match.fill_into_edit = base::UTF8ToUTF16(item.fill_into_edit);
-  match.transition = HistoryPrivateAPI::PrivateHistoryTransitionToUiTransition(
-      item.transition);
-  auto contents_terms = FindTermMatches(text, match.contents);
-  match.contents_class = ClassifyTermMatches(
-      contents_terms, match.contents.length(),
-      ACMatchClassification::MATCH | ACMatchClassification::URL,
-      ACMatchClassification::URL);
-  if (!match.description.empty()) {
-    match.description_class = {{0, ACMatchClassification::NONE}};
-  }
-  AutocompleteMatchType::FromInteger(item.type, &match.type);
-  return match;
-}
-
 void OmniboxEventRouter::OnResultChanged(AutocompleteController* controller,
                                          bool default_match_changed) {
   std::vector<OmniboxItem> urls;
@@ -322,7 +299,7 @@ void OmniboxEventRouter::OnResultChanged(AutocompleteController* controller,
   for (const auto& result : controller->result()) {
     // TODO: Decide if we should use SEARCH_OTHER_ENGINE or continue to use
     // our implementation in the frontend.
-    if (result.type == AutocompleteMatchType::SEARCH_OTHER_ENGINE &&
+    if (result.type == AutocompleteMatch::Type::kSearchOtherEngine &&
         result.destination_url.spec().size() == 0)
       continue;
     results.combined_results.push_back(
@@ -372,23 +349,6 @@ ExtensionFunction::ResponseAction OmniboxPrivateStartOmniboxFunction::Run() {
   return RespondNow(NoArguments());
 }
 
-ExtensionFunction::ResponseAction
-OmniboxPrivateAddOrUpdateShortcutFunction::Run() {
-  std::optional<vivaldi::omnibox_private::AddOrUpdateShortcut::Params> params(
-      vivaldi::omnibox_private::AddOrUpdateShortcut::Params::Create(args()));
-  EXTENSION_FUNCTION_VALIDATE(params);
-
-  Profile* profile = GetFunctionCallerProfile(*this);
-  auto shortcuts_backend = ShortcutsBackendFactory::GetForProfile(profile);
-  // Can be null in incognito.
-  if (shortcuts_backend) {
-    auto text = base::UTF8ToUTF16(params->text);
-    auto match = CreateAutocompleteMatchForShortcutsBackend(text, params->item);
-    shortcuts_backend->AddOrUpdateShortcut(text, match);
-  }
-  return RespondNow(NoArguments());
-}
-
 ExtensionFunction::ResponseAction OmniboxPrivateDeleteShortcutFunction::Run() {
   std::optional<vivaldi::omnibox_private::DeleteShortcut::Params> params(
       vivaldi::omnibox_private::DeleteShortcut::Params::Create(args()));
@@ -401,6 +361,19 @@ ExtensionFunction::ResponseAction OmniboxPrivateDeleteShortcutFunction::Run() {
     const GURL url = GURL(base::UTF8ToUTF16(params->url));
     shortcuts_backend->DeleteShortcutsWithURL(url);
   }
+  return RespondNow(NoArguments());
+}
+
+ExtensionFunction::ResponseAction OmniboxPrivateDeleteMatchFunction::Run() {
+  std::optional<vivaldi::omnibox_private::DeleteMatch::Params> params(
+      vivaldi::omnibox_private::DeleteMatch::Params::Create(args()));
+  EXTENSION_FUNCTION_VALIDATE(params);
+
+  Profile* profile = GetFunctionCallerProfile(*this);
+  OmniboxService* service = OmniboxServiceFactory::GetForProfile(profile);
+  DCHECK(service);
+  const GURL url = GURL(base::UTF8ToUTF16(params->url));
+  service->DeleteMatch(url);
   return RespondNow(NoArguments());
 }
 

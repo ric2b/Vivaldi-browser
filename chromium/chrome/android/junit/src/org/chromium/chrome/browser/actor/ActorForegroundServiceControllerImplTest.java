@@ -7,7 +7,12 @@ package org.chromium.chrome.browser.actor;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
@@ -26,29 +31,35 @@ import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
-import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowApplication;
 
 import org.chromium.base.ActivityState;
 import org.chromium.base.ApplicationStatus;
+import org.chromium.base.FeatureOverrides;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.CallbackHelper;
+import org.chromium.chrome.browser.IntentHandler;
+import org.chromium.chrome.browser.flags.ChromeFeatureList;
+import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.init.AsyncInitializationActivity;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
+import org.chromium.chrome.browser.profiles.Profile;
+import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.settings.SettingsActivity;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelSelectorSupplier;
+import org.chromium.chrome.browser.tabwindow.TabWindowManager;
 import org.chromium.url.GURL;
 
 import java.util.Collections;
 
 /** Unit tests for {@link ActorForegroundServiceControllerImpl}. */
 @RunWith(BaseRobolectricTestRunner.class)
-@Config(manifest = Config.NONE)
 public class ActorForegroundServiceControllerImplTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
+    @Mock private ActorBackgroundActuationManager mMockBackgroundManager;
     @Mock private ActorForegroundServiceImpl mServiceImpl;
     @Mock private ActorForegroundServiceImpl.LocalBinder mBinder;
     @Mock private Notification mNotification;
@@ -57,6 +68,8 @@ public class ActorForegroundServiceControllerImplTest {
     @Mock private SettingsActivity mSettingsActivity;
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private Tab mTab;
+    @Mock private ActorTask.Natives mActorTaskJni;
+    @Mock private Profile mProfile;
 
     private ActorForegroundServiceControllerImpl mController;
     private ShadowApplication mShadowApplication;
@@ -136,20 +149,97 @@ public class ActorForegroundServiceControllerImplTest {
     }
 
     @Test
+    public void testGetReturnsSingletonInstance() {
+        ActorForegroundServiceController.setInstanceForTesting(null);
+        ActorForegroundServiceController controller1 = ActorForegroundServiceController.get();
+        ActorForegroundServiceController controller2 = ActorForegroundServiceController.get();
+        assertSame("get() should return the cached singleton instance.", controller1, controller2);
+    }
+
+    @Test
+    public void testTransitionActiveTasksToBackground_NotConnected_DoesNothing() {
+        mController.setBackgroundManagerForTesting(mMockBackgroundManager);
+        mController.transitionActiveTasksToBackground(mTabModelSelector);
+        verify(mMockBackgroundManager, never()).transitionActiveTasksToBackground(any());
+    }
+
+    @Test
+    public void testTransitionActiveTasksToBackground_Connected_DelegatesToManager() {
+        mController.startAndBindService(() -> {});
+        mController.getServiceConnectionForTesting().onServiceConnected(null, mBinder);
+        mController.setBackgroundManagerForTesting(mMockBackgroundManager);
+
+        mController.transitionActiveTasksToBackground(mTabModelSelector);
+        verify(mMockBackgroundManager).transitionActiveTasksToBackground(mTabModelSelector);
+    }
+
+    @Test
+    public void testOnMessageTriggerTaskStopped_DelegatesToBackgroundManager() {
+        mController.setBackgroundManagerForTesting(mMockBackgroundManager);
+        mController.onMessageTriggerTaskStopped("test_context_id");
+        verify(mMockBackgroundManager).cleanupContext("test_context_id");
+    }
+
+    @Test
+    public void testOnMessageTriggerTaskStopped_NullBackgroundManager_DoesNotCrash() {
+        mController.setBackgroundManagerForTesting(null);
+        mController.onMessageTriggerTaskStopped("test_context_id");
+        verify(mMockBackgroundManager, never()).cleanupContext("test_context_id");
+    }
+
+    @Test
+    public void testHasBackgroundSessionForTask_DelegatesToBackgroundManager() {
+        mController.setBackgroundManagerForTesting(mMockBackgroundManager);
+        when(mMockBackgroundManager.hasBackgroundSessionForTask(123)).thenReturn(true);
+
+        assertTrue(mController.hasBackgroundSessionForTask(123));
+        verify(mMockBackgroundManager).hasBackgroundSessionForTask(123);
+    }
+
+    @Test
+    public void testHasBackgroundSessionForTask_NullBackgroundManager() {
+        mController.setBackgroundManagerForTesting(null);
+
+        assertFalse(mController.hasBackgroundSessionForTask(123));
+    }
+
+    @Test
+    public void testGetWindowIdForTask_DelegatesToBackgroundManager() {
+        mController.setBackgroundManagerForTesting(mMockBackgroundManager);
+        when(mMockBackgroundManager.getWindowIdForTask(456)).thenReturn(3);
+
+        assertEquals(3, mController.getWindowIdForTask(456));
+    }
+
+    @Test
+    public void testGetWindowIdForTask_NullBackgroundManager() {
+        mController.setBackgroundManagerForTesting(null);
+
+        assertEquals(TabWindowManager.INVALID_WINDOW_ID, mController.getWindowIdForTask(456));
+    }
+
+    @Test
     public void testCreateTrustedBringTabToFrontIntent() {
+        FeatureOverrides.overrideFlag(ChromeFeatureList.ACTOR_NOTIFICATION_INTENT_ROUTING, true);
         int tabId = 123;
         int taskId = 456;
         int taskState = ActorTaskState.ACTING;
+        String glicConversationId = "conv_test_123";
         when(mActorTask.getId()).thenReturn(taskId);
         when(mActorTask.getState()).thenReturn(taskState);
-        when(mActorTask.getLastActedTabs()).thenReturn(Collections.singleton(tabId));
+        when(mActorTask.getTargetTabId()).thenReturn(tabId);
+        when(mActorTask.getGlicConversationId()).thenReturn(glicConversationId);
 
         Intent intent = mController.createTrustedBringTabToFrontIntent(mActorTask);
         assertNotNull("Intent should not be null.", intent);
         assertEquals(
                 "Intent extra should contain the correct tabId.",
                 tabId,
-                intent.getIntExtra("BRING_TAB_TO_FRONT", Tab.INVALID_TAB_ID));
+                IntentHandler.getBringTabToFrontId(intent));
+        assertEquals(
+                "Intent extra should contain EXTRA_CONVERSATION_ID.",
+                glicConversationId,
+                intent.getStringExtra(GlicIntentConstants.EXTRA_CONVERSATION_ID));
         assertTrue(
                 "Intent should have EXTRA_SHOW_ACTOR_CONTROL.",
                 intent.getBooleanExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, false));
@@ -164,19 +254,81 @@ public class ActorForegroundServiceControllerImplTest {
     }
 
     @Test
-    public void testCreateTrustedBringTabToFrontIntent_EmptyTabs() {
+    public void testCreateTrustedBringTabToFrontIntent_FlagDisabled() {
+        FeatureOverrides.overrideFlag(ChromeFeatureList.ACTOR_NOTIFICATION_INTENT_ROUTING, false);
+        int tabId = 123;
         int taskId = 456;
-        int taskState = ActorTaskState.FINISHED;
+        int taskState = ActorTaskState.ACTING;
+        String glicConversationId = "conv_test_123";
         when(mActorTask.getId()).thenReturn(taskId);
         when(mActorTask.getState()).thenReturn(taskState);
-        when(mActorTask.getLastActedTabs()).thenReturn(Collections.emptySet());
+        when(mActorTask.getTargetTabId()).thenReturn(tabId);
+        when(mActorTask.getGlicConversationId()).thenReturn(glicConversationId);
 
         Intent intent = mController.createTrustedBringTabToFrontIntent(mActorTask);
         assertNotNull("Intent should not be null.", intent);
         assertEquals(
-                "Intent extra should contain INVALID_TAB_ID for empty tabs.",
+                "Intent extra should contain the correct tabId.",
+                tabId,
+                IntentHandler.getBringTabToFrontId(intent));
+        assertNull(
+                "Intent extra should not contain EXTRA_CONVERSATION_ID when flag is disabled.",
+                intent.getStringExtra(GlicIntentConstants.EXTRA_CONVERSATION_ID));
+        assertTrue(
+                "Intent should have EXTRA_SHOW_ACTOR_CONTROL.",
+                intent.getBooleanExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, false));
+        assertEquals(
+                "Intent should have the correct taskId.",
+                taskId,
+                intent.getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, -1));
+        assertEquals(
+                "Intent should have the correct task state.",
+                taskState,
+                intent.getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_STATE, -1));
+    }
+
+    @Test
+    public void testCreateTrustedBringTabToFrontIntent_FinishedTaskWithValidTabId() {
+        int tabId = 123;
+        int taskId = 456;
+        int taskState = ActorTaskState.FINISHED;
+        when(mActorTask.getId()).thenReturn(taskId);
+        when(mActorTask.getState()).thenReturn(taskState);
+        when(mActorTask.getTargetTabId()).thenReturn(tabId);
+
+        Intent intent = mController.createTrustedBringTabToFrontIntent(mActorTask);
+        assertNotNull("Intent should not be null.", intent);
+        assertEquals(
+                "Intent extra should contain the preserved tabId after task completion.",
+                tabId,
+                IntentHandler.getBringTabToFrontId(intent));
+        assertTrue(
+                "Intent should have EXTRA_SHOW_ACTOR_CONTROL.",
+                intent.getBooleanExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, false));
+        assertEquals(
+                "Intent should have the correct taskId.",
+                taskId,
+                intent.getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, -1));
+        assertEquals(
+                "Intent should have the correct task state.",
+                taskState,
+                intent.getIntExtra(NotificationConstants.EXTRA_ACTOR_TASK_STATE, -1));
+    }
+
+    @Test
+    public void testCreateTrustedBringTabToFrontIntent_InvalidTabId() {
+        int taskId = 456;
+        int taskState = ActorTaskState.FINISHED;
+        when(mActorTask.getId()).thenReturn(taskId);
+        when(mActorTask.getState()).thenReturn(taskState);
+        when(mActorTask.getTargetTabId()).thenReturn(Tab.INVALID_TAB_ID);
+
+        Intent intent = mController.createTrustedBringTabToFrontIntent(mActorTask);
+        assertNotNull("Intent should not be null.", intent);
+        assertEquals(
+                "Intent extra should contain INVALID_TAB_ID for invalid tab ID.",
                 Tab.INVALID_TAB_ID,
-                intent.getIntExtra("BRING_TAB_TO_FRONT", Tab.INVALID_TAB_ID));
+                IntentHandler.getBringTabToFrontId(intent));
         assertTrue(
                 "Intent should have EXTRA_SHOW_ACTOR_CONTROL.",
                 intent.getBooleanExtra(ActorNotificationFactory.EXTRA_SHOW_ACTOR_CONTROL, false));
@@ -264,6 +416,95 @@ public class ActorForegroundServiceControllerImplTest {
         when(mTabModelSelector.getCurrentTab()).thenReturn(mTab);
 
         assertFalse(mController.isActivityVisibleForTabs(Collections.singleton(123)));
+    }
+
+    @Test
+    public void testResolveActorIntentTabId() {
+        assertEquals(
+                "Null intent should return INVALID_TAB_ID.",
+                Tab.INVALID_TAB_ID,
+                ActorForegroundServiceController.resolveActorIntentTabId(null));
+
+        Intent nonActorIntent = new Intent(Intent.ACTION_VIEW);
+        assertEquals(
+                "Non-actor intent with invalid tab ID should return INVALID_TAB_ID.",
+                Tab.INVALID_TAB_ID,
+                ActorForegroundServiceController.resolveActorIntentTabId(nonActorIntent));
+
+        Intent invalidTaskIntent = new Intent(Intent.ACTION_VIEW);
+        invalidTaskIntent.putExtra(
+                NotificationConstants.EXTRA_ACTOR_TASK_ID, ActorTask.INVALID_TASK_ID);
+        assertEquals(
+                "Intent with INVALID_TASK_ID should return INVALID_TAB_ID.",
+                Tab.INVALID_TAB_ID,
+                ActorForegroundServiceController.resolveActorIntentTabId(invalidTaskIntent));
+
+        Intent actorIntent = new Intent(Intent.ACTION_VIEW);
+        actorIntent.putExtra(NotificationConstants.EXTRA_ACTOR_TASK_ID, 123);
+
+        Profile profile = mock(Profile.class);
+        ProfileManager.setLastUsedProfileForTesting(profile);
+        ActorKeyedService actorKeyedService = mock(ActorKeyedService.class);
+        ActorKeyedServiceFactory.setForTesting(actorKeyedService);
+
+        // When task does not exist, should return INVALID_TAB_ID.
+        assertEquals(
+                "Non-existent task should return INVALID_TAB_ID.",
+                Tab.INVALID_TAB_ID,
+                ActorForegroundServiceController.resolveActorIntentTabId(actorIntent));
+
+        ActorTask task = mock(ActorTask.class);
+        when(actorKeyedService.getTask(123)).thenReturn(task);
+        when(task.getTargetTabId()).thenReturn(789);
+
+        assertEquals(
+                "Should resolve tab ID from task.getTargetTabId().",
+                789,
+                ActorForegroundServiceController.resolveActorIntentTabId(actorIntent));
+
+        Intent conversationIntent = new Intent(Intent.ACTION_VIEW);
+        conversationIntent.putExtra(GlicIntentConstants.EXTRA_CONVERSATION_ID, "conv_456");
+
+        assertEquals(
+                "Non-existent conversation task should return INVALID_TAB_ID.",
+                Tab.INVALID_TAB_ID,
+                ActorForegroundServiceController.resolveActorIntentTabId(conversationIntent));
+
+        ActorTask conversationTask = mock(ActorTask.class);
+        when(actorKeyedService.getTaskByConversationId("conv_456")).thenReturn(conversationTask);
+        when(conversationTask.getTargetTabId()).thenReturn(999);
+
+        assertEquals(
+                "Should resolve tab ID from conversationTask.getTargetTabId().",
+                999,
+                ActorForegroundServiceController.resolveActorIntentTabId(conversationIntent));
+
+        ActorKeyedServiceFactory.setForTesting(null);
+    }
+
+    @Test
+    public void testActorTask_getTargetTabId() {
+        long nativeTaskPtr = 123L;
+        ActorTaskJni.setInstanceForTesting(mActorTaskJni);
+        ActorTask task = new ActorTask(nativeTaskPtr, 1, "Task", mProfile, null);
+
+        when(mActorTaskJni.getLastActuatedTabId(nativeTaskPtr)).thenReturn(789);
+        when(mActorTaskJni.getTabs(nativeTaskPtr)).thenReturn(new int[] {456});
+        assertEquals(789, task.getTargetTabId());
+
+        // Fall back to any associated tab when last actuated tab ID is invalid.
+        when(mActorTaskJni.getLastActuatedTabId(nativeTaskPtr)).thenReturn(Tab.INVALID_TAB_ID);
+        assertEquals(456, task.getTargetTabId());
+
+        when(mActorTaskJni.getTabs(nativeTaskPtr)).thenReturn(new int[0]);
+        assertEquals(Tab.INVALID_TAB_ID, task.getTargetTabId());
+
+        // Fallback tab ID is preserved after native destruction while getLastActuatedTabId()
+        // still returns Tab.INVALID_TAB_ID.
+        when(mActorTaskJni.getTabs(nativeTaskPtr)).thenReturn(new int[] {456});
+        task.clearNativePtr();
+        assertEquals(Tab.INVALID_TAB_ID, task.getLastActuatedTabId());
+        assertEquals(456, task.getTargetTabId());
     }
 
     public ServiceConnection getServiceConnectionForTesting() {

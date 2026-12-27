@@ -2,7 +2,17 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/features.gni")
+import("//build/config/ui.gni")
+import("//extensions/buildflags/buildflags.gni")
+
 assert(!is_android)
+
+source_set("safe_invoke") {
+  sources = [ "safe_invoke/safe_invoke.h" ]
+
+  public_deps = [ "//base" ]
+}
 
 source_set("shadow") {
   public = [ "shadow_frame_view.h" ]
@@ -13,10 +23,377 @@ source_set("shadow") {
     "//base",
     "//chrome/browser/ui/animation",
     "//chrome/browser/ui/color:color_headers",
-    "//ui/compositor_extra",
+    "//ui/decoration",
     "//ui/gfx:color_utils",
     "//ui/views",
   ]
+}
+
+source_set("picture_in_picture_browser_frame_view") {
+  public = [ "picture_in_picture_browser_frame_view.h" ]
+  sources = [ "picture_in_picture_browser_frame_view.cc" ]
+  public_deps = [
+    ":browser_frame_view",
+    ":browser_widget",
+    "//base",
+    "//chrome/browser/picture_in_picture",
+    "//chrome/browser/ui/content_settings",
+    "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views/location_bar",
+    "//chrome/browser/ui/views/overlay",
+    "//chrome/browser/ui/views/picture_in_picture",
+    "//components/omnibox/browser",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/gfx/animation",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+  deps = [
+    ":top_container_view",
+    "//chrome/app:generated_resources",
+    "//chrome/browser/ui:browser_content_setting_bubble_model_delegate",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:browser_init_state",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/page_info",
+    "//components/vector_icons",
+    "//components/web_modal",
+    "//components/webapps/isolated_web_apps:scheme",
+    "//content/public/common",
+    "//media",
+    "//ui/compositor",
+    "//ui/display",
+    "//ui/events",
+  ]
+  if (use_aura) {
+    deps += [ "//ui/aura" ]
+  }
+  if (enable_extensions_core) {
+    deps += [ "//extensions/common:common_constants" ]
+  }
+}
+
+# immersive_mode_tester is only built on ChromeOS, matching the platforms
+# where its immersive-fullscreen consumers compile it.
+if (is_chromeos) {
+  source_set("immersive_mode_tester") {
+    testonly = true
+
+    sources = [
+      "immersive_mode_tester.cc",
+      "immersive_mode_tester.h",
+    ]
+
+    public_deps = [
+      "//base",
+      "//base/test:test_support",
+      "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//testing/gtest",
+      "//ui/base",
+    ]
+
+    deps = [
+      "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_command_controller",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+    ]
+  }
+
+  source_set("browser_frame_view_chromeos") {
+    public = [ "browser_frame_view_chromeos.h" ]
+    sources = [ "browser_frame_view_chromeos.cc" ]
+    public_deps = [
+      ":browser_frame_header_chromeos",
+      ":browser_frame_view",
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//chrome/browser/ui/views",
+      "//chromeos/ui/frame",
+      "//components/services/app_service/public/cpp:app_types",
+      "//ui/aura",
+      "//ui/base/metadata",
+      "//ui/display",
+      "//ui/gfx/geometry",
+    ]
+    deps = [
+      ":browser_view_header",
+      ":browser_widget",
+      ":frame",
+      ":safe_invoke",
+      ":top_container_view",
+      "//ash",
+      "//ash/public/cpp",
+      "//build:buildflag_header_h",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/apps/app_service",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui/ash/session",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/color:mixers",
+      "//chrome/browser/ui/exclusive_access",
+      "//chrome/browser/ui/views:tab_icon_view",
+      "//chrome/browser/ui/views/profiles:profile_indicator_icon",
+      "//chrome/browser/ui/views/side_panel",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/toolbar",
+      "//chrome/browser/ui/web_applications",
+      "//chrome/browser/ui/window_feature_controller",
+      "//chrome/browser/ui/window_metadata",
+      "//chromeos/ash/experiences/system_web_apps/types",
+      "//chromeos/components/kiosk",
+      "//chromeos/constants",
+      "//chromeos/ui/base",
+      "//chromeos/ui/frame",
+      "//chromeos/ui/wm",
+      "//content/public/browser",
+      "//skia",
+      "//ui/accessibility",
+      "//ui/base",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/chromeos/styles:cros_styles_views_generator",
+      "//ui/display",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/views",
+      "//ui/views/controls/webview",
+    ]
+  }
+
+  source_set("browser_frame_view_factory_chromeos") {
+    sources = [ "browser_frame_view_factory_chromeos.cc" ]
+    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+    deps = [
+      ":browser_frame_view_chromeos",
+      ":browser_view_header",
+      ":picture_in_picture_browser_frame_view_ash",
+    ]
+  }
+
+  source_set("browser_native_widget_ash") {
+    public = [ "browser_native_widget_ash.h" ]
+    public_deps = [
+      ":browser_native_widget",
+      "//base",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_ash_impl") {
+    sources = [ "browser_native_widget_ash.cc" ]
+    public_deps = [
+      ":browser_native_widget_ash",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_widget",
+      "//ash",
+      "//ash/public/cpp",
+      "//base",
+      "//build:buildflag_header_h",
+      "//chrome/browser/lifetime",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/web_applications",
+      "//chromeos/ui/base",
+      "//chromeos/ui/frame",
+      "//components/app_restore",
+      "//components/sessions:session_id",
+      "//ui/aura",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_factory_chromeos") {
+    sources = [ "browser_native_widget_factory_chromeos.cc" ]
+    deps = [
+      ":browser_native_widget_ash",
+      ":browser_native_widget_factory",
+    ]
+  }
+
+  source_set("picture_in_picture_browser_frame_view_ash") {
+    public = [ "picture_in_picture_browser_frame_view_ash.h" ]
+    sources = [ "picture_in_picture_browser_frame_view_ash.cc" ]
+    public_deps = [
+      ":picture_in_picture_browser_frame_view",
+      "//base",
+      "//ui/aura",
+    ]
+    deps = [
+      "//ash",
+      "//chrome/browser/ui/color:color_headers",
+      "//chromeos/constants",
+      "//chromeos/ui/base",
+      "//chromeos/ui/frame",
+      "//chromeos/ui/wm",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_frame_header_chromeos") {
+    public = [ "browser_frame_header_chromeos.h" ]
+    public_deps = [
+      "//base",
+      "//chromeos/ui/frame",
+      "//ui/gfx",
+    ]
+  }
+
+  source_set("browser_frame_header_chromeos_impl") {
+    sources = [ "browser_frame_header_chromeos.cc" ]
+    public_deps = [
+      ":browser_frame_header_chromeos",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view_chromeos",
+      ":safe_invoke",
+      "//base",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/web_applications",
+      "//chromeos/ash/experiences/system_web_apps/types",
+      "//chromeos/ui/base",
+      "//chromeos/ui/frame",
+      "//skia",
+      "//ui/base",
+      "//ui/color",
+      "//ui/display",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
+
+  source_set("top_controls_slide_controller_chromeos") {
+    public = [ "top_controls_slide_controller_chromeos.h" ]
+    public_deps = [
+      ":top_controls_slide_controller",
+      "//base",
+      "//chrome/browser/ash/accessibility",
+      "//chrome/browser/ui/location_bar",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//ui/display",
+      "//ui/views",
+    ]
+  }
+
+  source_set("top_controls_slide_controller_chromeos_impl") {
+    sources = [ "top_controls_slide_controller_chromeos.cc" ]
+    public_deps = [
+      ":top_controls_slide_controller_chromeos",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":safe_invoke",
+      ":top_container_view",
+      ":top_controls_slide_controller",
+      "//ash",
+      "//ash/constants",
+      "//base",
+      "//cc",
+      "//chrome/browser/ash/accessibility",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/search",
+      "//chrome/browser/ssl",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_enums",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/location_bar",
+      "//chrome/browser/ui/views/omnibox",
+      "//chrome/common:constants",
+      "//components/permissions",
+      "//content/public/browser",
+      "//extensions/common:common_constants",
+      "//ui/aura",
+      "//ui/compositor",
+      "//ui/display",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_view_ash") {
+    public = [ "browser_view_ash.h" ]
+    sources = [ "browser_view_ash.cc" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//ui/gfx/geometry",
+    ]
+    deps = [
+      ":multi_contents_view",
+      ":scrim_view",
+      "//ash",
+      "//chrome/browser/glic/browser_ui:glow",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chromeos/ui/frame",
+      "//components/search",
+      "//ui/compositor",
+      "//ui/views",
+      "//ui/views/controls/webview",
+    ]
+  }
+
+  source_set("immersive_mode_controller_chromeos") {
+    public = [ "immersive_mode_controller_chromeos.h" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//chromeos/ui/frame",
+      "//ui/aura",
+      "//ui/gfx/geometry",
+    ]
+  }
+
+  source_set("immersive_mode_controller_chromeos_impl") {
+    sources = [ "immersive_mode_controller_chromeos.cc" ]
+    public_deps = [
+      ":immersive_mode_controller_chromeos",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":top_container_view",
+      "//ash",
+      "//base",
+      "//chrome/browser:primitives",
+      "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/exclusive_access",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/interaction",
+      "//chromeos/ui/base",
+      "//chromeos/ui/frame",
+      "//content/public/browser",
+      "//ui/aura",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/compositor",
+      "//ui/display",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
 }
 
 static_library("test_support") {
@@ -49,12 +426,26 @@ source_set("toolbar_button_provider") {
   deps = [ "//chrome/browser/ui/browser_window" ]
 }
 
+source_set("frame_separator") {
+  sources = [
+    "frame_separator.cc",
+    "frame_separator.h",
+  ]
+
+  deps = [
+    "//base",
+    "//ui/base",
+    "//ui/views",
+  ]
+}
+
 source_set("frame") {
   sources = [
-    "browser_root_view.h",
     "tab_strip_region_view.cc",
     "tab_strip_region_view.h",
   ]
+
+  public_deps = [ ":browser_root_view" ]
 
   deps = [
     "//base",
@@ -70,7 +461,2322 @@ source_set("app_menu_button_observer") {
   sources = [ "app_menu_button_observer.h" ]
 }
 
-source_set("top_controls_slide_controller") {
-  sources = [ "top_controls_slide_controller.h" ]
+source_set("app_menu_button") {
+  public = [ "app_menu_button.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/views/toolbar:app_menu_control",
+    "//chrome/browser/ui/views/toolbar:toolbar_button",
+    "//ui/base/metadata",
+  ]
 }
 
+source_set("app_menu_button_impl") {
+  sources = [ "app_menu_button.cc" ]
+  public_deps = [ ":app_menu_button" ]
+  deps = [
+    ":app_menu_button_observer",
+    "//chrome/browser/ui:browser_actions",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/views:layout_provider",
+    "//chrome/browser/ui/views/app_menu",
+    "//chrome/browser/ui/views/interaction",
+    "//chrome/browser/ui/views/toolbar",
+    "//ui/views",
+  ]
+}
+
+source_set("top_controls_slide_controller") {
+  public = [ "top_controls_slide_controller.h" ]
+}
+
+source_set("glass_frame_service") {
+  public = [ "glass_frame_service.h" ]
+  sources = [ "glass_frame_service.cc" ]
+  deps = [
+    ":safe_invoke",
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser:global_features",
+    "//chrome/browser/performance_manager/public/user_tuning",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/exclusive_access",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//ui/base/unowned_user_data",
+  ]
+}
+
+source_set("caption_button_placeholder_container") {
+  public = [ "caption_button_placeholder_container.h" ]
+  sources = [ "caption_button_placeholder_container.cc" ]
+  public_deps = [
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("contents_container_outline") {
+  public = [ "contents_container_outline.h" ]
+  sources = [ "contents_container_outline.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/views",
+  ]
+  deps = [
+    "//base:i18n",
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/color:color_headers",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("contents_separator") {
+  public = [ "contents_separator.h" ]
+  sources = [ "contents_separator.cc" ]
+  public_deps = [ "//ui/views" ]
+  deps = [
+    "//base",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/base/metadata",
+  ]
+}
+
+source_set("scrim_view") {
+  public = [ "scrim_view.h" ]
+  sources = [ "scrim_view.cc" ]
+  public_deps = [
+    "//ui/color:color_headers",
+    "//ui/views",
+  ]
+  deps = [
+    "//ui/base/metadata",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("windows_icon_painter") {
+  public = [ "windows_icon_painter.h" ]
+  sources = [ "windows_icon_painter.cc" ]
+  public_deps = [
+    "//base",
+    "//ui/gfx",
+  ]
+  deps = [
+    "//chrome/browser/ui/color:color_headers",
+    "//skia",
+    "//ui/gfx/geometry",
+  ]
+}
+
+# browser_view.h is the concrete views implementation of BrowserWindow. It is
+# split out from //chrome/browser/ui:ui so that the many features which reach
+# into the browser view can depend on it without depending on :ui, which would
+# be circular for the many targets that :ui itself depends on.
+source_set("browser_view_header") {
+  public = [ "browser_view.h" ]
+  public_deps = [
+    ":browser_view_layout_params",
+    ":browser_widget",
+    ":contents_container_view",
+    ":contents_web_view",
+    ":frame",
+    ":shadow_overlay_view",
+    ":vertical_tab_strip_background_blur_backdrop",
+    "//base",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:download_close_type",
+    "//chrome/browser/ui/bookmarks",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/global_error",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:tab_strip_model_observer",
+    "//chrome/browser/ui/tabs/organizer",
+    "//chrome/browser/ui/translate",
+    "//chrome/browser/ui/user_education",
+    "//chrome/browser/ui/views/tabs:tab",
+    "//chrome/browser/ui/webui/tab_search:mojo_bindings",
+    "//chrome/common:buildflags",
+    "//components/apps/link_capturing",
+    "//components/enterprise/buildflags",
+    "//components/infobars/core",
+    "//components/user_education/common",
+    "//components/viz/common",
+    "//content/public/browser",
+    "//third_party/blink/public/common:headers",
+    "//ui/base",
+    "//ui/base/identifier",
+    "//ui/base/metadata",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/views",
+    "//ui/views/controls/webview",
+  ]
+}
+
+source_set("browser_view_layout_params") {
+  public = [ "layout/browser_view_layout_params.h" ]
+  sources = [ "layout/browser_view_layout_params.cc" ]
+  public_deps = [
+    "//base",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("opaque_browser_frame_view_layout_delegate") {
+  public = [ "opaque_browser_frame_view_layout_delegate.h" ]
+  sources = [ "opaque_browser_frame_view_layout_delegate.cc" ]
+  public_deps = [ "//ui/base" ]
+}
+
+source_set("immersive_mode_controller_stub") {
+  public = [ "immersive_mode_controller_stub.h" ]
+  sources = [ "immersive_mode_controller_stub.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+  ]
+}
+
+source_set("immersive_mode_controller_factory_views") {
+  sources = [ "immersive_mode_controller_factory_views.cc" ]
+
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+
+  deps = [
+    ":immersive_mode_controller_stub",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui/window_feature_controller",
+  ]
+
+  if (is_mac) {
+    deps += [ ":immersive_mode_controller_mac" ]
+  }
+
+  if (is_chromeos) {
+    deps += [ ":immersive_mode_controller_chromeos" ]
+  }
+}
+
+source_set("web_contents_close_handler_delegate") {
+  public = [ "web_contents_close_handler_delegate.h" ]
+}
+
+source_set("web_contents_close_handler") {
+  public = [ "web_contents_close_handler.h" ]
+  sources = [ "web_contents_close_handler.cc" ]
+  public_deps = [
+    ":web_contents_close_handler_delegate",
+    "//base",
+  ]
+}
+
+source_set("browser_native_widget") {
+  public = [ "browser_native_widget.h" ]
+  public_deps = [
+    "//build:buildflag_header_h",
+    "//content/public/browser",
+    "//ui/base:types",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_desktop_window_tree_host") {
+  public = [ "browser_desktop_window_tree_host.h" ]
+}
+
+source_set("browser_view_layout_delegate") {
+  public = [ "layout/browser_view_layout_delegate.h" ]
+  public_deps = [
+    ":browser_view_layout_params",
+    "//base",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("scrim_view_controller") {
+  public = [ "scrim_view_controller.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/tabs:tab_strip",
+  ]
+}
+
+source_set("scrim_view_controller_impl") {
+  sources = [ "scrim_view_controller.cc" ]
+  public_deps = [
+    ":scrim_view_controller",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":contents_web_view",
+    ":scrim_view",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//components/tabs:public",
+    "//content/public/browser",
+  ]
+}
+
+source_set("custom_corners") {
+  public = [ "custom_corners.h" ]
+  public_deps = [
+    "//base",
+    "//ui/color:color_headers",
+    "//ui/views",
+  ]
+}
+
+source_set("custom_corners_impl") {
+  sources = [ "custom_corners.cc" ]
+  public_deps = [
+    ":custom_corners",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":custom_corners",
+    ":themed_background",
+    "//base",
+    "//base:i18n",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//skia",
+    "//ui/gfx",
+  ]
+}
+
+source_set("custom_floating_corner") {
+  public = [ "custom_floating_corner.h" ]
+  public_deps = [
+    ":custom_corners",
+    "//base",
+    "//ui/base/metadata",
+    "//ui/color:color_headers",
+    "//ui/views",
+  ]
+}
+
+source_set("custom_floating_corner_impl") {
+  sources = [ "custom_floating_corner.cc" ]
+  public_deps = [
+    ":custom_floating_corner",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    "//base",
+    "//base:i18n",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/color:mixers",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/color:color_headers",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("custom_corners_background") {
+  public = [ "custom_corners_background.h" ]
+  public_deps = [
+    ":custom_corners",
+    "//base",
+    "//skia",
+    "//ui/base",
+    "//ui/color:color_headers",
+    "//ui/views",
+  ]
+}
+
+source_set("custom_corners_background_impl") {
+  sources = [ "custom_corners_background.cc" ]
+  public_deps = [
+    ":custom_corners_background",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_frame_view",
+    ":browser_widget",
+    ":custom_corners",
+    ":custom_floating_corner",
+    ":safe_invoke",
+    ":themed_background",
+    "//base",
+    "//base:i18n",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/color:mixers",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//skia",
+    "//ui/base",
+    "//ui/color:color_headers",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/gfx/geometry:geometry_skia",
+    "//ui/views",
+  ]
+}
+
+source_set("themed_background") {
+  public = [ "themed_background.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/color:color_headers",
+    "//skia",
+    "//ui/views",
+  ]
+}
+
+source_set("themed_background_impl") {
+  sources = [ "themed_background.cc" ]
+  public_deps = [
+    ":themed_background",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":top_container_view",
+    "//base",
+    "//chrome/app/theme:theme_resources",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/tabs:tab_strip",
+    "//ui/base",
+    "//ui/color",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("shadow_overlay_view") {
+  public = [ "shadow_overlay_view.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/animation",
+    "//ui/views",
+  ]
+}
+
+source_set("shadow_overlay_view_impl") {
+  sources = [ "shadow_overlay_view.cc" ]
+  public_deps = [
+    ":shadow_overlay_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":shadow",
+    ":themed_background",
+    "//base",
+    "//base:i18n",
+    "//chrome/browser/ui/animation",
+    "//chrome/browser/ui/views/animations",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/side_panel",
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/compositor",
+    "//ui/views",
+  ]
+}
+
+if (is_win) {
+  # Desktop window tree host implementation for Windows.
+  source_set("browser_desktop_window_tree_host_win") {
+    public = [ "browser_desktop_window_tree_host_win.h" ]
+    public_deps = [
+      ":browser_desktop_window_tree_host",
+      "//base",
+      "//chrome/browser/profiles:profile_util",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_desktop_window_tree_host_win_impl") {
+    sources = [ "browser_desktop_window_tree_host_win.cc" ]
+    public_deps = [
+      ":browser_desktop_window_tree_host_win",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view",
+      ":browser_frame_view_win",
+      ":browser_widget",
+      ":browser_window_property_manager_win",
+      ":frame",
+      ":system_menu_insertion_delegate_win",
+      ":windows_caption_button",
+      "//base",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/lifetime",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/win",
+      "//chrome/common:constants",
+      "//components/policy/core/common",
+      "//components/prefs",
+      "//content/public/browser",
+      "//ui/base",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/display",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
+
+  source_set("minimize_button_metrics_win") {
+    public = [ "minimize_button_metrics_win.h" ]
+    sources = [ "minimize_button_metrics_win.cc" ]
+    deps = [
+      "//base",
+      "//ui/display",
+      "//ui/gfx/geometry",
+    ]
+  }
+
+  source_set("system_menu_insertion_delegate_win") {
+    public = [ "system_menu_insertion_delegate_win.h" ]
+    sources = [ "system_menu_insertion_delegate_win.cc" ]
+    public_deps = [ "//ui/views" ]
+  }
+}
+
+source_set("browser_window_factory") {
+  sources = [ "browser_window_factory.cc" ]
+
+  public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+
+  deps = [
+    ":browser_native_widget_factory",
+    ":browser_widget",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:browser_window_deleter",
+    "//chrome/browser/ui/fullscreen",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/webui_browser",
+    "//chrome/browser/ui/webui_browser:headers",
+    "//chrome/browser/ui/window_feature_controller",
+    "//ui/views",
+  ]
+
+  if (use_aura) {
+    deps += [ "//ui/aura" ]
+  }
+
+  if (is_chromeos) {
+    deps += [
+      ":browser_view_ash",
+      "//chromeos/components/kiosk",
+    ]
+  }
+}
+
+source_set("browser_native_widget_factory") {
+  public = [ "browser_native_widget_factory.h" ]
+  sources = [ "browser_native_widget_factory.cc" ]
+  public_deps = [
+    ":browser_native_widget",
+    "//build:buildflag_header_h",
+  ]
+}
+
+source_set("contents_web_view") {
+  public = [ "contents_web_view.h" ]
+  sources = [ "contents_web_view.cc" ]
+  public_deps = [
+    ":web_contents_close_handler_delegate",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/common:buildflags",
+    "//ui/base/interaction",
+    "//ui/base/metadata",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//ui/views/controls/webview",
+  ]
+  deps = [
+    ":safe_invoke",
+    ":web_contents_close_handler",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/views:status_bubble",
+    "//components/tabs:public",
+    "//components/web_modal",
+    "//content/public/browser",
+    "//skia:skia_core_public_headers",
+    "//third_party/blink/public/common:headers",
+    "//ui/color:color_headers",
+    "//ui/compositor",
+    "//ui/views",
+  ]
+  if (use_aura) {
+    deps += [
+      "//ui/aura",
+      "//ui/wm",
+    ]
+  }
+}
+
+source_set("multi_contents_drop_target_view") {
+  public = [ "multi_contents_drop_target_view.h" ]
+  sources = [ "multi_contents_drop_target_view.cc" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/views/tabs/dragging",
+    "//ui/base/interaction",
+    "//ui/base/metadata",
+    "//ui/gfx/animation",
+    "//ui/views",
+  ]
+  deps = [
+    "//chrome/app:generated_resources",
+    "//chrome/app/vector_icons",
+    "//ui/base",
+    "//ui/base:features",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("multi_contents_view_drop_target_controller") {
+  public = [ "multi_contents_view_drop_target_controller.h" ]
+  sources = [ "multi_contents_view_drop_target_controller.cc" ]
+  public_deps = [
+    ":multi_contents_drop_target_view",
+    "//base",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs:tab_strip_model_observer",
+    "//chrome/browser/ui/views/tabs/dragging:tab_drag_target",
+    "//components/prefs",
+    "//ui/base/interaction",
+    "//ui/views",
+  ]
+  deps = [
+    "//base:i18n",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:features",
+    "//chrome/browser/ui/views/tabs/dragging",
+    "//chrome/common:constants",
+    "//content/public/common",
+    "//ui/base",
+    "//ui/base/dragdrop:types",
+    "//ui/compositor",
+  ]
+}
+
+source_set("multi_contents_view_delegate") {
+  public = [ "multi_contents_view_delegate.h" ]
+  sources = [ "multi_contents_view_delegate.cc" ]
+  public_deps = [
+    ":multi_contents_drop_target_view",
+    ":multi_contents_view_drop_target_controller",
+    "//base",
+    "//chrome/browser/ui/views/tabs/dragging:tab_drag_target",
+  ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/sessions",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:tab_enums",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/split_tabs",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/public/common",
+    "//ui/base",
+    "//url",
+  ]
+}
+
+source_set("system_menu_model_delegate") {
+  public = [ "system_menu_model_delegate.h" ]
+  public_deps = [
+    "//base",
+    "//ui/base",
+    "//ui/menus",
+  ]
+}
+
+source_set("system_menu_model_delegate_impl") {
+  sources = [ "system_menu_model_delegate.cc" ]
+  public_deps = [
+    ":system_menu_model_delegate",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/app:command_ids",
+    "//chrome/app:generated_resources",
+    "//chrome/browser/glic",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/sessions",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:features",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//components/sessions",
+    "//ui/base",
+  ]
+  if (is_chromeos) {
+    deps += [ "//chromeos/ui/frame" ]
+  }
+  if (is_win) {
+    deps += [ "//ui/aura" ]
+  }
+}
+
+source_set("vertical_tab_strip_background_blur_backdrop") {
+  public = [ "vertical_tab_strip_background_blur_backdrop.h" ]
+  sources = [ "vertical_tab_strip_background_blur_backdrop.cc" ]
+  public_deps = [
+    "//skia",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+  deps = [
+    ":custom_corners_background",
+    "//cc/paint",
+    "//chrome/browser:browser_public_dependencies",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/color:color_headers",
+    "//ui/compositor",
+    "//ui/gfx",
+  ]
+}
+
+source_set("tab_modal_dialog_host") {
+  public = [ "tab_modal_dialog_host.h" ]
+  public_deps = [
+    "//base",
+    "//components/web_modal",
+    "//ui/views",
+  ]
+}
+
+source_set("tab_modal_dialog_host_impl") {
+  sources = [ "tab_modal_dialog_host.cc" ]
+  public_deps = [
+    ":tab_modal_dialog_host",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":contents_container_view",
+    ":multi_contents_resize_area",
+    ":multi_contents_view",
+    ":top_container_view",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/toolbar",
+    "//components/split_tabs",
+    "//components/web_modal",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("find_bar_owner_views") {
+  public = [ "find_bar_owner_views.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/views:find_bar_owner",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("find_bar_owner_views_impl") {
+  sources = [ "find_bar_owner_views.cc" ]
+  public_deps = [
+    ":find_bar_owner_views",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/find_bar",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/translate",
+    "//chrome/browser/ui/window_metadata",
+    "//components/strings:components_strings",
+    "//ui/base",
+    "//ui/views",
+  ]
+}
+
+source_set("contents_border_controller") {
+  public = [ "contents_border_controller.h" ]
+  public_deps = [ "//base" ]
+}
+
+source_set("contents_border_controller_impl") {
+  sources = [ "contents_border_controller.cc" ]
+  public_deps = [
+    ":contents_border_controller",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":contents_container_view",
+    "//base",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/tab_sharing",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_background_view") {
+  public = [ "multi_contents_background_view.h" ]
+  public_deps = [ "//ui/views" ]
+}
+
+source_set("multi_contents_background_view_impl") {
+  sources = [ "multi_contents_background_view.cc" ]
+  public_deps = [
+    ":multi_contents_background_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":themed_background",
+    "//ui/base/metadata",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
+  ]
+}
+
+source_set("multi_contents_resize_area") {
+  public = [ "multi_contents_resize_area.h" ]
+  public_deps = [
+    "//base",
+    "//components/split_tabs",
+    "//ui/base",
+    "//ui/events",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_resize_area_impl") {
+  sources = [ "multi_contents_resize_area.cc" ]
+  public_deps = [
+    ":multi_contents_resize_area",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":multi_contents_view",
+    "//chrome/app:generated_resources",
+    "//chrome/browser/ui/color:color_headers",
+    "//components/split_tabs",
+    "//ui/base",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_view_mini_toolbar") {
+  public = [ "multi_contents_view_mini_toolbar.h" ]
+  public_deps = [
+    "//base",
+    "//chrome/browser/ui/color:color_headers",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_view_mini_toolbar_impl") {
+  sources = [ "multi_contents_view_mini_toolbar.cc" ]
+  public_deps = [
+    ":multi_contents_view_mini_toolbar",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":contents_container_outline",
+    ":contents_web_view",
+    ":themed_background",
+    "//base",
+    "//chrome/app:generated_resources",
+    "//chrome/app/vector_icons",
+    "//chrome/browser/favicon",
+    "//chrome/browser/search",
+    "//chrome/browser/ui:tab_ui_helper",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/tabs:tab_enums",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/alert:tab_alert",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/common:constants",
+    "//components/tabs:enum",
+    "//components/tabs:public",
+    "//components/url_formatter",
+    "//content/public/browser",
+    "//content/public/common",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/views",
+    "//url",
+  ]
+}
+
+if (is_win) {
+  source_set("windows_caption_button") {
+    public = [ "windows_caption_button.h" ]
+    public_deps = [
+      ":windows_icon_painter",
+      "//base",
+      "//chrome/browser/ui:view_ids",
+      "//ui/base/metadata",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+  }
+
+  source_set("windows_caption_button_impl") {
+    sources = [ "windows_caption_button.cc" ]
+    public_deps = [
+      ":windows_caption_button",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view_win",
+      ":browser_view_layout_params",
+      ":top_container_view",
+      "//chrome/app/theme:theme_resources",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/frame",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//ui/base",
+      "//ui/gfx",
+    ]
+  }
+
+  source_set("browser_caption_button_container_win") {
+    public = [ "browser_caption_button_container_win.h" ]
+    sources = [ "browser_caption_button_container_win.cc" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//ui/base",
+      "//ui/base/metadata",
+      "//ui/views",
+    ]
+    deps = [
+      ":browser_frame_view_win",
+      ":windows_caption_button",
+      "//chrome/app:command_ids",
+      "//chrome/browser/ui:view_ids",
+      "//chrome/browser/ui/frame",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/win",
+      "//ui/strings:ui_strings",
+    ]
+  }
+
+  source_set("browser_frame_view_win") {
+    public = [ "browser_frame_view_win.h" ]
+    public_deps = [
+      ":browser_frame_view",
+      ":windows_caption_button",
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//chrome/browser/ui/views",
+      "//chrome/browser/ui/views:tab_icon_view",
+      "//ui/base/metadata",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_frame_view_win_impl") {
+    sources = [ "browser_frame_view_win.cc" ]
+    public_deps = [
+      ":browser_frame_view_win",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+
+    deps = [
+      ":browser_caption_button_container_win",
+      ":browser_view_header",
+      ":frame",
+      ":minimize_button_metrics_win",
+      ":safe_invoke",
+      "//chrome/app:chrome_dll_resources",
+      "//chrome/app:command_ids",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui:view_ids",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/views/tabs:new_tab_button",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/toolbar",
+      "//chrome/browser/ui/web_applications",
+      "//chrome/browser/ui/window_feature_controller",
+      "//chrome/browser/web_applications",
+      "//chrome/browser/win",
+      "//content/public/browser",
+      "//skia",
+      "//ui/base",
+      "//ui/base:features",
+      "//ui/display",
+      "//ui/gfx",
+      "//ui/strings:ui_strings",
+    ]
+  }
+
+  source_set("browser_native_widget_factory_aura") {
+    sources = [ "browser_native_widget_factory_aura.cc" ]
+    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+    deps = [
+      ":browser_native_widget_aura",
+      ":browser_native_widget_factory",
+    ]
+  }
+
+  source_set("browser_window_property_manager_win") {
+    public = [ "browser_window_property_manager_win.h" ]
+    sources = [ "browser_window_property_manager_win.cc" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//components/prefs",
+    ]
+    deps = [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles",
+      "//chrome/browser/profiles:misc",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/web_applications",
+      "//chrome/browser/web_applications/extensions",
+      "//chrome/common:constants",
+      "//extensions/browser",
+      "//ui/base",
+      "//ui/views",
+    ]
+  }
+
+  source_set("windows_taskbar_icon_updater") {
+    public = [ "windows_taskbar_icon_updater.h" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/profiles:profile_util",
+      "//ui/views",
+    ]
+  }
+
+  source_set("windows_taskbar_icon_updater_impl") {
+    sources = [ "windows_taskbar_icon_updater.cc" ]
+    public_deps = [
+      ":windows_taskbar_icon_updater",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      "//base",
+      "//chrome/browser:browser_process",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/taskbar",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//ui/views",
+    ]
+  }
+}
+
+source_set("contents_capture_border_view") {
+  public = [ "contents_capture_border_view.h" ]
+  public_deps = [
+    "//base",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("contents_capture_border_view_impl") {
+  sources = [ "contents_capture_border_view.cc" ]
+  public_deps = [
+    ":contents_capture_border_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":contents_container_outline",
+    ":top_container_view",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/compositor",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("main_background_region_view") {
+  public = [ "main_background_region_view.h" ]
+  sources = [ "main_background_region_view.cc" ]
+  public_deps = [ "//ui/views" ]
+  deps = [
+    ":custom_corners_background",
+    "//ui/base/metadata",
+  ]
+}
+
+if (is_mac) {
+  source_set("browser_frame_view_factory_mac") {
+    sources = [ "browser_frame_view_factory_mac.mm" ]
+    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+    deps = [
+      ":browser_frame_view_mac",
+      ":browser_view_header",
+      ":picture_in_picture_browser_frame_view",
+    ]
+  }
+
+  source_set("browser_frame_view_mac") {
+    public = [ "browser_frame_view_mac.h" ]
+    sources = [ "browser_frame_view_mac.mm" ]
+    public_deps = [
+      ":browser_frame_view",
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//chrome/browser/web_applications",
+      "//components/prefs",
+      "//ui/gfx/geometry",
+    ]
+    deps = [
+      ":browser_native_widget",
+      ":browser_view_header",
+      ":browser_widget",
+      ":caption_button_placeholder_container",
+      ":frame",
+      ":glass_frame_service",
+      "//chrome/app:command_ids",
+      "//chrome/browser/headless",
+      "//chrome/browser/picture_in_picture",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui:fullscreen_util_mac",
+      "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui:view_ids",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/cocoa",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/color:mixers",
+      "//chrome/browser/ui/exclusive_access",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//chrome/browser/ui/tabs",
+      "//chrome/browser/ui/views/bookmarks",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/toolbar",
+      "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_utils",
+      "//chrome/browser/ui/web_applications",
+      "//chrome/browser/ui/window_feature_controller",
+      "//chrome/common:constants",
+      "//components/remote_cocoa/common:mojo",
+      "//ui/base",
+      "//ui/base:features",
+      "//ui/compositor",
+      "//ui/gfx",
+      "//ui/native_theme",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_mac") {
+    public = [ "browser_native_widget_mac.h" ]
+    public_deps = [
+      ":browser_native_widget",
+      ":glass_frame_service",
+      "//base",
+      "//chrome/browser:command_updater_impl",
+      "//chrome/browser/ui/browser_window",
+      "//skia",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/native_theme",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_mac_impl") {
+    sources = [ "browser_native_widget_mac.mm" ]
+    public_deps = [
+      ":browser_native_widget_mac",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view",
+      ":browser_widget",
+      ":glass_frame_service",
+      "//base",
+      "//base:i18n",
+      "//chrome/app:command_ids",
+      "//chrome/app:generated_resources",
+      "//chrome/browser:app_controller_mac",
+      "//chrome/browser:global_keyboard_shortcuts_mac",
+      "//chrome/browser/apps/app_shim",
+      "//chrome/browser/browsing_data",
+      "//chrome/browser/media/router:media_router_feature",
+      "//chrome/browser/ui:browser_actions",
+      "//chrome/browser/ui:browser_command_controller",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui:ui_features",
+      "//chrome/browser/ui/actions",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/cocoa",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//chrome/browser/ui/lens",
+      "//chrome/browser/ui/omnibox",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_utils",
+      "//chrome/browser/ui/web_applications",
+      "//chrome/common:constants",
+      "//components/bookmarks/common",
+      "//components/dom_distiller/content/browser",
+      "//components/dom_distiller/core",
+      "//components/input",
+      "//components/lens:features",
+      "//components/omnibox/browser",
+      "//components/remote_cocoa/app_shim",
+      "//components/remote_cocoa/common:mojo",
+      "//components/web_modal",
+      "//skia",
+      "//ui/accessibility",
+      "//ui/actions",
+      "//ui/base",
+      "//ui/base:features",
+      "//ui/base/accelerators/global_accelerator_listener",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/gfx",
+      "//ui/native_theme",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_factory_mac") {
+    sources = [ "browser_native_widget_factory_mac.mm" ]
+    deps = [
+      ":browser_native_widget_factory",
+      ":browser_native_widget_mac",
+    ]
+  }
+
+  source_set("immersive_mode_controller_mac") {
+    public = [ "immersive_mode_controller_mac.h" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/immersive:immersive_mode_controller",
+      "//components/remote_cocoa/app_shim",
+      "//components/remote_cocoa/common:mojo",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
+
+  source_set("immersive_mode_controller_mac_impl") {
+    sources = [ "immersive_mode_controller_mac.mm" ]
+    public_deps = [
+      ":immersive_mode_controller_mac",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view_mac",
+      ":frame",
+      ":top_container_view",
+      "//base",
+      "//chrome/browser/glic",
+      "//chrome/browser/ui:fullscreen_util_mac",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/find_bar",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/infobars",
+      "//chrome/browser/ui/views/omnibox",
+      "//components/constrained_window",
+      "//components/remote_cocoa/app_shim:features",
+      "//ui/gfx/geometry",
+      "//ui/views",
+    ]
+  }
+
+  source_set("immersive_mode_overlay_views_mac") {
+    public = [ "immersive_mode_overlay_views_mac.h" ]
+    public_deps = [
+      "//base",
+      "//chrome/browser/ui/views:theme_copying_widget",
+      "//ui/base/metadata",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+  }
+
+  source_set("immersive_mode_overlay_views_mac_impl") {
+    sources = [ "immersive_mode_overlay_views_mac.mm" ]
+    public_deps = [
+      ":immersive_mode_overlay_views_mac",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_frame_view_mac",
+      "//base",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/web_modal:browser_window_modal_dialog_delegate",
+      "//components/web_modal",
+      "//ui/base/clipboard:clipboard_types",
+      "//ui/base/metadata",
+      "//ui/views",
+    ]
+  }
+}
+
+source_set("system_menu_model_builder") {
+  public = [ "system_menu_model_builder.h" ]
+  public_deps = [
+    ":system_menu_model_delegate",
+    "//base",
+    "//ui/base/interaction",
+  ]
+}
+
+source_set("system_menu_model_builder_impl") {
+  sources = [ "system_menu_model_builder.cc" ]
+  public_deps = [
+    ":system_menu_model_builder",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":system_menu_model_delegate",
+    "//base",
+    "//chrome/app:command_ids",
+    "//chrome/app/vector_icons",
+    "//chrome/browser/glic",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:features",
+    "//chrome/browser/ui/toolbar",
+    "//chrome/browser/ui/web_applications",
+    "//chrome/browser/user_education",
+    "//chrome/common:chrome_features",
+    "//chrome/common:constants",
+    "//components/strings:components_strings",
+    "//components/user_education/common",
+    "//components/vector_icons",
+    "//ui/base",
+    "//ui/menus",
+  ]
+  if (is_chromeos) {
+    deps += [
+      "//ash",
+      "//chrome/browser/ash/boca/on_task",
+      "//chrome/browser/ui:settings_window_manager_chromeos",
+      "//chrome/browser/ui/ash/multi_user",
+      "//chromeos/strings",
+      "//chromeos/ui/frame",
+      "//components/account_id",
+      "//components/user_manager",
+    ]
+  }
+  if (use_ozone && !is_chromeos) {
+    deps += [ "//ui/ozone" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "frame_separator_unittest.cc" ]
+  deps = [
+    ":frame_separator",
+    "//ui/gfx:test_support",
+    "//ui/views",
+    "//ui/views:test_support",
+  ]
+}
+
+source_set("browser_tests") {
+  testonly = true
+
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+
+  sources = []
+
+  deps = [
+    ":browser_frame_view",
+    ":browser_view_header",
+    ":top_container_view",
+  ]
+
+  if (is_chromeos) {
+    sources += [
+      "browser_frame_ash_browsertest.cc",
+      "browser_frame_view_chromeos_browsertest.cc",
+      "immersive_mode_browser_view_browsertest.cc",
+      "immersive_mode_controller_chromeos_browsertest.cc",
+      "system_menu_model_builder_browsertest_chromeos.cc",
+      "top_controls_slide_controller_chromeos_browsertest.cc",
+    ]
+
+    deps += [
+      ":browser_frame_view_chromeos",
+      ":browser_native_widget_ash",
+      ":frame",
+      ":immersive_mode_controller_chromeos",
+      ":immersive_mode_tester",
+      ":top_controls_slide_controller",
+      "//chrome/browser/ash/boca/on_task",
+      "//chrome/browser/ash/login:test_support",
+      "//chrome/browser/ash/system_web_apps/test_support",
+      "//chrome/browser/prefs:util",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:settings_window_manager_chromeos",
+      "//chrome/browser/ui/ash:test_support",
+      "//chrome/browser/ui/ash/multi_user",
+      "//chrome/browser/ui/ash/session",
+      "//chrome/browser/ui/ash/system_web_apps",
+      "//chrome/browser/ui/find_bar",
+      "//chrome/browser/ui/views:tab_search_bubble_host",
+      "//chrome/browser/ui/views/fullscreen_control",
+      "//chrome/browser/ui/views/page_info",
+      "//chrome/browser/ui/views/profiles:profile_indicator_icon",
+      "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_view",
+      "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_toolbar_button_container",
+      "//chrome/browser/ui/window_metadata",
+      "//chrome/browser/web_applications:prevent_close_test_support",
+      "//chrome/test:test_support",
+      "//chrome/test:test_support_ui",
+      "//chromeos/ui/frame",
+      "//chromeos/ui/frame:test_support",
+      "//components/account_id:test_support",
+      "//ui/events:test_support",
+    ]
+  }
+}
+
+if (is_linux) {
+  if (use_dbus) {
+    source_set("dbus_appmenu") {
+      public = [ "dbus_appmenu.h" ]
+      public_deps = [
+        "//base",
+        "//chrome/browser:command_updater_impl",
+        "//chrome/browser/profiles:misc",
+        "//chrome/browser/ui/browser_window",
+        "//components/dbus/menu",
+        "//components/history/core/browser",
+        "//components/prefs",
+        "//components/sessions",
+        "//ui/aura",
+        "//ui/menus",
+      ]
+    }
+
+    source_set("dbus_appmenu_impl") {
+      sources = [ "dbus_appmenu.cc" ]
+      public_deps = [
+        ":dbus_appmenu",
+        "//chrome/browser:browser_public_dependencies",
+      ]
+      deps = [
+        ":dbus_appmenu_registrar",
+        "//base",
+        "//build:branding_buildflags",
+        "//chrome/app:command_ids",
+        "//chrome/app:generated_resources",
+        "//chrome/browser:browser_process",
+        "//chrome/browser/feedback:feedback_impl",
+        "//chrome/browser/history",
+        "//chrome/browser/profiles:profile",
+        "//chrome/browser/profiles:profile_manager",
+        "//chrome/browser/sessions",
+        "//chrome/browser/ui:browser_commands",
+        "//chrome/browser/ui:browser_live_tab_context",
+        "//chrome/browser/ui/browser_window",
+        "//chrome/browser/ui/profiles",
+        "//chrome/browser/ui/views/frame:browser_view_header",
+        "//components/bookmarks/common",
+        "//components/history/core/browser",
+        "//components/prefs",
+        "//components/sessions",
+        "//components/strings:components_strings",
+        "//content/public/browser",
+        "//dbus",
+        "//ui/base",
+        "//ui/gfx",
+      ]
+    }
+
+    source_set("dbus_appmenu_registrar") {
+      public = [ "dbus_appmenu_registrar.h" ]
+      sources = [ "dbus_appmenu_registrar.cc" ]
+      public_deps = [
+        "//base",
+        "//components/dbus",
+        "//dbus",
+        "//ui/platform_window",
+      ]
+      deps = [ ":dbus_appmenu" ]
+    }
+  }
+
+  source_set("browser_native_widget_aura_linux") {
+    public = [ "browser_native_widget_aura_linux.h" ]
+    public_deps = [
+      ":browser_native_widget_aura",
+      "//base",
+      "//components/prefs",
+    ]
+  }
+
+  source_set("browser_native_widget_aura_linux_impl") {
+    sources = [ "browser_native_widget_aura_linux.cc" ]
+    public_deps = [
+      ":browser_native_widget_aura_linux",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_desktop_window_tree_host_linux",
+      ":browser_native_widget_factory",
+      ":browser_view_header",
+      ":browser_widget",
+      "//base",
+      "//chrome/browser:shell_integration_linux",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/common:constants",
+      "//ui/ozone",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_desktop_window_tree_host_linux") {
+    public = [ "browser_desktop_window_tree_host_linux.h" ]
+    public_deps = [
+      ":browser_desktop_window_tree_host",
+      "//base",
+      "//build:buildflag_header_h",
+      "//build/config/linux/dbus:buildflags",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/linux:linux_ui",
+      "//ui/views",
+    ]
+    if (use_dbus) {
+      public_deps += [ ":dbus_appmenu" ]
+    }
+  }
+
+  source_set("browser_desktop_window_tree_host_linux_impl") {
+    sources = [ "browser_desktop_window_tree_host_linux.cc" ]
+    public_deps = [
+      ":browser_desktop_window_tree_host_linux",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_desktop_window_tree_host",
+      ":browser_frame_view_linux",
+      ":browser_native_widget_aura_linux",
+      ":safe_invoke",
+      "//base",
+      "//build:buildflag_header_h",
+      "//build/config/linux/dbus:buildflags",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/tabs/dragging",
+      "//third_party/abseil-cpp:absl",
+      "//ui/base:features",
+      "//ui/base/dragdrop/mojom",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/gfx/geometry",
+      "//ui/linux:linux_ui",
+      "//ui/ozone",
+      "//ui/platform_window",
+      "//ui/views",
+    ]
+    if (use_dbus) {
+      deps += [ ":dbus_appmenu" ]
+    }
+  }
+
+  source_set("browser_frame_view_linux") {
+    public = [
+      "browser_frame_view_layout_linux.h",
+      "browser_frame_view_linux.h",
+    ]
+    sources = [
+      "browser_frame_view_layout_linux.cc",
+      "browser_frame_view_linux.cc",
+    ]
+    public_deps = [
+      ":opaque_browser_frame_view",
+      ":opaque_browser_frame_view_layout",
+      "//base",
+      "//chrome/browser:browser_public_dependencies",
+      "//skia",
+      "//ui/base/metadata",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/linux:linux_ui",
+      "//ui/views",
+    ]
+    deps = [
+      ":browser_native_widget_aura_linux",
+      "//base:i18n",
+      "//build:buildflag_header_h",
+      "//chrome/browser/ui/views:layout_provider",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//ui/base",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_frame_view_layout_linux_native") {
+    public = [ "browser_frame_view_layout_linux_native.h" ]
+    sources = [ "browser_frame_view_layout_linux_native.cc" ]
+    public_deps = [
+      ":browser_frame_view_linux",
+      "//base",
+      "//ui/linux:linux_ui",
+    ]
+    deps = [
+      ":opaque_browser_frame_view_layout",
+      "//build:buildflag_header_h",
+      "//ui/gfx/geometry",
+      "//ui/linux:linux_ui",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_frame_view_linux_native") {
+    public = [ "browser_frame_view_linux_native.h" ]
+    sources = [ "browser_frame_view_linux_native.cc" ]
+    public_deps = [
+      ":browser_frame_view_linux",
+      "//base",
+      "//ui/base/metadata",
+      "//ui/linux:linux_ui",
+      "//ui/views",
+    ]
+    deps = [
+      ":browser_frame_view_layout_linux_native",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+  }
+
+  source_set("picture_in_picture_browser_frame_view_linux") {
+    public = [ "picture_in_picture_browser_frame_view_linux.h" ]
+    sources = [ "picture_in_picture_browser_frame_view_linux.cc" ]
+    public_deps = [
+      ":picture_in_picture_browser_frame_view",
+      "//ui/linux:linux_ui",
+    ]
+    deps = [
+      ":browser_native_widget_aura_linux",
+      "//base",
+      "//base:i18n",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/views:layout_provider",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//skia",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/linux:linux_ui",
+      "//ui/views",
+    ]
+  }
+}
+
+source_set("opaque_browser_frame_view") {
+  public = [ "opaque_browser_frame_view.h" ]
+  public_deps = [
+    ":browser_frame_view",
+    ":browser_view_layout_params",
+    ":opaque_browser_frame_view_layout_delegate",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:view_ids",
+    "//chrome/browser/ui/views",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("opaque_browser_frame_view_layout") {
+  public = [ "opaque_browser_frame_view_layout.h" ]
+  sources = [ "opaque_browser_frame_view_layout.cc" ]
+  public_deps = [
+    ":opaque_browser_frame_view",
+    ":opaque_browser_frame_view_layout_delegate",
+    "//base",
+    "//ui/views",
+  ]
+  deps = [
+    ":caption_button_placeholder_container",
+    "//base:i18n",
+    "//build:buildflag_header_h",
+    "//ui/compositor",
+    "//ui/views",
+  ]
+}
+
+if (!is_chromeos) {
+  source_set("opaque_browser_frame_view_impl") {
+    sources = [ "opaque_browser_frame_view.cc" ]
+    public_deps = [
+      ":opaque_browser_frame_view",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_native_widget",
+      ":browser_view_header",
+      ":browser_widget",
+      ":caption_button_placeholder_container",
+      ":opaque_browser_frame_view_layout",
+      ":top_container_view",
+      "//base",
+      "//build:buildflag_header_h",
+      "//chrome/app:generated_resources",
+      "//chrome/app/theme:theme_resources",
+      "//chrome/browser/ui:layout_constants",
+      "//chrome/browser/ui/color:color_headers",
+      "//chrome/browser/ui/views:tab_icon_view",
+      "//chrome/browser/ui/views/tabs:new_tab_button",
+      "//chrome/browser/ui/views/tabs:tab_strip",
+      "//chrome/browser/ui/views/toolbar",
+      "//components/strings:components_strings",
+      "//content/public/browser",
+      "//skia",
+      "//ui/accessibility:ax_enums_mojo",
+      "//ui/base",
+      "//ui/base:features",
+      "//ui/base/metadata",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/color",
+      "//ui/compositor",
+      "//ui/gfx",
+      "//ui/gfx/geometry",
+      "//ui/views",
+      "//ui/views/window/vector_icons",
+    ]
+    if (is_linux) {
+      deps += [ "//ui/linux:linux_ui" ]
+    }
+    if (is_win) {
+      deps += [ "//ui/display" ]
+    }
+  }
+}
+
+if (use_aura && !is_chromeos) {
+  source_set("browser_native_widget_aura") {
+    public = [ "browser_native_widget_aura.h" ]
+    public_deps = [
+      ":browser_native_widget",
+      "//base",
+      "//ui/aura",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/views",
+    ]
+  }
+
+  source_set("browser_native_widget_aura_impl") {
+    sources = [ "browser_native_widget_aura.cc" ]
+    public_deps = [
+      ":browser_native_widget_aura",
+      "//chrome/browser:browser_public_dependencies",
+    ]
+    deps = [
+      ":browser_desktop_window_tree_host",
+      ":browser_view_header",
+      "//ui/aura",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/views",
+      "//ui/wm",
+    ]
+  }
+
+  source_set("browser_frame_view_factory_views") {
+    sources = [ "browser_frame_view_factory_views.cc" ]
+    public_deps = [ "//chrome/browser:browser_public_dependencies" ]
+    deps = [
+      ":opaque_browser_frame_view",
+      ":opaque_browser_frame_view_layout",
+      ":picture_in_picture_browser_frame_view",
+      "//base",
+      "//build:buildflag_header_h",
+      "//chrome/browser/themes",
+      "//chrome/browser/ui/views/frame:browser_view_header",
+      "//chrome/browser/ui/web_applications",
+    ]
+    if (is_linux) {
+      deps += [
+        ":browser_frame_view_layout_linux_native",
+        ":browser_frame_view_linux",
+        ":browser_frame_view_linux_native",
+        ":browser_native_widget_aura_linux",
+        ":picture_in_picture_browser_frame_view_linux",
+        "//ui/base:types",
+        "//ui/linux:linux_ui",
+      ]
+    }
+    if (is_win) {
+      deps += [ ":browser_frame_view_win" ]
+    }
+  }
+}
+
+source_set("browser_view_layout") {
+  public = [ "layout/browser_view_layout.h" ]
+  public_deps = [
+    ":custom_floating_corner",
+    "//base",
+    "//ui/base",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_view_layout_core_impl") {
+  sources = [ "layout/browser_view_layout.cc" ]
+  public_deps = [
+    ":browser_view_layout",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_view_app_layout_impl",
+    ":browser_view_layout_delegate",
+    ":browser_view_popup_layout_impl",
+    ":browser_view_tabbed_layout_impl",
+    ":multi_contents_view",
+    "//base",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/views/exclusive_access",
+    "//chrome/browser/ui/web_applications",
+    "//components/web_modal",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_view_layout_delegate_impl") {
+  public = [ "layout/browser_view_layout_delegate_impl.h" ]
+  sources = [ "layout/browser_view_layout_delegate_impl.cc" ]
+
+  public_deps = [
+    ":browser_view_layout_delegate",
+    "//base",
+    "//chrome/browser:browser_public_dependencies",
+    "//components/prefs",
+  ]
+
+  deps = [
+    ":browser_frame_view",
+    ":browser_view_layout",
+    ":browser_widget",
+    ":glass_frame_service",
+    "//build:buildflag_header_h",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/animation",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/find_bar",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/tabs:features",
+    "//chrome/browser/ui/tabs:tab_model",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/organizer",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/infobars",
+    "//chrome/browser/ui/views/toolbar",
+    "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_view",
+    "//chrome/browser/ui/window_feature_controller",
+    "//chrome/common:buildflags",
+    "//chrome/common:constants",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+
+  if (is_mac) {
+    deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
+  }
+}
+
+source_set("browser_view_layout_impl") {
+  public = [ "layout/browser_view_layout_impl.h" ]
+  sources = [ "layout/browser_view_layout_impl.cc" ]
+
+  public_deps = [
+    ":browser_view_layout",
+    ":browser_view_layout_delegate",
+    ":browser_view_layout_params",
+    ":custom_corners_background",
+    "//base",
+    "//chrome/browser:browser_public_dependencies",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+
+  deps = [
+    ":glass_frame_service",
+    ":multi_contents_view",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/bookmarks",
+    "//ui/base:features",
+  ]
+}
+
+source_set("browser_view_app_layout_impl") {
+  public = [ "layout/browser_view_app_layout_impl.h" ]
+  sources = [ "layout/browser_view_app_layout_impl.cc" ]
+  public_deps = [
+    ":browser_view_layout_delegate",
+    ":browser_view_layout_impl",
+    ":browser_view_layout_params",
+    "//chrome/browser:browser_public_dependencies",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+  deps = [
+    ":frame",
+    ":multi_contents_view",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/infobars",
+    "//chrome/browser/ui/views/web_apps/frame_toolbar:web_app_frame_toolbar_view",
+    "//chrome/browser/ui/web_applications",
+    "//ui/gfx",
+  ]
+}
+
+source_set("browser_view_popup_layout_impl") {
+  public = [ "layout/browser_view_popup_layout_impl.h" ]
+  sources = [ "layout/browser_view_popup_layout_impl.cc" ]
+  public_deps = [
+    ":browser_view_layout",
+    ":browser_view_layout_delegate",
+    ":browser_view_layout_impl",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":frame",
+    ":multi_contents_view",
+    "//chrome/browser/ui/views/infobars",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_view_tabbed_layout_impl") {
+  public = [ "layout/browser_view_tabbed_layout_impl.h" ]
+  sources = [ "layout/browser_view_tabbed_layout_impl.cc" ]
+  public_deps = [
+    ":browser_view_layout",
+    ":browser_view_layout_delegate",
+    ":browser_view_layout_impl",
+    ":browser_view_layout_params",
+    "//chrome/browser:browser_public_dependencies",
+    "//chrome/browser/ui/animation",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+  deps = [
+    ":custom_corners",
+    ":custom_corners_background",
+    ":custom_floating_corner",
+    ":frame",
+    ":multi_contents_view",
+    ":shadow",
+    ":vertical_tab_strip_background_blur_backdrop",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/animations",
+    "//chrome/browser/ui/views/bookmarks",
+    "//chrome/browser/ui/views/infobars",
+    "//chrome/browser/ui/views/side_panel",
+    "//chrome/browser/ui/views/tabs/organizer",
+    "//ui/base:features",
+    "//ui/compositor",
+  ]
+  if (is_mac) {
+    deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
+  }
+}
+
+source_set("browser_frame_view") {
+  public = [ "browser_frame_view.h" ]
+  public_deps = [
+    ":browser_view_layout_params",
+    "//base",
+    "//ui/base/metadata",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_frame_view_impl") {
+  sources = [ "browser_frame_view.cc" ]
+  public_deps = [
+    ":browser_frame_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_view_header",
+    ":browser_widget",
+    ":safe_invoke",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/app/theme:theme_resources",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/tabs",
+    "//chrome/browser/ui/web_applications",
+    "//skia",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//ui/color",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+  if (is_win) {
+    deps += [
+      "//chrome/browser/taskbar",
+      "//chrome/browser/ui:layout_constants",
+      "//ui/display",
+    ]
+  }
+}
+
+source_set("browser_root_view") {
+  public = [ "browser_root_view.h" ]
+  public_deps = [
+    "//base",
+    "//ui/base/metadata",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_root_view_impl") {
+  sources = [ "browser_root_view.cc" ]
+  public_deps = [
+    ":browser_root_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_widget",
+    "//build:buildflag_header_h",
+    "//chrome/browser:defaults",
+    "//chrome/browser/autocomplete",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:layout_constants",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/frame:browser_view_header",
+    "//chrome/browser/ui/views/toolbar",
+    "//components/omnibox/browser",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/public/common:buildflags",
+    "//net",
+    "//third_party/blink/public/common:headers",
+    "//third_party/metrics_proto",
+    "//ui/base",
+    "//ui/base/clipboard",
+    "//ui/base/dragdrop:types",
+    "//ui/base/dragdrop/mojom",
+    "//ui/color",
+    "//ui/compositor",
+    "//url",
+  ]
+}
+
+source_set("contents_container_view") {
+  public = [ "contents_container_view.h" ]
+  public_deps = [
+    ":tab_modal_dialog_host",
+    "//base",
+    "//chrome/browser/devtools:devtools_contents_resizing_strategy",
+    "//ui/base/metadata",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("contents_container_view_impl") {
+  sources = [ "contents_container_view.cc" ]
+  public_deps = [
+    ":contents_container_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_view_header",
+    ":contents_capture_border_view",
+    ":contents_container_outline",
+    ":contents_separator",
+    ":contents_web_view",
+    ":multi_contents_view_mini_toolbar",
+    ":scrim_view",
+    ":top_container_view",
+    "//base",
+    "//base:i18n",
+    "//chrome/browser/actor/ui:actor_overlay_web_view",
+    "//chrome/browser/devtools:devtools_contents_resizing_strategy",
+    "//chrome/browser/enterprise/data_protection:data_protection_view_lib",
+    "//chrome/browser/glic",
+    "//chrome/browser/glic/browser_ui:glow",
+    "//chrome/browser/glic/browser_ui:glow_controller",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui:view_ids",
+    "//chrome/browser/ui/ai_overlay_dialog",
+    "//chrome/browser/ui/read_anything",
+    "//chrome/browser/ui/views/indigo",
+    "//chrome/browser/ui/views/new_tab_footer",
+    "//chrome/common:chrome_features",
+    "//components/search",
+    "//content/public/browser",
+    "//ui/accessibility:ax_base",
+    "//ui/base/metadata",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_view") {
+  public = [ "multi_contents_view.h" ]
+  public_deps = [
+    ":contents_container_view",
+    "//base",
+    "//chrome/browser/ui:ui_features",
+    "//chrome/browser/ui/tabs",
+    "//components/prefs",
+    "//components/split_tabs",
+    "//ui/base",
+    "//ui/base/metadata",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("multi_contents_view_impl") {
+  sources = [ "multi_contents_view.cc" ]
+  public_deps = [
+    ":multi_contents_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_view_header",
+    ":contents_container_view",
+    ":contents_separator",
+    ":contents_web_view",
+    ":custom_floating_corner",
+    ":multi_contents_background_view",
+    ":multi_contents_drop_target_view",
+    ":multi_contents_resize_area",
+    ":multi_contents_view_delegate",
+    ":multi_contents_view_drop_target_controller",
+    ":multi_contents_view_mini_toolbar",
+    ":safe_invoke",
+    ":scrim_view",
+    ":themed_background",
+    "//base",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/actor/ui:actor_overlay_web_view",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui:sad_tab",
+    "//chrome/browser/ui:view_ids",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/read_anything",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/views/new_tab_footer",
+    "//chrome/browser/ui/views/toolbar",
+    "//chrome/common:constants",
+    "//components/prefs",
+    "//components/split_tabs",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/public/common",
+    "//ui/base:ozone_buildflags",
+    "//ui/base/metadata",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("top_container_view") {
+  public = [ "top_container_view.h" ]
+  public_deps = [
+    "//base",
+    "//ui/base/metadata",
+    "//ui/gfx/geometry",
+    "//ui/views",
+  ]
+}
+
+source_set("top_container_view_impl") {
+  sources = [ "top_container_view.cc" ]
+  public_deps = [
+    ":top_container_view",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_frame_view",
+    ":browser_view_header",
+    ":browser_widget",
+    ":custom_corners_background",
+    ":themed_background",
+    "//base",
+    "//chrome/browser/ui:browser_element_identifiers",
+    "//chrome/browser/ui/color:color_headers",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/views/toolbar",
+    "//ui/base/metadata",
+    "//ui/gfx",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_widget") {
+  public = [ "browser_widget.h" ]
+  public_deps = [
+    "//base",
+    "//build:buildflag_header_h",
+    "//content/public/browser",
+    "//ui/base",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/views",
+  ]
+}
+
+source_set("browser_widget_impl") {
+  sources = [ "browser_widget.cc" ]
+  public_deps = [
+    ":browser_widget",
+    "//chrome/browser:browser_public_dependencies",
+  ]
+  deps = [
+    ":browser_frame_view",
+    ":browser_native_widget",
+    ":browser_native_widget_factory",
+    ":browser_root_view",
+    ":browser_view_header",
+    ":glass_frame_service",
+    ":system_menu_model_builder",
+    ":top_container_view",
+    "//base",
+    "//build:buildflag_header_h",
+    "//chrome/app:command_ids",
+    "//chrome/browser/app_mode",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/themes",
+    "//chrome/browser/ui:browser_init_state",
+    "//chrome/browser/ui:browser_manager_service",
+    "//chrome/browser/ui:browser_window_state",
+    "//chrome/browser/ui:unload_controller",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/immersive:immersive_mode_controller",
+    "//chrome/browser/ui/sessions",
+    "//chrome/browser/ui/web_applications",
+    "//chrome/common:constants",
+    "//content/public/browser",
+    "//media/capture:capture_switches",
+    "//ui/base",
+    "//ui/base/mojom:ui_base_types",
+    "//ui/color",
+    "//ui/views",
+  ]
+  if (use_aura) {
+    deps += [ "//ui/wm" ]
+  }
+  if (is_chromeos) {
+    deps += [
+      "//chromeos/ui/base",
+      "//chromeos/ui/wm",
+      "//components/user_manager",
+      "//ui/aura",
+    ]
+  }
+  if (is_linux) {
+    deps += [ "//ui/linux:linux_ui" ]
+  }
+  if (is_win) {
+    deps += [ "//media" ]
+  }
+}

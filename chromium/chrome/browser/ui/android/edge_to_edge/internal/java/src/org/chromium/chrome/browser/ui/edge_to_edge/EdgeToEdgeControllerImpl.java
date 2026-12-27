@@ -10,11 +10,13 @@ import static androidx.core.view.WindowInsetsCompat.Type.tappableElement;
 import static org.chromium.build.NullUtil.assumeNonNull;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Build.VERSION_CODES;
 import android.view.View;
 
 import androidx.annotation.CallSuper;
+import androidx.annotation.ColorInt;
 import androidx.annotation.IntDef;
 import androidx.annotation.RequiresApi;
 import androidx.annotation.VisibleForTesting;
@@ -37,8 +39,13 @@ import org.chromium.chrome.browser.fullscreen.FullscreenOptions;
 import org.chromium.chrome.browser.layouts.LayoutManager;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
-import org.chromium.chrome.browser.tab.EmptyTabObserver;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManager.HomepageStateListener;
+import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils.NtpBackgroundType;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo;
+import org.chromium.chrome.browser.ntp_customization.theme.upload_image.BackgroundImageInfo;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabHidingType;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.tab.TabSupplierObserver;
 import org.chromium.content_public.browser.WebContents;
@@ -51,6 +58,7 @@ import org.chromium.ui.edge_to_edge.EdgeToEdgeStateProvider;
 import org.chromium.ui.insets.InsetObserver;
 import org.chromium.ui.insets.InsetObserver.WindowInsetsConsumer;
 import org.chromium.ui.insets.InsetObserver.WindowInsetsConsumer.InsetConsumerSource;
+import org.chromium.ui.util.TokenHolder;
 
 /**
  * Controls use of the Android Edge To Edge feature that allows an App to draw benieth the Status
@@ -61,6 +69,7 @@ import org.chromium.ui.insets.InsetObserver.WindowInsetsConsumer.InsetConsumerSo
 @RequiresApi(VERSION_CODES.R)
 public class EdgeToEdgeControllerImpl
         implements EdgeToEdgeController,
+                TopInsetProvider,
                 BrowserControlsStateProvider.Observer,
                 LayoutStateProvider.LayoutStateObserver,
                 FullscreenManager.Observer {
@@ -189,7 +198,18 @@ public class EdgeToEdgeControllerImpl
     private @Nullable Insets mKeyboardInsets;
     private final @Nullable WindowInsetsConsumer mWindowInsetsConsumer;
     private boolean mBottomControlsAreVisible;
+    private boolean mContentViewScrolling;
+    private boolean mPadAdjustersUpdatePending;
     private int mBottomControlsHeight;
+
+    // TODO(crbug.com/498302496): Consolidate TopInsetProvider.Observer with
+    // EdgeToEdgeSupplier.ChangeObserver once TopInsetCoordinator is fully deprecated.
+    private final ObserverList<TopInsetProvider.Observer> mTopInsetObservers = new ObserverList<>();
+    private final boolean mIsEdgelessTopInsetEnabled;
+    private boolean mConsumeTopInset;
+    private boolean mIsTabSwitcherShowing;
+    private boolean mStatusIndicatorVisible;
+    private @Nullable HomepageStateListener mHomepageStateListener;
 
     /**
      * Creates an implementation of the EdgeToEdgeController that will use the Android APIs to allow
@@ -235,16 +255,42 @@ public class EdgeToEdgeControllerImpl
                     }
                 };
         mTabObserver =
-                new EmptyTabObserver() {
+                new TabObserver() {
                     @Override
                     public void onContentChanged(Tab tab) {
                         assert tab.getWebContents() != null
                                 : "onContentChanged called on tab w/o WebContents: "
                                         + tab.getTitle();
+                        boolean wasDrawingToTopEdge = isDrawingToTopEdge();
+                        mConsumeTopInset = shouldDrawTopEdgeToEdge(mCurrentTab);
                         drawToEdge(
                                 EdgeToEdgeUtils.isPageOptedIntoEdgeToEdge(mCurrentTab),
                                 /* changedWindowState= */ false);
+                        EdgeToEdgeControllerImpl.this.onContentViewScrollingStateChanged(
+                                /* scrolling= */ false);
                         updateWebContentsObserver(tab);
+                        // Only retrigger when we draw to the top edge, to reduce the number of
+                        // calls to retriggerOnApplyWindowInsets.
+                        if (wasDrawingToTopEdge != isDrawingToTopEdge() && mInsetObserver != null) {
+                            mInsetObserver.retriggerOnApplyWindowInsets();
+                        }
+                    }
+
+                    @Override
+                    public void onCrash(Tab tab) {
+                        EdgeToEdgeControllerImpl.this.onContentViewScrollingStateChanged(
+                                /* scrolling= */ false);
+                    }
+
+                    @Override
+                    public void onHidden(Tab tab, @TabHidingType int type) {
+                        EdgeToEdgeControllerImpl.this.onContentViewScrollingStateChanged(
+                                /* scrolling= */ false);
+                    }
+
+                    @Override
+                    public void onContentViewScrollingStateChanged(boolean scrolling) {
+                        EdgeToEdgeControllerImpl.this.onContentViewScrollingStateChanged(scrolling);
                     }
                 };
         mBrowserControlsStateProvider = browserControlsStateProvider;
@@ -269,15 +315,53 @@ public class EdgeToEdgeControllerImpl
         mInsetObserver.addInsetsConsumer(
                 mWindowInsetsConsumer, InsetConsumerSource.EDGE_TO_EDGE_CONTROLLER_IMPL);
         mIsBottomChinEnabled = isSupportedByConfiguration(mActivity, mInsetObserver);
+        mIsEdgelessTopInsetEnabled = EdgeToEdgeUtils.isEdgelessTopInsetEnabled();
 
         mEdgeToEdgeStateProvider = mEdgeToEdgeManager.getEdgeToEdgeStateProvider();
+        assert mEdgeToEdgeStateProvider != null
+                : "The EdgeToEdgeManager needs to provide a valid EdgeToEdgeStateProvider!";
         mEdgeToEdgeToken = mEdgeToEdgeStateProvider.acquireEdgeToEdgeToken();
+        assert mEdgeToEdgeToken != TokenHolder.INVALID_TOKEN
+                : "The edge-to-edge token should be valid after acquisition!";
 
         // Any padding to make the content fit the window insets has not yet been applied, so by
         // default, the content is not yet fitting the window insets. The signal should be set to
         // false for now, and updated later if padding gets applied.
         mEdgeToEdgeManager.setContentFitsWindowInsets(false);
 
+        if (mIsEdgelessTopInsetEnabled) {
+            mHomepageStateListener =
+                    new NtpCustomizationConfigManager.HomepageStateListener() {
+                        @Override
+                        public void onBackgroundImageChanged(
+                                Bitmap originalBitmap,
+                                BackgroundImageInfo backgroundImageInfo,
+                                boolean fromInitialization,
+                                @NtpBackgroundType int oldType,
+                                @NtpBackgroundType int newType) {
+                            onNtpBackgroundChanged(fromInitialization, oldType, newType);
+                        }
+
+                        @Override
+                        public void onBackgroundColorChanged(
+                                @Nullable NtpThemeColorInfo ntpThemeColorInfo,
+                                @ColorInt int backgroundColor,
+                                boolean fromInitialization,
+                                @NtpBackgroundType int oldType,
+                                @NtpBackgroundType int newType) {
+                            onNtpBackgroundChanged(fromInitialization, oldType, newType);
+                        }
+
+                        @Override
+                        public void onBackgroundReset(@NtpBackgroundType int oldType) {
+                            onNtpBackgroundReset(oldType);
+                        }
+                    };
+            NtpCustomizationConfigManager manager = NtpCustomizationConfigManager.getInstance();
+            manager.addListener(mHomepageStateListener, activity, /* skipNotify= */ false);
+        }
+
+        mConsumeTopInset = shouldDrawTopEdgeToEdge(mCurrentTab);
         // retriggerOnApplyWindowInsets to populate all the initial state.
         mIsPageOptedIntoEdgeToEdge = EdgeToEdgeUtils.isPageOptedIntoEdgeToEdge(mCurrentTab);
         mInsetObserver.retriggerOnApplyWindowInsets();
@@ -295,8 +379,11 @@ public class EdgeToEdgeControllerImpl
 
     @VisibleForTesting
     void onTabSwitched(@Nullable Tab tab) {
+        boolean wasDrawingToTopEdge = isDrawingToTopEdge();
+
         if (mCurrentTab != null) mCurrentTab.removeObserver(mTabObserver);
         mCurrentTab = tab;
+        mConsumeTopInset = shouldDrawTopEdgeToEdge(mCurrentTab);
         if (tab != null) {
             tab.addObserver(mTabObserver);
             if (tab.getWebContents() != null) {
@@ -307,12 +394,96 @@ public class EdgeToEdgeControllerImpl
         drawToEdge(
                 EdgeToEdgeUtils.isPageOptedIntoEdgeToEdge(mCurrentTab),
                 /* changedWindowState= */ false);
+        onContentViewScrollingStateChanged(/* scrolling= */ false);
+
+        if (!mIsTabSwitcherShowing) {
+            boolean isDrawingToTopEdge = isDrawingToTopEdge();
+            // Only retrigger when the top edge-to-edge state changes to
+            // avoid unnecessary retriggers.
+            if (wasDrawingToTopEdge != isDrawingToTopEdge && mInsetObserver != null) {
+                mInsetObserver.retriggerOnApplyWindowInsets();
+            }
+        }
+    }
+
+    @Override
+    public void addObserver(TopInsetProvider.Observer observer) {
+        mTopInsetObservers.addObserver(observer);
+        @LayoutType
+        int activeLayoutType =
+                mLayoutManager != null ? mLayoutManager.getActiveLayoutType() : LayoutType.NONE;
+        observer.onToEdgeChange(mSystemInsets.top, isDrawingToTopEdge(), activeLayoutType);
+    }
+
+    @Override
+    public void removeObserver(TopInsetProvider.Observer observer) {
+        mTopInsetObservers.removeObserver(observer);
+    }
+
+    @Override
+    public boolean isDrawingToTopEdge() {
+        // TODO(crbug.com/498302496): When top edge-to-edge expands to web pages, update this to
+        // also check page opt-in (mIsPageOptedIntoEdgeToEdge).
+        assert !mConsumeTopInset || mIsEdgelessTopInsetEnabled
+                : "Top inset should not be consumed when edgeless top inset is disabled";
+        return mConsumeTopInset;
+    }
+
+    private boolean shouldDrawTopEdgeToEdge(@Nullable Tab tab) {
+        if (!mIsEdgelessTopInsetEnabled || mStatusIndicatorVisible) return false;
+        if (EdgeToEdgeUtils.supportsEnableTopEdgeToEdge(tab)) {
+            return true;
+        }
+        // Handle pending NTP before NativePage is initialized.
+        if (EdgeToEdgeUtils.isRegularNtp(tab)) {
+            return NtpCustomizationConfigManager.getInstance().getBackgroundType()
+                    != NtpBackgroundType.DEFAULT;
+        }
+        return false;
+    }
+
+    @Override
+    public void setStatusIndicatorVisible(boolean visible) {
+        if (mStatusIndicatorVisible == visible) return;
+        mStatusIndicatorVisible = visible;
+        if (mInsetObserver != null) {
+            mInsetObserver.retriggerOnApplyWindowInsets();
+        }
+    }
+
+    @VisibleForTesting
+    void onNtpBackgroundChanged(
+            boolean fromInitialization,
+            @NtpBackgroundType int oldType,
+            @NtpBackgroundType int newType) {
+        if (oldType == newType) return;
+
+        boolean shouldRefreshWindowInsets = oldType == NtpBackgroundType.DEFAULT;
+        if (fromInitialization || !shouldRefreshWindowInsets) return;
+
+        changeConsumeTopInset(shouldDrawTopEdgeToEdge(mCurrentTab));
+    }
+
+    @VisibleForTesting
+    void onNtpBackgroundReset(@NtpBackgroundType int oldType) {
+        if (oldType == NtpBackgroundType.DEFAULT) return;
+
+        changeConsumeTopInset(shouldDrawTopEdgeToEdge(mCurrentTab));
+    }
+
+    private void changeConsumeTopInset(boolean consumeTopInset) {
+        mConsumeTopInset = consumeTopInset;
+        if (mInsetObserver != null) {
+            mInsetObserver.retriggerOnApplyWindowInsets();
+        }
     }
 
     @Override
     public void registerAdjuster(EdgeToEdgePadAdjuster adjuster) {
         mPadAdjusters.addObserver(adjuster);
         boolean shouldPad = shouldPadAdjusters();
+        // TODO(crbug.com/498302496): Support top pad adjusters (e.g. for top-aligned overlays and
+        // dialogs) when unifying top and bottom E2E pad adjusters.
         adjuster.overrideBottomInset(shouldPad ? mSystemInsets.bottom : 0);
     }
 
@@ -383,11 +554,40 @@ public class EdgeToEdgeControllerImpl
         pushSafeAreaInsetUpdate();
     }
 
+    @VisibleForTesting
+    void onContentViewScrollingStateChanged(boolean scrolling) {
+        if (mContentViewScrolling == scrolling) return;
+        mContentViewScrolling = scrolling;
+        if (!scrolling && ChromeFeatureList.sBottomControlsJankImprovement.isEnabled()) {
+            if (mPadAdjustersUpdatePending) {
+                updatePadAdjusters();
+            }
+        }
+    }
+
     // LayoutStateProvider.LayoutStateObserver
 
     @Override
     public void onStartedShowing(int layoutType) {
         drawToEdge(mIsPageOptedIntoEdgeToEdge, false);
+    }
+
+    @Override
+    public void onFinishedShowing(int layoutType) {
+        if (layoutType == LayoutType.HUB) {
+            mIsTabSwitcherShowing = true;
+        } else {
+            mIsTabSwitcherShowing = false;
+        }
+    }
+
+    @Override
+    public void onFinishedHiding(int layoutType) {
+        if (layoutType == LayoutType.HUB) {
+            if (mInsetObserver != null) {
+                mInsetObserver.retriggerOnApplyWindowInsets();
+            }
+        }
     }
 
     // FullscreenManager.Observer
@@ -410,6 +610,10 @@ public class EdgeToEdgeControllerImpl
             return;
         }
         mBottomControlsAreVisible = visible;
+        if (mContentViewScrolling && ChromeFeatureList.sBottomControlsJankImprovement.isEnabled()) {
+            mPadAdjustersUpdatePending = true;
+            return;
+        }
         updatePadAdjusters();
     }
 
@@ -623,6 +827,24 @@ public class EdgeToEdgeControllerImpl
             changedWindowState = true;
         }
 
+        if (mIsEdgelessTopInsetEnabled) {
+            if (mCurrentTab != null || !mIsTabSwitcherShowing) {
+                mConsumeTopInset = shouldDrawTopEdgeToEdge(mCurrentTab);
+            }
+
+            @LayoutType
+            int activeLayoutType =
+                    mLayoutManager != null ? mLayoutManager.getActiveLayoutType() : LayoutType.NONE;
+            boolean shouldNotifyTopObservers =
+                    mCurrentTab != null || activeLayoutType != LayoutType.HUB;
+            if (shouldNotifyTopObservers) {
+                for (var observer : mTopInsetObservers) {
+                    observer.onToEdgeChange(
+                            mSystemInsets.top, isDrawingToTopEdge(), activeLayoutType);
+                }
+            }
+        }
+
         // Note that we cannot call #drawToEdge earlier since we need the system
         // insets.
         if (changedWindowState) {
@@ -637,10 +859,28 @@ public class EdgeToEdgeControllerImpl
 
         var builder = new WindowInsetsCompat.Builder(windowInsets);
 
-        // Consume top insets only when in fullscreen, where we are forcing 0 as the top padding.
-        if (mAppliedContentViewPadding.top == 0) {
+        // TODO(crbug.com/498302496): In the unified top scalp architecture, top window insets will
+        // be consumed at the root view level and managed by top controls.
+        // Consume top insets when in persistent fullscreen or for top e2e.
+        boolean consumeTopInsets =
+                mIsEdgelessTopInsetEnabled
+                        ? ((mFullscreenManager != null
+                                        && mFullscreenManager.getPersistentFullscreenMode())
+                                || isDrawingToTopEdge())
+                        : (mAppliedContentViewPadding.top == 0);
+        if (consumeTopInsets) {
             builder.setInsets(WindowInsetsCompat.Type.statusBars(), Insets.NONE);
             builder.setInsets(WindowInsetsCompat.Type.captionBar(), Insets.NONE);
+            Insets displayCutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            if (displayCutout.top > 0) {
+                // TODO(crbug.com/498302496): Only the top display cutout is consumed for now.
+                // Support for drawing into display cutouts on the side with pillarboxing will be
+                // added in future iterations.
+                builder.setInsets(
+                        WindowInsetsCompat.Type.displayCutout(),
+                        Insets.of(
+                                displayCutout.left, 0, displayCutout.right, displayCutout.bottom));
+            }
         }
         Insets mandatorySystemGestures =
                 windowInsets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures());
@@ -702,7 +942,10 @@ public class EdgeToEdgeControllerImpl
     }
 
     private void updatePadAdjusters() {
+        mPadAdjustersUpdatePending = false;
         boolean shouldPad = shouldPadAdjusters();
+        // TODO(crbug.com/498302496): Update top pad adjusters with mSystemInsets.top when unified
+        // pad adjusters are added.
         for (var adjuster : mPadAdjusters) {
             adjuster.overrideBottomInset(shouldPad ? mSystemInsets.bottom : 0);
         }
@@ -724,7 +967,7 @@ public class EdgeToEdgeControllerImpl
         View contentView = getContentView();
         assert contentView != null : "Root view for Edge To Edge not found!";
 
-        int topPadding = mSystemInsets.top;
+        int topPadding = isDrawingToTopEdge() ? 0 : mSystemInsets.top;
         // Adjust the bottom padding to reflect whether ToEdge or ToNormal for the Gesture Nav Bar.
         // All the other edges need to be padded to prevent drawing under an edge that we
         // don't want drawn ToEdge (e.g. the Status Bar).
@@ -773,6 +1016,10 @@ public class EdgeToEdgeControllerImpl
 
         int bottomInsetOnSafeArea = hasBottomSafeArea ? safeAreaInsets : 0;
         mInsetObserver.updateBottomInsetForEdgeToEdge(bottomInsetOnSafeArea);
+
+        // TODO(crbug.com/498302496): When top edge-to-edge expands to web pages, push top safe area
+        // insets to InsetObserver (e.g. updateTopInsetForEdgeToEdge) for Blink CSS
+        // env(safe-area-inset-top).
     }
 
     @SuppressWarnings("NullAway")
@@ -802,6 +1049,10 @@ public class EdgeToEdgeControllerImpl
         }
         if (mFullscreenManager != null) {
             mFullscreenManager.removeObserver(this);
+        }
+        if (mHomepageStateListener != null) {
+            NtpCustomizationConfigManager.getInstance().removeListener(mHomepageStateListener);
+            mHomepageStateListener = null;
         }
         mEdgeToEdgeStateProvider.releaseEdgeToEdgeToken(mEdgeToEdgeToken);
     }
@@ -864,6 +1115,10 @@ public class EdgeToEdgeControllerImpl
 
     public @Nullable ChangeObserver getAnyChangeObserverForTesting() {
         return mEdgeChangeObservers.isEmpty() ? null : mEdgeChangeObservers.iterator().next();
+    }
+
+    public void setConsumeTopInsetForTesting(boolean consumeTopInset) {
+        mConsumeTopInset = consumeTopInset;
     }
 
     void setSystemInsetsForTesting(Insets systemInsetsForTesting) {

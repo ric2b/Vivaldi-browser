@@ -15,7 +15,6 @@ import * as Persistence from '../../models/persistence/persistence.js';
 import * as Workspace from '../../models/workspace/workspace.js';
 import {assertScreenshot, renderElementIntoDOM} from '../../testing/DOMHelpers.js';
 import {createTarget, describeWithEnvironment} from '../../testing/EnvironmentHelpers.js';
-import {checkForPendingActivity} from '../../testing/TrackAsyncOperations.js';
 import {
   createContentProviderUISourceCodes,
   createFileSystemUISourceCode,
@@ -57,59 +56,33 @@ describeWithEnvironment('SourcesView', () => {
   it('renders the placeholder correctly', async () => {
     const sourcesView = new Sources.SourcesView.SourcesView();
     renderElementIntoDOM(sourcesView, {includeCommonStyles: true});
+    await sourcesView.updateComplete;
     await assertScreenshot('sources/sources-view-placeholder.png');
-    sourcesView.detach();
-  });
-
-  it('triggers addFileSystem when select folder button is clicked', async () => {
-    const sourcesView = new Sources.SourcesView.SourcesView();
-    renderElementIntoDOM(sourcesView, {includeCommonStyles: true});
-    const addFileSystemStub =
-        sinon.stub(Persistence.IsolatedFileSystemManager.IsolatedFileSystemManager.instance(), 'addFileSystem')
-            .resolves(null);
-
-    // Wait for widget rendering/updates
-    await checkForPendingActivity();
-
-    // Find the TabbedPane element
-    const tabbedPane = sourcesView.element.querySelector('.tabbed-pane');
-    assert.isNotNull(tabbedPane, 'TabbedPane element not found');
-
-    // Find the button in placeholder inside TabbedPane's shadow root
-    const button = tabbedPane!.shadowRoot!.querySelector('.workspace button');
-    assert.instanceOf(button, HTMLButtonElement);
-    (button as HTMLButtonElement).click();
-
-    // Wait for async handler
-    await new Promise(resolve => setTimeout(resolve, 0));
-
-    sinon.assert.calledOnce(addFileSystemStub);
     sourcesView.detach();
   });
 
   it('creates new source view of updated type when renamed file requires a different viewer', async () => {
     const sourcesView = new Sources.SourcesView.SourcesView();
     renderElementIntoDOM(sourcesView);
+    await sourcesView.updateComplete;
     const workspace = Workspace.Workspace.WorkspaceImpl.instance();
     const {uiSourceCode, project} = createFileSystemUISourceCode({
       url: urlString`file:///path/to/overrides/example.html`,
       mimeType: 'text/html',
     });
     project.canSetFileContent = () => true;
-    project.rename =
-        (_uiSourceCode: Workspace.UISourceCode.UISourceCode, newName: string,
-         callback: (
-             arg0: boolean, arg1?: string, arg2?: Platform.DevToolsPath.UrlString,
-             arg3?: Common.ResourceType.ResourceType) => void) => {
-          const newURL = urlString`${'file:///path/to/overrides/' + newName}`;
-          let newContentType = Common.ResourceType.resourceTypes.Document;
-          if (newName.endsWith('.jpg')) {
-            newContentType = Common.ResourceType.resourceTypes.Image;
-          } else if (newName.endsWith('.woff')) {
-            newContentType = Common.ResourceType.resourceTypes.Font;
-          }
-          callback(true, newName, newURL, newContentType);
-        };
+    project.rename = (_uiSourceCode: Workspace.UISourceCode.UISourceCode, newName: string,
+                      callback: (arg0: boolean, arg1?: string, arg2?: Platform.DevToolsPath.UrlString,
+                                 arg3?: Common.ResourceType.ResourceType) => void) => {
+      const newURL = urlString`${'file:///path/to/overrides/' + newName}`;
+      let newContentType = Common.ResourceType.resourceTypes.Document;
+      if (newName.endsWith('.jpg')) {
+        newContentType = Common.ResourceType.resourceTypes.Image;
+      } else if (newName.endsWith('.woff')) {
+        newContentType = Common.ResourceType.resourceTypes.Font;
+      }
+      callback(true, newName, newURL, newContentType);
+    };
 
     sourcesView.viewForFile(uiSourceCode);
 
@@ -117,14 +90,17 @@ describeWithEnvironment('SourcesView', () => {
 
     // Rename, but contentType stays the same
     await uiSourceCode.rename('newName.html' as Platform.DevToolsPath.RawPathString);
+    await sourcesView.updateComplete;
     assert.instanceOf(sourcesView.getSourceView(uiSourceCode), Sources.UISourceCodeFrame.UISourceCodeFrame);
 
     // Rename which changes contentType
     await uiSourceCode.rename('image.jpg' as Platform.DevToolsPath.RawPathString);
+    await sourcesView.updateComplete;
     assert.instanceOf(sourcesView.getSourceView(uiSourceCode), SourceFrame.ImageView.ImageView);
 
     // Rename which changes contentType
     await uiSourceCode.rename('font.woff' as Platform.DevToolsPath.RawPathString);
+    await sourcesView.updateComplete;
     assert.instanceOf(sourcesView.getSourceView(uiSourceCode), SourceFrame.FontView.FontView);
     workspace.removeProject(project);
     sourcesView.detach();
@@ -132,52 +108,20 @@ describeWithEnvironment('SourcesView', () => {
 
   it('creates a HeadersView when the filename is \'.headers\'', async () => {
     const sourcesView = new Sources.SourcesView.SourcesView();
+    await sourcesView.updateComplete;
     const uiSourceCode = new Workspace.UISourceCode.UISourceCode(
         {} as Persistence.FileSystemWorkspaceBinding.FileSystem,
         urlString`file:///path/to/overrides/www.example.com/.headers`, Common.ResourceType.resourceTypes.Document);
     sinon.stub(uiSourceCode, 'mimeType').returns('text/plain');
     sourcesView.viewForFile(uiSourceCode);
     assert.instanceOf(sourcesView.getSourceView(uiSourceCode), SourcesComponents.HeadersView.HeadersView);
-  });
-
-  it('shows and hides an infobar which warns about AI-generated changes', async () => {
-    const attachSpy = sinon.spy(Sources.AiWarningInfobarPlugin.AiWarningInfobarPlugin.prototype, 'attachInfobar');
-    const removeSpy = sinon.spy(Sources.AiWarningInfobarPlugin.AiWarningInfobarPlugin.prototype, 'removeInfobar');
-
-    const sourcesView = new Sources.SourcesView.SourcesView();
-    const {uiSourceCode} = createFileSystemUISourceCode({
-      url: urlString`file:///path/to/project/example.ts`,
-      mimeType: 'text/typescript',
-      content: 'export class Foo {}',
-    });
-
-    // Mock an AI-generated edit
-    uiSourceCode.setWorkingCopy('export class Bar {}');
-    uiSourceCode.setContainsAiChanges(true);
-
-    const contentLoadedPromise = new Promise(res => window.addEventListener('source-file-loaded', res));
-    const widget = sourcesView.viewForFile(uiSourceCode);
-    assert.instanceOf(widget, Sources.UISourceCodeFrame.UISourceCodeFrame);
-    const uiSourceCodeFrame = widget;
-
-    // Only load the AiWarningInfobarPlugin
-    sinon.stub(Sources.UISourceCodeFrame.UISourceCodeFrame, 'sourceFramePlugins').returns([
-      Sources.AiWarningInfobarPlugin.AiWarningInfobarPlugin,
-    ]);
-    uiSourceCodeFrame.wasShown();
-
-    await contentLoadedPromise;
-
-    sinon.assert.called(attachSpy);
-    sinon.assert.notCalled(removeSpy);
-
-    uiSourceCode.commitWorkingCopy();
-    sinon.assert.called(removeSpy);
+    sourcesView.detach();
   });
 
   describe('viewForFile', () => {
     it('records the correct media type in the DevTools.SourcesPanelFileOpened metric', async () => {
       const sourcesView = new Sources.SourcesView.SourcesView();
+      await sourcesView.updateComplete;
       const {uiSourceCode} = createFileSystemUISourceCode({
         url: urlString`file:///path/to/project/example.ts`,
         mimeType: 'text/typescript',
@@ -196,6 +140,7 @@ describeWithEnvironment('SourcesView', () => {
       await contentLoadedPromise;
 
       sinon.assert.calledWithExactly(sourcesPanelFileOpenedSpy, 'text/typescript');
+      sourcesView.detach();
     });
   });
 });
@@ -234,7 +179,7 @@ describeWithEnvironment('SourcesView', () => {
     Persistence.NetworkPersistenceManager.NetworkPersistenceManager.instance({forceNew: true, workspace});
   });
 
-  it('creates editor tabs only for in-scope uiSourceCodes', () => {
+  it('creates editor tabs only for in-scope uiSourceCodes', async () => {
     const addUISourceCodeSpy =
         sinon.spy(Sources.TabbedEditorContainer.TabbedEditorContainer.prototype, 'addUISourceCode');
     const removeUISourceCodesSpy =
@@ -259,20 +204,24 @@ describeWithEnvironment('SourcesView', () => {
       target: target2,
     });
 
-    new Sources.SourcesView.SourcesView();
+    const sourcesView = new Sources.SourcesView.SourcesView();
+    renderElementIntoDOM(sourcesView);
+    await sourcesView.updateComplete;
     let addedURLs = addUISourceCodeSpy.args.map(args => args[0].url());
     assert.deepEqual(addedURLs, ['http://example.com/a.js', 'http://example.com/b.js']);
     sinon.assert.notCalled(removeUISourceCodesSpy);
 
     addUISourceCodeSpy.resetHistory();
     target2.targetManager().setScopeTarget(target2);
+    await sourcesView.updateComplete;
     addedURLs = addUISourceCodeSpy.args.map(args => args[0].url());
     assert.deepEqual(addedURLs, ['http://foo.com/script.js']);
-    const removedURLs = removeUISourceCodesSpy.args.map(args => args[0][0].url());
+    const removedURLs = removeUISourceCodesSpy.args.flatMap(args => args[0].map(c => c.url()));
     assert.deepEqual(removedURLs, ['http://example.com/a.js', 'http://example.com/b.js']);
+    sourcesView.detach();
   });
 
-  it('doesn\'t remove non-network UISourceCodes when changing the scope target', () => {
+  it('doesn\'t remove non-network UISourceCodes when changing the scope target', async () => {
     createFileSystemUISourceCode({
       url: urlString`snippet:///foo.js`,
       mimeType: 'application/javascript',
@@ -280,8 +229,11 @@ describeWithEnvironment('SourcesView', () => {
     });
 
     const sourcesView = new Sources.SourcesView.SourcesView();
-    const removeUISourceCodesSpy = sinon.spy(sourcesView.editorContainer, 'removeUISourceCodes');
+    renderElementIntoDOM(sourcesView);
+    await sourcesView.updateComplete;
+    const removeUISourceCodesSpy = sinon.spy(sourcesView.editorContainer!, 'removeUISourceCodes');
     target2.targetManager().setScopeTarget(target2);
     sinon.assert.notCalled(removeUISourceCodesSpy);
+    sourcesView.detach();
   });
 });

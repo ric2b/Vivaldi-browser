@@ -19,6 +19,7 @@ import android.view.ViewStub;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.chromium.base.CallbackUtils;
 import org.chromium.base.lifetime.LifetimeAssert;
 import org.chromium.base.supplier.NullableObservableSupplier;
 import org.chromium.build.annotations.NullMarked;
@@ -30,6 +31,7 @@ import org.chromium.chrome.browser.preferences.PrefServiceUtil;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tabmodel.TabCreator;
+import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
@@ -52,7 +54,13 @@ import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 import org.chromium.ui.widget.AnchoredPopupWindow.HorizontalOrientation;
 
+import java.util.Arrays;
 import java.util.Collection;
+
+// Vivaldi VAB-13388
+import org.chromium.base.Callback;
+import org.chromium.chrome.browser.tabmodel.IncognitoTabModelObserver;
+import org.vivaldi.browser.extensions.VivaldiPrivateProfileRelease;
 
 /** The implementation of {@link extensionsToolbarCoordinator}. */
 @NullMarked
@@ -94,6 +102,22 @@ public class ExtensionsToolbarCoordinatorImpl
                 public void showPinnedByDefaultIPH(String extensionId) {
                     showPinnedByDefaultIphInternal(extensionId);
                 }
+
+                // Vivaldi VAB-13631
+                @Override
+                public void onActionsInitialized() {
+                    refreshVisibilityForCurrentTab();
+                }
+
+                @Override
+                public void onActionAdded(String actionId) {
+                    refreshVisibilityForCurrentTab();
+                }
+
+                @Override
+                public void onActionRemoved(String actionId) {
+                    refreshVisibilityForCurrentTab();
+                }
             };
     private final MenuButtonPinningDelegate mMenuButtonPinningDelegate =
             new MenuButtonPinningDelegate();
@@ -104,9 +128,22 @@ public class ExtensionsToolbarCoordinatorImpl
     private PrefService mPrefService;
     private PrefChangeRegistrar mPrefChangeRegistrar;
     private @Nullable NullableObservableSupplier<Tab> mCurrentTabSupplier;
+    // Vivaldi VAB-13388
+    private final Callback<@Nullable Tab> mPrivateTabObserver = this::updateVisibilityForTab;
     private int mLastDensityDpi;
     private int mLastIconWidthPx;
     private @Nullable Runnable mOnFeatureRemoved;
+    private boolean mIsWebApp;
+
+    // Vivaldi VAB-13631
+    private ChromeAndroidTask mTask;
+    private TabCreator mTabCreator;
+    private ThemeColorProvider mThemeColorProvider;
+    private ViewGroup mRootView;
+    private @Nullable ContextMenuPopulatorFactory mContextMenuPopulatorFactory;
+    private @Nullable SelectionDropdownMenuDelegate mSelectionDropdownMenuDelegate;
+    private TabModelSelector mTabModelSelector;
+    private ModalDialogManager mModalDialogManager;
 
     @Override
     public void initializeWithNative(
@@ -123,10 +160,21 @@ public class ExtensionsToolbarCoordinatorImpl
             @Nullable SelectionDropdownMenuDelegate selectionDropdownMenuDelegate,
             TabModelSelector tabModelSelector,
             ModalDialogManager modalDialogManager,
-            @Nullable Runnable onFeatureRemoved) {
+            @Nullable Runnable onFeatureRemoved,
+            boolean isWebApp) {
+        mIsWebApp = isWebApp;
         mBridge = new ExtensionActionsBridge(task, profile);
         mWindowAndroid = windowAndroid;
         mProfile = profile;
+        // Vivaldi VAB-13631
+        mTask = task;
+        mTabCreator = tabCreator;
+        mThemeColorProvider = themeColorProvider;
+        mRootView = rootView;
+        mContextMenuPopulatorFactory = contextMenuPopulatorFactory;
+        mSelectionDropdownMenuDelegate = selectionDropdownMenuDelegate;
+        mTabModelSelector = tabModelSelector;
+        mModalDialogManager = modalDialogManager;
         mCurrentTabSupplier = currentTabSupplier;
         mOnFeatureRemoved = onFeatureRemoved;
 
@@ -171,7 +219,8 @@ public class ExtensionsToolbarCoordinatorImpl
                         tabCreator,
                         mExtensionsToolbarBridge,
                         mMenuButtonPinningDelegate,
-                        modalDialogManager);
+                        modalDialogManager,
+                        mIsWebApp);
 
         mExtensionAccessControlButtonCoordinator =
                 new ExtensionAccessControlButtonCoordinator(
@@ -179,7 +228,7 @@ public class ExtensionsToolbarCoordinatorImpl
                         currentTabSupplier,
                         mExtensionsToolbarBridge,
                         (TextView) mContainer.findViewById(R.id.extensions_request_access_button),
-                        (v) -> {},
+                        CallbackUtils.emptyCallback(),
                         () ->
                                 mContainer.getResources().getConfiguration().screenWidthDp
                                         < COMPACT_WINDOW_THRESHOLD_DP);
@@ -194,6 +243,14 @@ public class ExtensionsToolbarCoordinatorImpl
         mLastIconWidthPx =
                 context.getResources()
                         .getDimensionPixelSize(R.dimen.extension_action_icon_canvas_width);
+        updateMenuIconVisibility();
+
+        // Vivaldi VAB-13388
+        if (mCurrentTabSupplier != null) {
+            mCurrentTabSupplier.addSyncObserver(mPrivateTabObserver);
+            updateVisibilityForTab(mCurrentTabSupplier.get());
+        }
+        // End Vivaldi
     }
 
     @Override
@@ -209,6 +266,11 @@ public class ExtensionsToolbarCoordinatorImpl
         // explicitly via {@code initializeWithNative()} when {@code ToolbarManager}
         // instantiates this feature, while its teardown lifecycle remains
         // managed by {@code ChromeAndroidTask}.
+
+        // Vivaldi VAB-13804
+        mPrivateProfileReleaseObserver =
+                VivaldiPrivateProfileRelease.add(
+                        mTask, mTabModelSelector, mWindowAndroid, this::releasePrivateProfile);
     }
 
     @Override
@@ -219,12 +281,41 @@ public class ExtensionsToolbarCoordinatorImpl
         destroy();
     }
 
+    // Vivaldi VAB-13580
+    @Override
+    public boolean isActionPopupShowing() {
+        return mExtensionActionListCoordinator != null
+                && mExtensionActionListCoordinator.isPopupShowing();
+    }
+
+    // Vivaldi VAB-12601
+    @Override
+    public boolean executeAction(String extensionId) {
+        if (mExtensionActionListCoordinator == null || mExtensionsToolbarBridge == null) {
+            return false;
+        }
+        if (!Arrays.asList(mExtensionsToolbarBridge.getAllActionIds()).contains(extensionId)) {
+            return false;
+        }
+        mExtensionActionListCoordinator.executeAction(extensionId);
+        return true;
+    }
+
+    // Vivaldi VAB-13872
+    @Override
+    public void closeActionPopup(String extensionId) {
+        if (mExtensionActionListCoordinator == null) return;
+        mExtensionActionListCoordinator.closePopupFor(extensionId);
+    }
+
     @Override
     public void destroy() {
         if (mIsDestroyed) {
             return;
         }
         mIsDestroyed = true;
+        // Vivaldi VAB-13804
+        VivaldiPrivateProfileRelease.remove(mTabModelSelector, mPrivateProfileReleaseObserver);
 
         if (mLayoutChangeListener != null && mContainer != null) {
             View anchorView = mContainer.findViewById(R.id.extensions_menu_button);
@@ -250,6 +341,9 @@ public class ExtensionsToolbarCoordinatorImpl
         mExtensionActionListCoordinator.destroy();
         mExtensionsToolbarBridge.destroy();
         mBridge.destroy();
+        if (mCurrentTabSupplier != null) {
+            mCurrentTabSupplier.removeObserver(mPrivateTabObserver); // Vivaldi
+        }
         mCurrentTabSupplier = null;
 
         LifetimeAssert.setSafeToGc(mLifetimeAssert, true);
@@ -307,6 +401,7 @@ public class ExtensionsToolbarCoordinatorImpl
     @Override
     public void showExtensionsMenu() {
         mShowExtensionsMenuPending = true;
+        refreshVisibilityForCurrentTab(); // Vivaldi VAB-13847
         updateMenuIconVisibility();
 
         ListMenuButton extensionsMenuButton = mContainer.findViewById(R.id.extensions_menu_button);
@@ -315,7 +410,6 @@ public class ExtensionsToolbarCoordinatorImpl
         // Post to click after the layout pass.
         extensionsMenuButton.post(
                 () -> {
-                    mShowExtensionsMenuPending = false;
                     extensionsMenuButton.performClick();
                 });
     }
@@ -440,7 +534,6 @@ public class ExtensionsToolbarCoordinatorImpl
                         .setPreferredHorizontalOrientation(
                                 HorizontalOrientation.MAX_AVAILABLE_SPACE)
                         .setHorizontalOverlapAnchor(true)
-                        .setRemoveArrow(true)
                         .setInsetRect(new Rect())
                         .build());
     }
@@ -461,6 +554,9 @@ public class ExtensionsToolbarCoordinatorImpl
     }
 
     private boolean isMenuButtonPinned() {
+        if (mIsWebApp) {
+            return false;
+        }
         if (mProfile.shutdownStarted()) {
             // TODO(crbug.com/459079170): This is to prevent tests from breaking. {@code
             // ExtensionsToolbarCoordinatorImpl} should ideally be destroyed following {@code
@@ -491,6 +587,9 @@ public class ExtensionsToolbarCoordinatorImpl
         }
 
         void requestLayoutWithViewUtils() {
+            mShowExtensionsMenuPending = false;
+            refreshVisibilityForCurrentTab(); // Vivaldi VAB-13847
+            updateMenuIconVisibility();
             // Trigger layout and wait for the toolbar to provide us with width allocation.
             ViewUtils.requestLayout(
                     mContainer, "ExtensionsToolbarCoordinatorImpl.requestLayoutWithViewUtils()");
@@ -671,4 +770,126 @@ public class ExtensionsToolbarCoordinatorImpl
             return updateVisibility(availableWidth);
         }
     }
+
+    // Vivaldi VAB-13388
+    private void updateVisibilityForTab(@Nullable Tab tab) {
+        if (mContainer == null) {
+            return;
+        }
+        boolean isPrivate = tab != null && tab.isIncognito();
+        // Vivaldi VAB-13631
+        boolean showForPrivate =
+                isPrivate
+                        && ExtensionActionsBridge.getExtensionIdsAllowedInPrivateTabs(mProfile).length
+                                > 0;
+        // Vivaldi VAB-13847
+        boolean keepForMenu =
+                mShowExtensionsMenuPending || mExtensionsMenuCoordinator.isExtensionsMenuOpen();
+        mContainer.setVisibility(
+                !isPrivate || showForPrivate || keepForMenu ? View.VISIBLE : View.GONE);
+    }
+
+    // Vivaldi VAB-13631
+    @Override
+    public void onTabModelSelected(TabModel tabModel) {
+        if (mIsDestroyed || mContainer == null || mCurrentTabSupplier == null) return;
+        Profile profile = tabModel.getProfile();
+        if (profile == null || profile.equals(mProfile) || tabModel.getCount() == 0) return;
+        rebindToProfile(profile);
+    }
+
+    // Vivaldi VAB-13631: keeps the toolbar view, and rebuilds only the parts that
+    // belong to a profile.
+    private void rebindToProfile(Profile profile) {
+        NullableObservableSupplier<Tab> currentTabSupplier = mCurrentTabSupplier;
+        if (currentTabSupplier == null) return;
+
+        mExtensionsMenuCoordinator.closeExtensionsMenuIfOpen();
+
+        mPrefChangeRegistrar.removeObserver(Pref.PIN_EXTENSIONS_MENU_BUTTON);
+        mPrefChangeRegistrar.destroy();
+        mExtensionsToolbarBridge.removeObserver(mExtensionsToolbarBridgeObserver);
+        mExtensionAccessControlButtonCoordinator.destroy();
+        mExtensionsMenuCoordinator.destroy();
+        mExtensionActionListCoordinator.destroy();
+        mExtensionsToolbarBridge.destroy();
+        mBridge.destroy();
+
+        mProfile = profile;
+        Context context = mContainer.getContext();
+        mBridge = new ExtensionActionsBridge(mTask, profile);
+        mExtensionsToolbarBridge = new ExtensionsToolbarBridge(mTask, profile);
+        mExtensionsToolbarBridge.addObserver(mExtensionsToolbarBridgeObserver);
+        mPrefService = UserPrefs.get(profile);
+
+        mExtensionActionListCoordinator =
+                new ExtensionActionListCoordinator(
+                        context,
+                        mContainer.findViewById(R.id.extension_action_list),
+                        mWindowAndroid,
+                        mTask,
+                        profile,
+                        currentTabSupplier,
+                        mExtensionsToolbarBridge,
+                        mRootView,
+                        mContextMenuPopulatorFactory,
+                        mSelectionDropdownMenuDelegate,
+                        mTabModelSelector,
+                        mModalDialogManager);
+        mExtensionsMenuCoordinator =
+                new ExtensionsMenuCoordinator(
+                        context,
+                        mContainer.findViewById(R.id.extensions_menu_button),
+                        mThemeColorProvider,
+                        mTask,
+                        mWindowAndroid,
+                        profile,
+                        currentTabSupplier,
+                        mTabCreator,
+                        mExtensionsToolbarBridge,
+                        mMenuButtonPinningDelegate,
+                        mModalDialogManager,
+                        mIsWebApp);
+        mExtensionAccessControlButtonCoordinator =
+                new ExtensionAccessControlButtonCoordinator(
+                        mToolbarModel,
+                        currentTabSupplier,
+                        mExtensionsToolbarBridge,
+                        (TextView) mContainer.findViewById(R.id.extensions_request_access_button),
+                        (v) -> {},
+                        () ->
+                                mContainer.getResources().getConfiguration().screenWidthDp
+                                        < COMPACT_WINDOW_THRESHOLD_DP);
+
+        mPrefChangeRegistrar = PrefServiceUtil.createFor(profile);
+        mPrefChangeRegistrar.addObserver(
+                Pref.PIN_EXTENSIONS_MENU_BUTTON, this::updateMenuButtonPinState);
+
+        updateVisibilityForTab(currentTabSupplier.get());
+        updateMenuIconVisibility();
+    }
+
+    // Vivaldi VAB-13804
+    private @Nullable IncognitoTabModelObserver mPrivateProfileReleaseObserver;
+
+    /**
+     * Moves the toolbar back to the regular profile before the window of a private profile is
+     * destroyed. The bridges of the private profile are attached to that window, so they must not
+     * outlive it.
+     */
+    private void releasePrivateProfile(Profile profile) {
+        if (mIsDestroyed || mContainer == null || mCurrentTabSupplier == null) return;
+        if (!profile.equals(mProfile)) return;
+        rebindToProfile(profile.getOriginalProfile());
+    }
+
+    // Vivaldi VAB-13631
+    private void refreshVisibilityForCurrentTab() {
+        if (mIsDestroyed || mContainer == null || mCurrentTabSupplier == null) return;
+        // A normal tab always shows the toolbar, so keep this off the normal path.
+        Tab tab = mCurrentTabSupplier.get();
+        if (tab == null || !tab.isIncognito()) return;
+        updateVisibilityForTab(tab);
+    }
+    // End Vivaldi
 }

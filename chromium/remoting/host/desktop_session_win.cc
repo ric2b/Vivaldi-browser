@@ -26,10 +26,10 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/threading/thread_checker.h"
 #include "base/timer/timer.h"
-#include "base/uuid.h"
 #include "base/win/registry.h"
 #include "base/win/scoped_bstr.h"
 #include "base/win/scoped_handle.h"
+#include "base/win/trust_util.h"
 #include "remoting/base/auto_thread_task_runner.h"
 #include "remoting/host/base/screen_resolution.h"
 #include "remoting/host/base/switches.h"
@@ -41,7 +41,6 @@
 // MIDL-generated declarations and definitions.
 #include "remoting/host/win/chromoting_lib.h"
 #include "remoting/host/win/host_service.h"
-#include "remoting/host/win/trust_util.h"
 #include "remoting/host/win/wts_session_process_delegate.h"
 #include "remoting/host/win/wts_terminal_monitor.h"
 #include "remoting/host/win/wts_terminal_observer.h"
@@ -320,7 +319,7 @@ bool RdpSession::Initialize(const mojom::DesktopSessionOptions& options) {
   // Create an RDP session.
   Microsoft::WRL::ComPtr<IRdpDesktopSessionEventHandler> event_handler(
       new EventHandler(weak_factory_.GetWeakPtr()));
-  terminal_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  terminal_id_ = WtsTerminalMonitor::GenerateVirtualTerminalId();
   base::win::ScopedBstr terminal_id(base::UTF8ToWide(terminal_id_));
   result = rdp_desktop_session_->Connect(
       host_size.width(), host_size.height(), kDefaultRdpDpi, kDefaultRdpDpi,
@@ -349,7 +348,10 @@ void RdpSession::OnRdpClosed() {
 
 void RdpSession::SetScreenResolution(const ScreenResolution& resolution) {
   DCHECK(caller_task_runner()->BelongsToCurrentThread());
-  DCHECK(!resolution.IsEmpty());
+  if (resolution.IsEmpty()) {
+    LOG(ERROR) << "Invalid resolution specified: " << resolution;
+    return;
+  }
 
   webrtc::DesktopSize bounded_size = GetBoundedRdpDesktopSize(
       resolution.dimensions().width(), resolution.dimensions().height());
@@ -648,7 +650,7 @@ void DesktopSessionWin::OnSessionAttached(uint32_t session_id) {
   base::FilePath desktop_binary;
   bool result = GetInstalledBinaryPath(kDesktopBinaryName, &desktop_binary);
 
-  if (!result || !IsBinaryTrusted(desktop_binary)) {
+  if (!result || !base::win::IsBinaryTrusted(desktop_binary)) {
     result = GetInstalledBinaryPath(kHostBinaryName, &desktop_binary);
   }
 

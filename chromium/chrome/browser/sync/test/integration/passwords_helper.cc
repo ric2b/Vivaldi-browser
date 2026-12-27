@@ -25,6 +25,7 @@
 #include "components/password_manager/core/browser/password_store/password_form_converters.h"
 #include "components/password_manager/core/browser/password_store/password_store_consumer.h"
 #include "components/password_manager/core/browser/password_store/password_store_interface.h"
+#include "components/password_manager/core/browser/password_string.h"
 #include "components/password_manager/core/browser/sync/password_proto_utils.h"
 #include "components/sync/engine/loopback_server/persistent_unique_client_entity.h"
 #include "components/sync/model/crypto/key_derivation_params.h"
@@ -37,6 +38,7 @@
 
 using password_manager::PasswordForm;
 using password_manager::PasswordStoreInterface;
+using password_manager::PasswordString;
 using sync_datatype_helper::test;
 
 namespace {
@@ -55,15 +57,11 @@ class PasswordStoreConsumerHelper
 
   void OnGetPasswordStoreResultsOrErrorFrom(
       password_manager::PasswordStoreInterface* store,
-      password_manager::LoginsResultOrError results_or_error) override {
-    if (std::holds_alternative<password_manager::PasswordStoreBackendError>(
-            results_or_error)) {
-      result_ = std::vector<PasswordForm>();
-    } else {
-      result_ = password_manager::ToPasswordForms(
-          std::get<password_manager::LoginsResult>(
-              std::move(results_or_error)));
-    }
+      base::expected<std::vector<password_manager::StoredCredential>,
+                     password_manager::PasswordStoreBackendError>
+          results_or_error) override {
+    result_ = password_manager::ToPasswordForms(
+        std::move(results_or_error).value_or({}));
     run_loop_.Quit();
   }
 
@@ -212,8 +210,8 @@ PasswordForm CreateTestPasswordForm(int index, PasswordForm::Store store) {
   form.url = GURL(base::StringPrintf(kIndexedFakeOrigin, index));
   form.username_value =
       base::ASCIIToUTF16(base::StringPrintf("username%d", index));
-  form.password_value =
-      base::ASCIIToUTF16(base::StringPrintf("password%d", index));
+  form.password_value = PasswordString(
+      base::ASCIIToUTF16(base::StringPrintf("password%d", index)));
   form.date_created = base::Time::Now();
   form.in_store = store;
   return form;

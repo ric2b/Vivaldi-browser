@@ -35,6 +35,7 @@
 #include "base/test/bind.h"
 #include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/run_until.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
@@ -376,6 +377,174 @@ class FailableBackend : public disk_cache::Backend {
   FailureStage stage_;
 };
 
+// A disk_cache::Entry wrapper that returns fewer bytes than requested when
+// reading side data, to simulate the side data being truncated by another
+// caller after GetDataSize() was sampled.
+class ShortReadCacheEntry : public disk_cache::Entry {
+ public:
+  ShortReadCacheEntry(disk_cache::Entry* entry, int side_data_read_len)
+      : entry_(entry), side_data_read_len_(side_data_read_len) {}
+
+  void Doom() override { entry_->Doom(); }
+  void Close() override {
+    entry_.ExtractAsDangling()->Close();
+    delete this;
+  }
+  std::string GetKey() const override { return entry_->GetKey(); }
+  base::Time GetLastUsed() const override { return entry_->GetLastUsed(); }
+  int64_t GetDataSize(int index) const override {
+    return entry_->GetDataSize(index);
+  }
+  int ReadData(int index,
+               int64_t offset,
+               IOBuffer* buf,
+               int buf_len,
+               CompletionOnceCallback callback) override {
+    if (index == CacheStorageCache::INDEX_SIDE_DATA) {
+      buf_len = std::min(buf_len, side_data_read_len_);
+    }
+    return entry_->ReadData(index, offset, buf, buf_len, std::move(callback));
+  }
+  int WriteData(int index,
+                int64_t offset,
+                IOBuffer* buf,
+                int buf_len,
+                CompletionOnceCallback callback,
+                bool truncate) override {
+    return entry_->WriteData(index, offset, buf, buf_len, std::move(callback),
+                             truncate);
+  }
+  int ReadSparseData(int64_t offset,
+                     IOBuffer* buf,
+                     int buf_len,
+                     CompletionOnceCallback callback) override {
+    return entry_->ReadSparseData(offset, buf, buf_len, std::move(callback));
+  }
+  int WriteSparseData(int64_t offset,
+                      IOBuffer* buf,
+                      int buf_len,
+                      CompletionOnceCallback callback) override {
+    return entry_->WriteSparseData(offset, buf, buf_len, std::move(callback));
+  }
+  disk_cache::RangeResult GetAvailableRange(
+      int64_t offset,
+      int len,
+      disk_cache::RangeResultCallback callback) override {
+    return entry_->GetAvailableRange(offset, len, std::move(callback));
+  }
+  bool CouldBeSparse() const override { return entry_->CouldBeSparse(); }
+  void CancelSparseIO() override { entry_->CancelSparseIO(); }
+  net::Error ReadyForSparseIO(CompletionOnceCallback callback) override {
+    return entry_->ReadyForSparseIO(std::move(callback));
+  }
+  void SetLastUsedTimeForTest(base::Time time) override {
+    entry_->SetLastUsedTimeForTest(time);
+  }
+
+ private:
+  ~ShortReadCacheEntry() override = default;
+
+  raw_ptr<disk_cache::Entry> entry_;
+  const int side_data_read_len_;
+};
+
+// A disk_cache::Backend wrapper that wraps entries returned from OpenEntry()
+// in a ShortReadCacheEntry.
+class ShortReadBackend : public disk_cache::Backend {
+ public:
+  ShortReadBackend(std::unique_ptr<disk_cache::Backend> backend,
+                   int side_data_read_len)
+      : Backend(backend->GetCacheType()),
+        backend_(std::move(backend)),
+        side_data_read_len_(side_data_read_len) {}
+
+  // disk_cache::Backend overrides
+  base::expected<int32_t, net::Error> GetEntryCount(
+      GetEntryCountCallback callback) const override {
+    return backend_->GetEntryCount(std::move(callback));
+  }
+
+  EntryResult OpenEntry(const std::string& key,
+                        net::RequestPriority request_priority,
+                        EntryResultCallback callback) override {
+    auto split_callback = base::SplitOnceCallback(
+        base::BindOnce(&ShortReadBackend::WrapEntry, side_data_read_len_,
+                       std::move(callback)));
+    EntryResult result = backend_->OpenEntry(key, request_priority,
+                                             std::move(split_callback.first));
+    if (result.net_error() == net::ERR_IO_PENDING) {
+      return result;
+    }
+    std::move(split_callback.second).Run(std::move(result));
+    return EntryResult::MakeError(net::ERR_IO_PENDING);
+  }
+
+  EntryResult CreateEntry(const std::string& key,
+                          net::RequestPriority request_priority,
+                          EntryResultCallback callback) override {
+    return backend_->CreateEntry(key, request_priority, std::move(callback));
+  }
+  EntryResult OpenOrCreateEntry(const std::string& key,
+                                net::RequestPriority request_priority,
+                                EntryResultCallback callback) override {
+    return backend_->OpenOrCreateEntry(key, request_priority,
+                                       std::move(callback));
+  }
+  net::Error DoomEntry(const std::string& key,
+                       net::RequestPriority request_priority,
+                       CompletionOnceCallback callback) override {
+    return backend_->DoomEntry(key, request_priority, std::move(callback));
+  }
+  net::Error DoomAllEntries(CompletionOnceCallback callback) override {
+    return backend_->DoomAllEntries(std::move(callback));
+  }
+  net::Error DoomEntriesBetween(base::Time initial_time,
+                                base::Time end_time,
+                                CompletionOnceCallback callback) override {
+    return backend_->DoomEntriesBetween(initial_time, end_time,
+                                        std::move(callback));
+  }
+  net::Error DoomEntriesSince(base::Time initial_time,
+                              CompletionOnceCallback callback) override {
+    return backend_->DoomEntriesSince(initial_time, std::move(callback));
+  }
+  int64_t CalculateSizeOfAllEntries(
+      Int64CompletionOnceCallback callback) override {
+    return backend_->CalculateSizeOfAllEntries(std::move(callback));
+  }
+  std::unique_ptr<Iterator> CreateIterator() override {
+    return backend_->CreateIterator();
+  }
+  void GetStats(base::StringPairs* stats) override {
+    return backend_->GetStats(stats);
+  }
+  void OnExternalCacheHit(const std::string& key) override {
+    return backend_->OnExternalCacheHit(key);
+  }
+  int64_t MaxFileSize() const override { return backend_->MaxFileSize(); }
+  void SetMaxBytes(base::ByteSize max_bytes) override {
+    backend_->SetMaxBytes(max_bytes);
+  }
+  base::ByteSize GetMaxBytesForTesting() const override {
+    return backend_->GetMaxBytesForTesting();
+  }
+
+ private:
+  static void WrapEntry(int side_data_read_len,
+                        EntryResultCallback callback,
+                        EntryResult result) {
+    if (result.net_error() != net::OK) {
+      std::move(callback).Run(std::move(result));
+      return;
+    }
+    std::move(callback).Run(EntryResult::MakeOpened(
+        new ShortReadCacheEntry(result.ReleaseEntry(), side_data_read_len)));
+  }
+
+  std::unique_ptr<disk_cache::Backend> backend_;
+  const int side_data_read_len_;
+};
+
 std::string CopySideData(blink::mojom::Blob* actual_blob) {
   std::string output;
   base::RunLoop loop;
@@ -508,7 +677,15 @@ class TestCacheStorageCache : public CacheStorageCache {
     backend_ = std::move(failable_backend);
   }
 
+  void UseShortReadBackend(int side_data_read_len) {
+    EXPECT_TRUE(backend_);
+    backend_ = std::make_unique<ShortReadBackend>(std::move(backend_),
+                                                  side_data_read_len);
+  }
+
   void Init() { InitBackend(); }
+
+  using CacheStorageCache::WriteSideData;
 
   base::CheckedNumeric<uint64_t> GetRequiredSafeSpaceForRequest(
       const blink::mojom::FetchAPIRequestPtr& request) {
@@ -717,6 +894,7 @@ class CacheStorageCacheTest : public testing::Test {
         /*mime_type=*/std::nullopt, net::HttpRequestHeaders::kGetMethod,
         /*blob=*/nullptr, blink::mojom::ServiceWorkerResponseError::kUnknown,
         response_time_, /*cache_storage_cache_name=*/std::string(),
+        /*cache_storage_side_data_writer=*/mojo::NullRemote(),
         /*cors_exposed_header_names=*/std::vector<std::string>(),
         /*side_data_blob=*/nullptr,
         /*side_data_blob_cache_put=*/nullptr,
@@ -724,7 +902,8 @@ class CacheStorageCacheTest : public testing::Test {
         /*alpn_negotiated_protocol=*/"unknown",
         /*was_fetched_via_spdy=*/false, /*has_range_requested=*/false,
         /*auth_challenge_info=*/std::nullopt,
-        /*request_include_credentials=*/true);
+        /*request_include_credentials=*/true,
+        /*timing_allow_passed=*/true);
   }
 
   void CopySideDataToResponse(const std::string& uuid,
@@ -888,16 +1067,22 @@ class CacheStorageCacheTest : public testing::Test {
                      base::Time expected_response_time,
                      scoped_refptr<net::IOBuffer> buffer,
                      int buf_len) {
+    int old_modified_count =
+        quota_manager_proxy_->notify_bucket_modified_count();
     base::HistogramTester histogram_tester;
-    base::RunLoop run_loop;
     cache_->WriteSideData(
-        base::BindOnce(&CacheStorageCacheTest::ErrorTypeCallback,
-                       base::Unretained(this), base::Unretained(&run_loop)),
-        url, expected_response_time, /* trace_id = */ 0, buffer, buf_len);
-    run_loop.Run();
-    if (callback_error_ == CacheStorageError::kSuccess)
+        cache_->CreateHandle(), url, expected_response_time, /*trace_id=*/0,
+        mojo_base::BigBuffer(base::as_bytes(
+            buffer->first(base::checked_cast<size_t>(buf_len)))));
+    size_t expected_ref_count = cache_->handle_ref_count_ - 1;
+    EXPECT_TRUE(base::test::RunUntil(
+        [&] { return cache_->handle_ref_count_ == expected_ref_count; }));
+    bool succeeded = quota_manager_proxy_->notify_bucket_modified_count() >
+                     old_modified_count;
+    if (succeeded) {
       CheckOpHistograms(histogram_tester, "WriteSideData");
-    return callback_error_ == CacheStorageError::kSuccess;
+    }
+    return succeeded;
   }
 
   int64_t Size() {
@@ -1355,6 +1540,93 @@ TEST_P(CacheStorageCacheTestP, MatchBody) {
 TEST_P(CacheStorageCacheTestP, MatchBodyHead) {
   EXPECT_TRUE(Put(body_request_, CreateBlobBodyResponse()));
   EXPECT_FALSE(Match(body_head_request_));
+}
+
+class TestCacheSizeObserver : public CacheStorageCacheObserver {
+ public:
+  explicit TestCacheSizeObserver(base::OnceClosure closure)
+      : closure_(std::move(closure)) {}
+  void CacheSizeUpdated(const CacheStorageCache* cache) override {
+    if (closure_) {
+      std::move(closure_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure closure_;
+};
+
+TEST_P(CacheStorageCacheTestP, MatchResponseIncludesSideDataWriterRemote) {
+  base::Time response_time(base::Time::Now());
+  blink::mojom::FetchAPIResponsePtr response = CreateBlobBodyResponse();
+  response->response_time = response_time;
+  EXPECT_TRUE(Put(body_request_, std::move(response)));
+
+  EXPECT_TRUE(Match(body_request_));
+  ASSERT_TRUE(callback_response_);
+  ASSERT_TRUE(callback_response_->cache_storage_side_data_writer.is_valid());
+
+  mojo::Remote<network::mojom::CacheStorageSideDataWriter> writer(
+      std::move(callback_response_->cache_storage_side_data_writer));
+  EXPECT_TRUE(writer.is_connected());
+
+  base::RunLoop size_updated_loop;
+  TestCacheSizeObserver size_observer(size_updated_loop.QuitClosure());
+  cache_->SetObserver(&size_observer);
+
+  const std::string expected_side_data = "SideDataViaMojoRemote";
+  writer->WriteSideData(
+      mojo_base::BigBuffer(base::as_byte_span(expected_side_data)));
+  writer.FlushForTesting();
+
+  // The writer should self-destruct after a single WriteSideData call,
+  // disconnecting its receiver.
+  EXPECT_FALSE(writer.is_connected());
+
+  size_updated_loop.Run();
+  cache_->SetObserver(nullptr);
+
+  EXPECT_TRUE(Match(body_request_));
+  ASSERT_TRUE(callback_response_->blob);
+  mojo::Remote<blink::mojom::Blob> blob(
+      std::move(callback_response_->blob->blob));
+  EXPECT_EQ(expected_side_data, CopySideData(blob.get()));
+}
+
+TEST_P(CacheStorageCacheTestP,
+       MatchResponseSideDataWriterDisconnectedWhenEntryDeleted) {
+  EXPECT_TRUE(Put(no_body_request_, CreateNoBodyResponse()));
+  EXPECT_TRUE(Match(no_body_request_));
+  ASSERT_TRUE(callback_response_);
+  ASSERT_TRUE(callback_response_->cache_storage_side_data_writer.is_valid());
+
+  mojo::Remote<network::mojom::CacheStorageSideDataWriter> writer(
+      std::move(callback_response_->cache_storage_side_data_writer));
+  EXPECT_TRUE(writer.is_connected());
+
+  EXPECT_TRUE(Delete(no_body_request_));
+  writer.FlushForTesting();
+
+  EXPECT_FALSE(writer.is_connected());
+}
+
+TEST_P(CacheStorageCacheTestP,
+       MatchResponseSideDataWriterDisconnectedWhenCacheClosed) {
+  EXPECT_TRUE(Put(no_body_request_, CreateNoBodyResponse()));
+  EXPECT_TRUE(Match(no_body_request_));
+  ASSERT_TRUE(callback_response_);
+  ASSERT_TRUE(callback_response_->cache_storage_side_data_writer.is_valid());
+
+  mojo::Remote<network::mojom::CacheStorageSideDataWriter> writer(
+      std::move(callback_response_->cache_storage_side_data_writer));
+  EXPECT_TRUE(writer.is_connected());
+
+  base::RunLoop loop;
+  cache_->Close(loop.QuitClosure());
+  loop.Run();
+  writer.FlushForTesting();
+
+  EXPECT_FALSE(writer.is_connected());
 }
 
 TEST_P(CacheStorageCacheTestP, MatchAll_Empty) {
@@ -1999,7 +2271,6 @@ TEST_P(CacheStorageCacheTestP, WriteSideData_QuotaExceeded) {
   std::ranges::fill(buffer->span(), 0);
   EXPECT_FALSE(
       WriteSideData(no_body_request_->url, response_time, buffer, kSize));
-  EXPECT_EQ(CacheStorageError::kErrorQuotaExceeded, callback_error_);
   ASSERT_TRUE(Delete(no_body_request_));
 }
 
@@ -2035,7 +2306,6 @@ TEST_P(CacheStorageCacheTestP, WriteSideData_DifferentTimeStamp) {
   std::ranges::fill(buffer->span(), 0);
   EXPECT_FALSE(WriteSideData(no_body_request_->url,
                              response_time + base::Seconds(1), buffer, kSize));
-  EXPECT_EQ(CacheStorageError::kErrorNotFound, callback_error_);
   ASSERT_TRUE(Delete(no_body_request_));
 }
 
@@ -2045,7 +2315,55 @@ TEST_P(CacheStorageCacheTestP, WriteSideData_NotFound) {
   std::ranges::fill(buffer->span(), 0);
   EXPECT_FALSE(WriteSideData(GURL("http://www.example.com/not_exist"),
                              base::Time::Now(), buffer, kSize));
-  EXPECT_EQ(CacheStorageError::kErrorNotFound, callback_error_);
+}
+
+TEST_P(CacheStorageCacheTestP, ReadSideDataShortRead) {
+  base::Time response_time(base::Time::Now());
+  blink::mojom::FetchAPIResponsePtr response = CreateBlobBodyResponse();
+  response->response_time = response_time;
+  EXPECT_TRUE(Put(body_request_, std::move(response)));
+
+  const std::string side_data(2048, 'X');
+  scoped_refptr<net::IOBuffer> buffer =
+      base::MakeRefCounted<net::StringIOBuffer>(side_data);
+  EXPECT_TRUE(WriteSideData(body_request_->url, response_time, buffer,
+                            side_data.length()));
+
+  // Simulate the side data stream being shorter at read time than the value
+  // returned by GetDataSize() when the read was issued.
+  cache_->UseShortReadBackend(/*side_data_read_len=*/1);
+
+  EXPECT_TRUE(Match(body_request_));
+  ASSERT_TRUE(callback_response_->blob);
+  mojo::Remote<blink::mojom::Blob> blob(
+      std::move(callback_response_->blob->blob));
+  // Since it is a short read, it should be treated as an error and return
+  // empty.
+  EXPECT_EQ("", CopySideData(blob.get()));
+}
+
+TEST_P(CacheStorageCacheTestP, ReadSideDataZeroRead) {
+  base::Time response_time(base::Time::Now());
+  blink::mojom::FetchAPIResponsePtr response = CreateBlobBodyResponse();
+  response->response_time = response_time;
+  EXPECT_TRUE(Put(body_request_, std::move(response)));
+
+  const std::string side_data(2048, 'X');
+  scoped_refptr<net::IOBuffer> buffer =
+      base::MakeRefCounted<net::StringIOBuffer>(side_data);
+  EXPECT_TRUE(WriteSideData(body_request_->url, response_time, buffer,
+                            side_data.length()));
+
+  // Simulate the side data stream returning 0 bytes at read time despite
+  // GetDataSize() reporting a positive value when sampled.
+  cache_->UseShortReadBackend(/*side_data_read_len=*/0);
+
+  EXPECT_TRUE(Match(body_request_));
+  ASSERT_TRUE(callback_response_->blob);
+  mojo::Remote<blink::mojom::Blob> blob(
+      std::move(callback_response_->blob->blob));
+  // Since 0 bytes were read, an empty string should be returned.
+  EXPECT_EQ("", CopySideData(blob.get()));
 }
 
 TEST_F(CacheStorageCacheTest, CaselessServiceWorkerFetchRequestHeaders) {
@@ -2642,15 +2960,10 @@ TEST_P(CacheStorageCacheTestP, SelfRefsDuringWriteSideData) {
   delayable_backend->set_delay_open_entry(true);
 
   const std::string expected_side_data = "SideDataSample";
-  scoped_refptr<net::IOBuffer> buffer =
-      base::MakeRefCounted<net::StringIOBuffer>(expected_side_data);
 
-  std::unique_ptr<base::RunLoop> loop(new base::RunLoop());
   cache_->WriteSideData(
-      base::BindOnce(&CacheStorageCacheTest::ErrorTypeCallback,
-                     base::Unretained(this), base::Unretained(loop.get())),
-      BodyUrl(), response_time, /* trace_id = */ 0, buffer,
-      expected_side_data.length());
+      cache_->CreateHandle(), BodyUrl(), response_time, /*trace_id=*/0,
+      mojo_base::BigBuffer(base::as_byte_span(expected_side_data)));
 
   // Blocks on opening the cache entry.
   base::RunLoop().RunUntilIdle();
@@ -2661,10 +2974,7 @@ TEST_P(CacheStorageCacheTestP, SelfRefsDuringWriteSideData) {
 
   // Allow the operation to continue.
   EXPECT_TRUE(delayable_backend->OpenEntryContinue());
-  loop->Run();
-
-  // The operation should succeed.
-  EXPECT_EQ(CacheStorageError::kSuccess, callback_error_);
+  EXPECT_TRUE(base::test::RunUntil([&] { return cache_->IsUnreferenced(); }));
 }
 
 TEST_P(CacheStorageCacheTestP, SelfRefsDuringBatchOperation) {
@@ -2842,6 +3152,30 @@ TEST_P(CacheStorageCacheTestP, PutFailWriteHeaders) {
             /*error_count*/ mock_quota_manager_->write_error_tracker()
                 .begin()
                 ->second);
+}
+
+TEST_P(CacheStorageCacheTestP, TimingAllowPassed) {
+  EXPECT_TRUE(Keys());
+
+  // Put a response with timing_allow_passed = false.
+  blink::mojom::FetchAPIResponsePtr response = CreateNoBodyResponse();
+  response->timing_allow_passed = false;
+  EXPECT_TRUE(Put(no_body_request_, std::move(response)));
+
+  // Match the response and verify timing_allow_passed is preserved as false.
+  EXPECT_TRUE(Match(no_body_request_));
+  ASSERT_TRUE(callback_response_);
+  EXPECT_FALSE(callback_response_->timing_allow_passed);
+
+  // Put a response with timing_allow_passed = true.
+  blink::mojom::FetchAPIResponsePtr response2 = CreateBlobBodyResponse();
+  response2->timing_allow_passed = true;
+  EXPECT_TRUE(Put(body_request_, std::move(response2)));
+
+  // Match the response and verify timing_allow_passed is preserved as true.
+  EXPECT_TRUE(Match(body_request_));
+  ASSERT_TRUE(callback_response_);
+  EXPECT_TRUE(callback_response_->timing_allow_passed);
 }
 
 INSTANTIATE_TEST_SUITE_P(CacheStorageCacheTest,

@@ -2,6 +2,7 @@ import("//tools/grit/grit_rule.gni")
 
 static_library("extensions") {
   public_deps = [
+    ":extensions_init",
     ":resources",
     "api:apis",
     "schema",
@@ -19,11 +20,21 @@ static_library("extensions") {
   sources = [
     "vivaldi_associated_tabs.cc",
     "vivaldi_associated_tabs.h",
-    "vivaldi_extensions_init.cpp",
-    "vivaldi_extensions_init.h",
     "vivaldi_silent_extension_installer.h",
     "vivaldi_standard_management_policy_provider.cc",
     "vivaldi_standard_management_policy_provider.h",
+  ]
+}
+
+source_set("extensions_init") {
+  sources = [
+    "vivaldi_extensions_init.cpp",
+    "vivaldi_extensions_init.h",
+  ]
+  deps = [
+    "//base",
+    "//extensions/browser",
+    "//vivaldi/extensions/schema:generated_api_registration",
   ]
 }
 
@@ -33,9 +44,18 @@ static_library("extensions_client") {
     "schema",
 
     #"//chrome/common",
-    "//chrome/common/apps/platform_apps",
   ]
-  deps = [ ":resources" ]
+
+  # Vivaldi VAB-12623: platform_apps requires enable_extensions (off on
+  # desktop-android).
+  if (!is_android) {
+    public_deps += [ "//chrome/common/apps/platform_apps", ]
+  }
+  deps = [
+    ":resources",
+    "//chrome/common/extensions/api",
+    "//chrome/common/extensions/api:extensions_features",
+  ]
   sources = [
     "vivaldi_extensions_client.cpp",
     "vivaldi_extensions_client.h",
@@ -59,5 +79,13 @@ source_set("vivaldi_extension_component_wrapper") {
     "vivaldi_extension_handover.cc",
     "vivaldi_extension_handover.h",
   ]
-  deps = [ "//base" ]
+  deps = [
+    "//base",
+    "//net:cronet_buildflags",
+  ]
+  if (is_android) {
+    deps += [
+      "//url:url_jni_headers__action",
+    ]
+  }
 }

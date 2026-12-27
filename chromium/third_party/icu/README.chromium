@@ -208,9 +208,9 @@ D. Local Modifications
     bug: https://crbug.com/381620359
     (scripts/update_tz.sh offers to perform this patch automatically)
 
-  As of Feb 25, 2026, the latest version is 2025c
+  As of Oct 6, 2026, the latest version is 2026e
   and the above files are available at the ICU github repos.
-  Compare: https://lists.iana.org/hyperkitty/list/tz-announce@iana.org/thread/TAGXKYLMAQRZRFTERQ33CEKOW7KRJVAK/
+  Compare: https://lists.iana.org/hyperkitty/list/tz-announce@iana.org/thread/L4IGHJRBUQR53F7RTEHM5IS7ZMBR3YXP/
 
 4. Build-related changes
 

@@ -10,13 +10,12 @@ import * as Platform from '../../core/platform/platform.js';
 import * as Root from '../../core/root/root.js';
 import * as SDK from '../../core/sdk/sdk.js';
 import * as Bindings from '../../models/bindings/bindings.js';
+import * as EmulationModel from '../../models/emulation/emulation.js';
 import * as PublicExtensions from '../../models/extensions/extensions.js';
 import type * as Trace from '../../models/trace/trace.js';
-import * as PanelCommon from '../../panels/common/common.js';
-import * as Emulation from '../../panels/emulation/emulation.js';
 import * as Tracing from '../../services/tracing/tracing.js';
 import * as Buttons from '../../ui/components/buttons/buttons.js';
-import type * as Dialogs from '../../ui/components/dialogs/dialogs.js';
+import * as Dialogs from '../../ui/components/dialogs/dialogs.js';
 import type * as Menus from '../../ui/components/menus/menus.js';
 import * as UI from '../../ui/legacy/legacy.js';
 import {Directives, html, type LitTemplate, render} from '../../ui/lit/lit.js';
@@ -132,7 +131,7 @@ const UIStrings = {
   /**
    * @description Text to explain the usage of the Recorder panel.
    */
-  recordingDescription: 'Use recordings to create automated end-to-end tests or performance traces.',
+  recordingDescription: 'Use recordings to create automated end-to-end tests or performance traces',
   /**
    * @description Link text to forward to a documentation page on the Recorder panel.
    */
@@ -189,14 +188,6 @@ export const enum Pages {
   CREATE_RECORDING_PAGE = 'CreateRecordingPage',
   RECORDING_PAGE = 'RecordingPage',
 }
-
-const CONVERTER_ID_TO_METRIC: Record<string, Host.UserMetrics.RecordingExported|undefined> = {
-  [Models.ConverterIds.ConverterIds.JSON]: Host.UserMetrics.RecordingExported.TO_JSON,
-  [Models.ConverterIds.ConverterIds.REPLAY]: Host.UserMetrics.RecordingExported.TO_PUPPETEER_REPLAY,
-  [Models.ConverterIds.ConverterIds.PUPPETEER]: Host.UserMetrics.RecordingExported.TO_PUPPETEER,
-  [Models.ConverterIds.ConverterIds.PUPPETEER_FIREFOX]: Host.UserMetrics.RecordingExported.TO_PUPPETEER,
-  [Models.ConverterIds.ConverterIds.LIGHTHOUSE]: Host.UserMetrics.RecordingExported.TO_LIGHTHOUSE,
-};
 
 /** Provide some defaults to prevent OOM issues like crbug.com/491027421 */
 function verifyFlowSize(flow: Models.Schema.UserFlow): void {
@@ -1248,15 +1239,15 @@ export class RecorderPanel extends UI.Widget.VBox<DocumentFragment> {
 
   async #disableDeviceModeIfEnabled(): Promise<void> {
     try {
-      const deviceModeWrapper = Emulation.DeviceModeWrapper.DeviceModeWrapper.instance();
-      if (deviceModeWrapper.isDeviceModeOn()) {
-        deviceModeWrapper.toggleDeviceMode();
+      const model = EmulationModel.DeviceModeModel.DeviceModeModel.instance();
+      if (model.isDeviceModeOn()) {
+        model.toggleDeviceMode();
         const emulationModel = this.#getMainTarget().model(SDK.EmulationModel.EmulationModel);
         await emulationModel?.emulateDevice(null);
       }
     } catch {
       // in the hosted mode, when the DeviceMode toolbar is not supported,
-      // Emulation.DeviceModeWrapper.DeviceModeWrapper.instance throws an exception.
+      // Emulation.DeviceModeView.DeviceModeView.instance throws an exception.
     }
   }
 
@@ -1615,14 +1606,14 @@ export class RecorderPanel extends UI.Widget.VBox<DocumentFragment> {
     }
     const id = event.itemValue;
     const byId = (converter: Converters.Converter.Converter): boolean => converter.getId() === id;
+    const isBuiltIn = this.#builtInConverters.some(byId);
     const converter = this.#builtInConverters.find(byId) || this.extensionConverters.find(byId);
     if (!converter) {
       throw new Error('No recording selected');
     }
     const [content] = await converter.stringify(this.currentRecording.flow);
     await this.#exportContent(converter.getFilename(this.currentRecording.flow), content);
-    const builtInMetric = CONVERTER_ID_TO_METRIC[converter.getId()];
-    if (builtInMetric) {
+    if (isBuiltIn) {
       UI.ARIAUtils.LiveAnnouncer.alert(i18nString(UIStrings.recordingExported));
     } else if (converter.getId().startsWith(Converters.ExtensionConverter.EXTENSION_PREFIX)) {
       UI.ARIAUtils.LiveAnnouncer.alert(i18nString(UIStrings.recordingExported));
@@ -1676,7 +1667,7 @@ export class RecorderPanel extends UI.Widget.VBox<DocumentFragment> {
       return true;
     }
 
-    const result = await PanelCommon.TypeToAllowDialog.show({
+    const result = await Dialogs.TypeToAllowDialog.TypeToAllowDialog.show({
       jslogContext: {
         input: 'confirm-import-recording-input',
         dialog: 'confirm-import-recording-dialog',

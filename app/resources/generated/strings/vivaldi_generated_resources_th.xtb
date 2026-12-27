@@ -5,18 +5,16 @@
 <translation id="1165039591588034296">ข้อผิดพลาด</translation>
 <translation id="1244303850296295656">ข้อผิดพลาดของส่วนขยาย</translation>
 <translation id="1588438908519853928">ปกติ</translation>
+<translation id="1723824996674794290">&amp;หน้าต่างใหม่</translation>
 <translation id="1729533290416704613">อีกทั้งยังควบคุมหน้าที่จะแสดงเมื่อคุณทำการค้นหาจากแถบอเนกประสงค์ด้วย</translation>
 <translation id="2087822576218954668">พิมพ์: <ph name="PRINT_NAME" /></translation>
 <translation id="2177950615300672361">แท็บไม่ระบุตัวตน: <ph name="TAB_NAME" /></translation>
 <translation id="2282146716419988068">การประมวลผลของ GPU</translation>
 <translation id="2301382460326681002">ไดเรกทอรีหลักของส่วนขยายไม่ถูกต้อง</translation>
-<translation id="2327492829706409234">เปิดใช้งานแอปพลิเคชัน</translation>
 <translation id="2348176352564285430">แอป: <ph name="ARC_PROCESS_NAME" /></translation>
 <translation id="2378982052244864789">เลือกไดเรกทอรีของส่วนขยาย</translation>
 <translation id="2439110203301358333">โปรแกรมอื่นในคอมพิวเตอร์ของคุณเพิ่มส่วนขยายที่อาจเปลี่ยนวิธีการทำงานของ Vivaldi</translation>
 <translation id="2445081178310039857">จำเป็นต้องระบุไดเรกทอรีหลักของส่วนขยาย</translation>
-<translation id="2678063897982469759">เปิดการใช้งานอีกครั้ง</translation>
-<translation id="2850541429955027218">เพิ่มธีม</translation>
 <translation id="2932883381142163287">รายงานการละเมิด</translation>
 <translation id="2941112035454246133">ต่ำ</translation>
 <translation id="3080207940057008665">โปรแกรมอื่นในคอมพิวเตอร์ของคุณเพิ่มธีมที่อาจเปลี่ยนวิธีการทำงานของ Vivaldi</translation>
@@ -25,26 +23,21 @@
 <translation id="3241680850019875542">เลือกไดเรกทอรีหลักของส่วนขยายที่จะแพค หากคุณต้องการอัปเดตส่วนขยาย ให้เลือกไฟล์กุญแจส่วนตัวที่จะใช้ซ้ำด้วย</translation>
 <translation id="3378572629723696641">ส่วนขยายนี้อาจเสียหาย</translation>
 <translation id="3678156199662914018">ส่วนขยาย: <ph name="EXTENSION_NAME" /></translation>
-<translation id="3905761538810670789">ซ่อมแอป</translation>
-<translation id="3908501907586732282">เปิดใช้งานส่วนขยาย</translation>
-<translation id="3927932062596804919">ปฏิเสธ</translation>
 <translation id="3979395879372752341">เพิ่มส่วนขยายใหม่แล้ว (<ph name="EXTENSION_NAME" />)</translation>
 <translation id="4021279097213088397">–</translation>
 <translation id="4087089424473531098">สร้างส่วนขยายแล้ว:
 
 <ph name="EXTENSION_FILE" /></translation>
 <translation id="4100839878934973028">โปรแกรมอื่นในคอมพิวเตอร์ของคุณเพิ่มแอปพลิเคชันที่อาจเปลี่ยนวิธีการทำงานของ Vivaldi</translation>
+<translation id="4200983522494130825">แ&amp;ท็บใหม่</translation>
 <translation id="4309420042698375243"><ph name="NUM_KILOBYTES" />K (แสดงอยู่ <ph name="NUM_KILOBYTES_LIVE" />K)</translation>
 <translation id="4384652540891215547">เปิดใช้งานส่วนขยาย</translation>
 <translation id="4595560905247879544">แอปและส่วนขยายสามารถแก้ไขได้โดยผู้จัดการ (<ph name="CUSTODIAN_NAME" />) เท่านั้น</translation>
 <translation id="4613271546271159013">ส่วนขยายได้เปลี่ยนแปลงหน้าที่แสดงขึ้นเมื่อคุณเปิดแท็บใหม่</translation>
 <translation id="488785315393301722">แสดงรายละเอียด</translation>
-<translation id="5027562294707732951">เพิ่มส่วนขยาย</translation>
-<translation id="5039804452771397117">อนุญาต</translation>
 <translation id="5233231016133573565">รหัสดำเนินการ</translation>
 <translation id="52912272896845572">ไฟล์กุญแจส่วนตัวไม่ถูกต้อง</translation>
 <translation id="5362741141255528695">เลือกไฟล์กุญแจส่วนตัว</translation>
-<translation id="5485102783864353244">เพิ่มแอป</translation>
 <translation id="5542132724887566711">โปรไฟล์</translation>
 <translation id="5556459405103347317">โหลดใหม่</translation>
 <translation id="5575473780076478375">ส่วนขยายแบบไม่ระบุตัวตน: <ph name="EXTENSION_NAME" /></translation>
@@ -83,6 +76,5 @@
 <translation id="8916476537757519021">เฟรมย่อยแบบไม่ระบุตัวตน: <ph name="SUBFRAME_SITE" /></translation>
 <translation id="8962083179518285172">ซ่อนรายละเอียด</translation>
 <translation id="9215293857209265904">เพิ่ม "<ph name="EXTENSION_NAME" />" แล้ว</translation>
-<translation id="93766956588638423">ซ่อมส่วนขยาย</translation>
 <translation id="998747458861718449">&amp;ตรวจสอบ</translation>
 </translationbundle>

@@ -39,16 +39,13 @@ void HighlightBorder::PaintBorderToCanvas(
   const float dsf = canvas->UndoDeviceScaleFactor();
   const gfx::RectF pixel_bounds = gfx::ConvertRectToPixels(bounds, dsf);
 
-  const SkVector radii[4] = {
-      {corner_radii.upper_left() * dsf,  corner_radii.upper_left() * dsf},
-      {corner_radii.upper_right() * dsf, corner_radii.upper_right() * dsf},
-      {corner_radii.lower_right() * dsf, corner_radii.lower_right() * dsf},
-      {corner_radii.lower_left() * dsf,  corner_radii.lower_left() * dsf}};
+  const gfx::RoundedCornersF scaled_radii =
+      gfx::ScaleRoundedCorners(corner_radii, dsf);
 
   gfx::RectF outer_border_bounds(pixel_bounds);
   outer_border_bounds.Inset(half_thickness);
   const SkPath outer_path = SkPath::RRect(
-      SkRRect::MakeRectRadii(gfx::RectFToSkRect(outer_border_bounds), radii));
+      gfx::RoundedRectFToSkRRect(outer_border_bounds, scaled_radii));
   canvas->DrawPath(outer_path, flags);
 
   gfx::RectF inner_border_bounds(pixel_bounds);
@@ -56,7 +53,7 @@ void HighlightBorder::PaintBorderToCanvas(
   inner_border_bounds.Inset(half_thickness);
   flags.setColor(highlight_color);
   const SkPath inner_path = SkPath::RRect(
-      SkRRect::MakeRectRadii(gfx::RectFToSkRect(inner_border_bounds), radii));
+      gfx::RoundedRectFToSkRRect(inner_border_bounds, scaled_radii));
   canvas->DrawPath(inner_path, flags);
 }
 
@@ -80,15 +77,6 @@ SkColor HighlightBorder::GetHighlightColor(const views::View& view,
     case HighlightBorder::Type::kHighlightBorderOnShadow:
       highlight_color_id = ui::kColorCrosSystemHighlight;
       break;
-    case HighlightBorder::Type::kHighlightBorder1:
-      highlight_color_id = ui::kColorHighlightBorderHighlight1;
-      break;
-    case HighlightBorder::Type::kHighlightBorder2:
-      highlight_color_id = ui::kColorHighlightBorderHighlight2;
-      break;
-    case HighlightBorder::Type::kHighlightBorder3:
-      highlight_color_id = ui::kColorHighlightBorderHighlight3;
-      break;
   }
 
   // `view` should be embedded in a Widget to use color provider.
@@ -106,15 +94,6 @@ SkColor HighlightBorder::GetBorderColor(const views::View& view,
       break;
     case HighlightBorder::Type::kHighlightBorderOnShadow:
       border_color_id = ui::kColorCrosSystemHighlightBorder1;
-      break;
-    case HighlightBorder::Type::kHighlightBorder1:
-      border_color_id = ui::kColorHighlightBorderBorder1;
-      break;
-    case HighlightBorder::Type::kHighlightBorder2:
-      border_color_id = ui::kColorHighlightBorderBorder2;
-      break;
-    case HighlightBorder::Type::kHighlightBorder3:
-      border_color_id = ui::kColorHighlightBorderBorder3;
       break;
   }
 

@@ -21,8 +21,10 @@
 #include "base/synchronization/lock.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
+#include "base/test/metrics/histogram_tester.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/time/time.h"
+#include "base/timer/mock_timer.h"
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "cc/animation/animation_host.h"
@@ -69,6 +71,7 @@
 #include "cc/trees/paint_holding_reason.h"
 #include "cc/trees/property_tree_layer_tree_delegate.h"
 #include "cc/trees/proxy.h"
+#include "cc/trees/proxy_impl.h"
 #include "cc/trees/proxy_main.h"
 #include "cc/trees/scroll_node.h"
 #include "cc/trees/single_thread_proxy.h"
@@ -2115,18 +2118,29 @@ SINGLE_THREAD_TEST_F(LayerTreeHostTestAnimationTransformMutatedUsingLayerLists);
 class LayerTreeHostTestAnimationFilterMutatedNotUsingLayerLists
     : public LayerTreeHostTest {
  protected:
+  void SetupTree() override {
+    root_ = Layer::Create();
+    child_ = Layer::Create();
+    root_->AddChild(child_);
+    layer_tree_host()->SetRootLayer(root_);
+    LayerTreeHostTest::SetupTree();
+  }
+
   void BeginTest() override {
-    Layer* root = layer_tree_host()->root_layer();
     FilterOperations filters;
-    EXPECT_EQ(FilterOperations(), root->filters());
+    EXPECT_EQ(FilterOperations(), child_->filters());
     filters.Append(FilterOperation::CreateOpacityFilter(0.5f));
     layer_tree_host()->SetElementFilterMutated(
-        root->element_id(), ElementListType::ACTIVE, filters);
+        child_->element_id(), ElementListType::ACTIVE, filters);
     // When not using layer lists, filters are just stored directly on the
     // layer.
-    EXPECT_EQ(filters, root->filters());
+    EXPECT_EQ(filters, child_->filters());
     EndTest();
   }
+
+ private:
+  scoped_refptr<Layer> root_;
+  scoped_refptr<Layer> child_;
 };
 
 SINGLE_THREAD_TEST_F(LayerTreeHostTestAnimationFilterMutatedNotUsingLayerLists);
@@ -2139,27 +2153,42 @@ class LayerTreeHostTestAnimationFilterMutatedUsingLayerLists
   }
 
  protected:
+  void SetupTree() override {
+    root_ = Layer::Create();
+    child_ = Layer::Create();
+    root_->AddChild(child_);
+    layer_tree_host()->SetRootLayer(root_);
+    LayerTreeHostTest::SetupTree();
+    CopyProperties(root_.get(), child_.get());
+    auto& effect_node = CreateEffectNode(child_.get());
+    effect_node.render_surface_reason = RenderSurfaceReason::kTest;
+  }
+
   void BeginTest() override {
-    Layer* root = layer_tree_host()->root_layer();
-    EXPECT_EQ(FilterOperations(), layer_tree_host()
-                                      ->property_trees()
-                                      ->effect_tree()
-                                      .FindNodeFromElementId(root->element_id())
-                                      ->filters);
+    EXPECT_EQ(FilterOperations(),
+              layer_tree_host()
+                  ->property_trees()
+                  ->effect_tree()
+                  .FindNodeFromElementId(child_->element_id())
+                  ->filters);
 
     FilterOperations filters;
     filters.Append(FilterOperation::CreateOpacityFilter(0.5f));
     layer_tree_host()->SetElementFilterMutated(
-        root->element_id(), ElementListType::ACTIVE, filters);
+        child_->element_id(), ElementListType::ACTIVE, filters);
 
     // The filter should have been set directly on the effect node instead.
     EXPECT_EQ(filters, layer_tree_host()
                            ->property_trees()
                            ->effect_tree()
-                           .FindNodeFromElementId(root->element_id())
+                           .FindNodeFromElementId(child_->element_id())
                            ->filters);
     EndTest();
   }
+
+ private:
+  scoped_refptr<Layer> root_;
+  scoped_refptr<Layer> child_;
 };
 
 SINGLE_THREAD_TEST_F(LayerTreeHostTestAnimationFilterMutatedUsingLayerLists);
@@ -3726,7 +3755,8 @@ class LayerTreeHostTestDeviceScaleFactorScalesViewportAndLayers
 
     // Both layers should be drawing into the root render surface.
     ASSERT_EQ(1u, render_surface_list.size());
-    ASSERT_EQ(GetRenderSurface(root), render_surface_list[0]);
+    ASSERT_EQ(GetRenderSurface(root),
+              impl->active_tree()->GetRenderSurface(render_surface_list[0]));
     ASSERT_EQ(2, GetRenderSurface(root)->num_contributors());
 
     // The root render surface is the size of the viewport.
@@ -7250,6 +7280,77 @@ class LayerTreeHostTestBypassSchedulerPauseSoon : public LayerTreeHostTest {
 
 MULTI_THREAD_TEST_F(LayerTreeHostTestBypassSchedulerPauseSoon);
 
+class LayerTreeHostTestPauseRenderingUntilVisibilityChangeTimeout
+    : public LayerTreeHostTest {
+ public:
+  void BeginTest() override { PostSetNeedsCommitToMainThread(); }
+
+  void DidActivateTreeOnThread(LayerTreeHostImpl* host_impl) override {
+    if (!timer_initialized_) {
+      timer_initialized_ = true;
+      auto timer = std::make_unique<base::MockOneShotTimer>();
+      auto* proxy_impl =
+          static_cast<ProxyImpl*>(host_impl->delegate_for_testing());
+      proxy_impl->SetPauseRenderingUntilVisibilityChangeTimerForTesting(
+          std::move(timer));
+    }
+  }
+
+  void DidCommitAndDrawFrame() override {
+    if (layer_tree_host()->SourceFrameNumber() == 1) {
+      rendering_paused_ = layer_tree_host()->PauseRendering();
+      rendering_paused_->SetDelayUntilVisibilityChange();
+      rendering_paused_.reset();
+
+      auto* proxy_main = static_cast<ProxyMain*>(layer_tree_host()->proxy());
+      ImplThreadTaskRunner()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              &LayerTreeHostTestPauseRenderingUntilVisibilityChangeTimeout::
+                  FireTimerOnImplThread,
+              base::Unretained(this), proxy_main->proxy_impl_for_testing()));
+    } else if (timer_fired_) {
+      EndTest();
+    }
+  }
+
+  void FireTimerOnImplThread(ProxyImpl* proxy_impl) {
+    auto* mock_timer = static_cast<base::MockOneShotTimer*>(
+        proxy_impl->PauseRenderingUntilVisibilityChangeTimerForTesting());
+    EXPECT_TRUE(mock_timer->IsRunning());
+    EXPECT_EQ(mock_timer->GetCurrentDelay(), base::Milliseconds(300));
+    mock_timer->Fire();
+    EXPECT_FALSE(mock_timer->IsRunning());
+    timer_fired_ = true;
+
+    MainThreadTaskRunner()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &LayerTreeHostTestPauseRenderingUntilVisibilityChangeTimeout::
+                UnpauseAndCommitOnMainThread,
+            base::Unretained(this)));
+  }
+
+  void UnpauseAndCommitOnMainThread() {
+    layer_tree_host()->SetNeedsCommitWithForcedRedraw();
+  }
+
+  void AfterTest() override {
+    histogram_tester_.ExpectUniqueSample(
+        "Compositing.Renderer.PauseRenderingUntilVisibilityChangeTimeout", true,
+        1);
+  }
+
+ private:
+  std::unique_ptr<ScopedPauseRendering> rendering_paused_;
+  bool timer_initialized_ = false;
+  bool timer_fired_ = false;
+  base::HistogramTester histogram_tester_;
+};
+
+MULTI_THREAD_TEST_F(
+    LayerTreeHostTestPauseRenderingUntilVisibilityChangeTimeout);
+
 class LayerTreeHostTestActivateOnInvisible : public LayerTreeHostTest {
  public:
   LayerTreeHostTestActivateOnInvisible()
@@ -9695,6 +9796,8 @@ class LayerTreeHostTestEventsMetrics : public LayerTreeHostTest {
   void SimulateEventOnMain() {
     base::SimpleTestTickClock tick_clock;
     tick_clock.Advance(base::Microseconds(10));
+    base::TimeTicks scroll_begin_generated_timestamp = tick_clock.NowTicks();
+    tick_clock.Advance(base::Microseconds(10));
     base::TimeTicks scroll_begin_arrival_timestamp = tick_clock.NowTicks();
     tick_clock.Advance(base::Microseconds(10));
     base::TimeTicks event_time = tick_clock.NowTicks();
@@ -9710,6 +9813,8 @@ class LayerTreeHostTestEventsMetrics : public LayerTreeHostTest {
             /*arrived_in_browser_main_timestamp=*/
             arrived_in_browser_main_timestamp,
             /*tick_clock=*/&tick_clock, /*trace_id=*/std::nullopt,
+            /*scroll_begin_generated_timestamp=*/
+            scroll_begin_generated_timestamp,
             /*scroll_begin_arrival_timestamp=*/scroll_begin_arrival_timestamp);
     DCHECK_NE(metrics, nullptr);
     {

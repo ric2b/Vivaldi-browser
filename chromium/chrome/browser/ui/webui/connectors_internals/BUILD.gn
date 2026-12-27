@@ -21,7 +21,7 @@ source_set("connectors_internals") {
     "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser/enterprise",
-    "//chrome/browser/enterprise/connectors/device_trust/common",
+    "//chrome/browser/enterprise/connectors/device_trust:features",
     "//chrome/browser/policy",
     "//chrome/browser/profiles:profile",
     "//components/device_signals/core/browser",
@@ -30,6 +30,9 @@ source_set("connectors_internals") {
     "//components/enterprise/connectors:mojom",
     "//components/enterprise/connectors/core",
     "//components/enterprise/connectors/resources",
+    "//components/enterprise/device_trust/core:device_trust_connector_service",
+    "//components/enterprise/device_trust/core:device_trust_service",
+    "//components/enterprise/device_trust/core:metrics",
     "//components/policy/proto",
     "//crypto",
     "//mojo/public/cpp/bindings",
@@ -37,10 +40,38 @@ source_set("connectors_internals") {
     "//services/network/public/mojom",
     "//ui/webui",
   ]
+  if (enterprise_proxy) {
+    deps += [ "//components/enterprise/net" ]
+  }
   if (enterprise_client_certificates) {
     deps += [ "//components/enterprise/client_certificates/core" ]
   }
   if (is_mac) {
     deps += [ "//chrome/browser/enterprise/connectors/device_trust/key_management/core/mac" ]
+  }
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "connectors_internals_page_handler_unittest.cc" ]
+  deps = [
+    ":connectors_internals",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/enterprise/connectors/device_trust:features",
+    "//chrome/test:test_support",
+    "//components/enterprise/buildflags",
+    "//components/enterprise/connectors:mojom",
+    "//content/test:test_support",
+    "//mojo/public/cpp/bindings",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+  if (enterprise_proxy) {
+    deps += [
+      "//chrome/browser/enterprise/net",
+      "//components/enterprise/net",
+      "//components/enterprise/net/core:test_support",
+    ]
   }
 }

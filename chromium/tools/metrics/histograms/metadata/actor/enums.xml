@@ -70,6 +70,7 @@ chromium-metrics-reviews@google.com.
   <int value="49" label="UnrecoverableError"/>
   <int value="50" label="UserNavigatedAway"/>
   <int value="51" label="ActionBlockedByEnterpriseContentScan"/>
+  <int value="52" label="ActionTargetCrossProfile"/>
   <int value="100" label="NavigateInvalidUrl"/>
   <int value="101" label="NavigateFailedToStart"/>
   <int value="102" label="NavigateCommittedErrorPage"/>
@@ -163,9 +164,29 @@ chromium-metrics-reviews@google.com.
   <int value="1414" label="OtpTargetFrameNotFound"/>
   <int value="1415" label="OtpNoLastTabObservation"/>
   <int value="1416" label="OtpFieldNotFound"/>
+  <int value="1500" label="TranslateServiceUnavailable"/>
+  <int value="1501" label="TranslateUnsupportedLanguage"/>
+  <int value="1600" label="BookmarkModelNotLoaded"/>
+  <int value="1700" label="FindAndHighlightTextNotFound"/>
+  <int value="1800" label="FileUploadUnauthorizedFile"/>
+  <int value="1801" label="FileUploadEmptyFileList"/>
+  <int value="1900" label="SearchServiceUnavailable"/>
+  <int value="1901" label="DefaultSearchProviderNotSet"/>
+  <int value="2000" label="PageSearchNoMatch"/>
+  <int value="2001" label="PageSearchAmbiguousMatch"/>
+  <int value="2002" label="PageSearchAlreadyOnMatchingTab"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/actor/public/mojom/actor_types.mojom:ActionResultCode) -->
+
+<!-- LINT.IfChange(ActorBackgroundActuationTrigger) -->
+
+<enum name="ActorBackgroundActuationTrigger">
+  <int value="0" label="TaskInitByChrome"/>
+  <int value="1" label="TaskInitByFcm"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorBackgroundActuationTrigger) -->
 
 <!-- LINT.IfChange(ActorEngineState) -->
 
@@ -180,6 +201,27 @@ chromium-metrics-reviews@google.com.
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/actor/execution_engine.h:State) -->
+
+<!-- LINT.IfChange(ActorFetchConversationIdStatus) -->
+
+<enum name="ActorFetchConversationIdStatus">
+  <int value="0" label="Success"/>
+  <int value="1" label="NotFound"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorFetchConversationIdStatus) -->
+
+<!-- LINT.IfChange(ActorFetchTabIdStatus) -->
+
+<enum name="ActorFetchTabIdStatus">
+  <int value="0" label="Success"/>
+  <int value="1" label="TabNotFound"/>
+  <int value="2" label="TabClosed"/>
+  <int value="3" label="InvalidId"/>
+  <int value="4" label="Timeout"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorFetchTabIdStatus) -->
 
 <!-- LINT.IfChange(ActorForegroundServiceLifecycle) -->
 
@@ -241,6 +283,16 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//components/password_manager/core/browser/actor_login/internal/actor_login_metrics.h:ActorLoginSelectedAccountType) -->
 
+<!-- LINT.IfChange(ActorNotificationPermissionState) -->
+
+<enum name="ActorNotificationPermissionState">
+  <int value="0" label="Enabled"/>
+  <int value="1" label="ChannelDisabled"/>
+  <int value="2" label="OsDisabled"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorNotificationPermissionState) -->
+
 <!-- LINT.IfChange(ActorObservationOutcome) -->
 
 <enum name="ActorObservationOutcome">
@@ -250,7 +302,7 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="FailedAfterRetry"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.cc:ActorObservationOutcome) -->
+<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.h:ActorObservationOutcome) -->
 
 <!-- LINT.IfChange(ActorPipExitReason) -->
 
@@ -260,7 +312,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Completed"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.cc:ActorPipExitReason) -->
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorPipExitReason) -->
 
 <!-- LINT.IfChange(ActorPipStatus) -->
 
@@ -269,7 +321,7 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Exited"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.cc:ActorPipStatus) -->
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorPipStatus) -->
 
 <!-- LINT.IfChange(ActorPipUserInteraction) -->
 
@@ -279,7 +331,7 @@ chromium-metrics-reviews@google.com.
   <int value="2" label="Expand"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.cc:ActorPipUserInteraction) -->
+<!-- LINT.ThenChange(//chrome/browser/actor/android/java/src/org/chromium/chrome/browser/actor/ActorMetrics.java:ActorPipUserInteraction) -->
 
 <!-- LINT.IfChange(ActorServerConfirmationResult) -->
 
@@ -307,7 +359,7 @@ chromium-metrics-reviews@google.com.
   <int value="10" label="Both APC and Screenshot not OK"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.cc:ActorTabObservationResult) -->
+<!-- LINT.ThenChange(//chrome/browser/actor/actor_metrics.h:ActorTabObservationResult) -->
 
 <!-- LINT.IfChange(ActorTaskCreateFailedReason) -->
 
@@ -328,7 +380,7 @@ chromium-metrics-reviews@google.com.
   </int>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/glic/actor/glic_actor_policy_checker.h:CannotActReason) -->
+<!-- LINT.ThenChange(//chrome/browser/glic/glic_enums.h:CannotActReason) -->
 
 <!-- LINT.IfChange(ActorTaskState) -->
 
@@ -384,6 +436,12 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="kNeedsAsyncCheck"/>
   <int value="4" label="kAllowByContainerConfig"/>
   <int value="5" label="kBlockByContainerConfig"/>
+  <int value="6" label="kBlockByDangerousMimeType"/>
+  <int value="7" label="kLookalikeUrl"/>
+  <int value="8" label="kSafeBrowsing"/>
+  <int value="9" label="kSafetyChecksDisabled"/>
+  <int value="10" label="kTabErrorDocument"/>
+  <int value="11" label="kTabSafeBrowsingObserver"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/actor/execution_engine.h:GatingDecision) -->
@@ -423,7 +481,7 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="kMojoDisconnected"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/common/actor/page_stability_metrics_common.h:PageStabilityOutcome) -->
+<!-- LINT.ThenChange(//components/actor/core/page_stability_metrics_common.h:PageStabilityOutcome) -->
 
 <!-- LINT.IfChange(RendererResolvedTargetResult) -->
 
@@ -448,7 +506,7 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="kInvalidFromUrlPattern"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/actor/safety_list_manager.h:SafetyListParseResult) -->
+<!-- LINT.ThenChange(//components/actor/core/safety_list_manager.h:ParseResult) -->
 
 <!-- LINT.IfChange(SplitModeTimeOfUseFrameStatus) -->
 

@@ -83,7 +83,7 @@ GenerateMockRelatedSearchExtractorResults(
 }  // namespace
 
 const TemplateURLService::Initializer kTemplateURLData[] = {
-    {"default-engine.com", "http://default-engine.com/search?q={searchTerms}",
+    {"default-engine.com", "https://default-engine.com/search?q={searchTerms}",
      "Default"},
     {"non-default-engine.com", "http://non-default-engine.com?q={searchTerms}",
      "Not Default"},
@@ -113,14 +113,15 @@ class FakePageContentAnnotationsService : public PageContentAnnotationsService {
                                       nullptr) {}
   ~FakePageContentAnnotationsService() override = default;
 
-  void Annotate(const HistoryVisit& visit) override {
-    last_annotation_request_.emplace(visit);
+  void Annotate(HistoryVisit visit) override {
+    last_annotation_request_.emplace(std::move(visit));
   }
 
   void AddRelatedSearchesForVisit(
-      const HistoryVisit& visit,
+      base::Time navigation_timestamp,
+      const GURL& navigation_url,
       const std::vector<std::string>& related_searches) override {
-    last_related_searches_extraction_request_ = visit;
+    last_related_searches_extraction_request_ = navigation_url;
     last_related_searches_extraction_results_.emplace(related_searches);
   }
 
@@ -130,7 +131,7 @@ class FakePageContentAnnotationsService : public PageContentAnnotationsService {
 
   void ClearLastAnnotationRequest() { last_annotation_request_ = std::nullopt; }
 
-  std::optional<HistoryVisit> last_related_searches_extraction_request() const {
+  std::optional<GURL> last_related_searches_extraction_request() const {
     return last_related_searches_extraction_request_;
   }
 
@@ -141,7 +142,7 @@ class FakePageContentAnnotationsService : public PageContentAnnotationsService {
 
  private:
   std::optional<HistoryVisit> last_annotation_request_;
-  std::optional<HistoryVisit> last_related_searches_extraction_request_;
+  std::optional<GURL> last_related_searches_extraction_request_;
   std::optional<std::vector<std::string>>
       last_related_searches_extraction_results_;
 };
@@ -182,13 +183,7 @@ std::unique_ptr<KeyedService> BuildTestHistoryService(
 class PageContentAnnotationsWebContentsObserverTest
     : public ChromeRenderViewHostTestHarness {
  public:
-  PageContentAnnotationsWebContentsObserverTest() {
-    scoped_feature_list_.InitAndEnableFeatureWithParameters(
-        features::kPageContentAnnotations,
-        {{"extract_related_searches", "false"},
-         {"fetch_remote_page_entities", "false"},
-         {"persist_search_metadata_for_non_google_searches", "true"}});
-  }
+  PageContentAnnotationsWebContentsObserverTest() = default;
 
   void SetUp() override {
     content::RenderViewHostTestHarness::SetUp();
@@ -197,7 +192,7 @@ class PageContentAnnotationsWebContentsObserverTest
 
     // Overwrite Google base URL.
     base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
-        ::switches::kGoogleBaseURL, "http://default-engine.com/");
+        ::switches::kGoogleBaseURL, "https://default-engine.com/");
 
     HistoryServiceFactory::GetInstance()->SetTestingFactory(
         profile(), base::BindRepeating(&BuildTestHistoryService));
@@ -207,8 +202,8 @@ class PageContentAnnotationsWebContentsObserverTest
         profile(),
         base::BindRepeating(&BuildTestPageContentAnnotationsService, &optimization_guide_model_provider_));
 
-    ASSERT_TRUE(history_service()->Init(
-        history::TestHistoryDatabaseParamsForPath(temp_dir_.GetPath())));
+    history_service()->Init(
+        history::TestHistoryDatabaseParamsForPath(temp_dir_.GetPath()));
 
     PageContentAnnotationsWebContentsObserver::CreateForWebContents(
         web_contents(),
@@ -225,9 +220,9 @@ class PageContentAnnotationsWebContentsObserverTest
 
   void OnRelatedSearchesExtracted(const GURL& url,
                                   const std::vector<std::string>& results) {
-    HistoryVisit visit(base::Time::Now(), url);
     helper()->OnRelatedSearchesExtracted(
-        visit, continuous_search::SearchResultExtractorClientStatus::kSuccess,
+        base::Time::Now(), url,
+        continuous_search::SearchResultExtractorClientStatus::kSuccess,
         GenerateMockRelatedSearchExtractorResults(url, results));
   }
 
@@ -253,7 +248,6 @@ class PageContentAnnotationsWebContentsObserverTest
   base::HistogramTester* histogram_tester() { return &histogram_tester_; }
 
  private:
-  base::test::ScopedFeatureList scoped_feature_list_;
   base::ScopedTempDir temp_dir_;
   base::HistogramTester histogram_tester_;
   optimization_guide::TestOptimizationGuideModelProvider
@@ -263,88 +257,50 @@ class PageContentAnnotationsWebContentsObserverTest
 TEST_F(PageContentAnnotationsWebContentsObserverTest,
        RequestsRelatedSearchesForMainFrameSRPUrl) {
   // Navigate to non-Google SRP and commit.
-  content::NavigationSimulator::NavigateAndCommitFromBrowser(
-      web_contents(), GURL("http://www.foo.com/search?q=a"));
+  {
+    content::NavigationSimulator::NavigateAndCommitFromBrowser(
+        web_contents(), GURL("http://www.foo.com/search?q=a"));
 
-  histogram_tester()->ExpectTotalCount(
-      "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
-      "RelatedSearchesExtractRequest",
-      0);
-  auto last_request = service()->last_related_searches_extraction_request();
-  EXPECT_FALSE(last_request.has_value());
-
-  // Navigate to Google SRP and commit.
-  // No request should be sent since extracting related searches is disabled.
-  content::NavigationSimulator::NavigateAndCommitFromBrowser(
-      web_contents(), GURL("http://default-engine.com/search?q=a"));
-  histogram_tester()->ExpectTotalCount(
-      "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
-      "RelatedSearchesExtractRequest",
-      0);
-  last_request = service()->last_related_searches_extraction_request();
-  EXPECT_FALSE(last_request.has_value());
-}
-
-class PageContentAnnotationsWebContentsObserverRelatedSearchesTest
-    : public PageContentAnnotationsWebContentsObserverTest {
- public:
-  PageContentAnnotationsWebContentsObserverRelatedSearchesTest() {
-    scoped_feature_list_.InitAndEnableFeatureWithParameters(
-        features::kPageContentAnnotations,
-        {{"extract_related_searches", "true"}});
+    histogram_tester()->ExpectTotalCount(
+        "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
+        "RelatedSearchesExtractRequest",
+        0);
+    auto last_request = service()->last_related_searches_extraction_request();
+    EXPECT_FALSE(last_request.has_value());
   }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
-TEST_F(PageContentAnnotationsWebContentsObserverRelatedSearchesTest,
-       RequestsRelatedSearchesForMainFrameSRPUrl) {
-  // Navigate to non-Google SRP and commit.
-  content::NavigationSimulator::NavigateAndCommitFromBrowser(
-      web_contents(), GURL("http://www.foo.com/search?q=a"));
-
-  histogram_tester()->ExpectTotalCount(
-      "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
-      "RelatedSearchesExtractRequest",
-      0);
-  auto last_request = service()->last_related_searches_extraction_request();
-  EXPECT_FALSE(last_request.has_value());
 
   // Navigate to Google SRP and commit.
   // Expect a request to be sent since extracting related searches is enabled.
-  content::NavigationSimulator::NavigateAndCommitFromBrowser(
-      web_contents(), GURL("http://default-engine.com/search?q=a"));
+  {
+    content::NavigationSimulator::NavigateAndCommitFromBrowser(
+        web_contents(), GURL("https://default-engine.com/search?q=a"));
 
-  OnRelatedSearchesExtracted(GURL("http://default-engine.com/search?q=a"),
-                             {"mountain view"});
+    OnRelatedSearchesExtracted(GURL("https://default-engine.com/search?q=a"),
+                               {"mountain view"});
 
-  histogram_tester()->ExpectTotalCount(
-      "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
-      "RelatedSearchesExtractRequest",
-      1);
-  last_request = service()->last_related_searches_extraction_request();
-  EXPECT_TRUE(last_request.has_value());
-  EXPECT_EQ(last_request->url, GURL("http://default-engine.com/search?q=a"));
+    histogram_tester()->ExpectTotalCount(
+        "OptimizationGuide.PageContentAnnotationsWebContentsObserver."
+        "RelatedSearchesExtractRequest",
+        1);
+    auto last_request = service()->last_related_searches_extraction_request();
+    EXPECT_TRUE(last_request.has_value());
+    EXPECT_EQ(*last_request, GURL("https://default-engine.com/search?q=a"));
 
-  auto last_results = service()->last_related_searches_extraction_results();
-  EXPECT_TRUE(last_results.has_value());
+    auto last_results = service()->last_related_searches_extraction_results();
+    EXPECT_TRUE(last_results.has_value());
 
-  auto related_searches = last_results.value();
-  EXPECT_FALSE(related_searches.empty());
-  EXPECT_EQ(related_searches[0], "mountain view");
+    auto related_searches = last_results.value();
+    EXPECT_FALSE(related_searches.empty());
+    EXPECT_EQ(related_searches[0], "mountain view");
+  }
 }
 
 class PageContentAnnotationsWebContentsObserverRelatedSearchesFromZPSCacheTest
     : public PageContentAnnotationsWebContentsObserverTest {
  public:
   PageContentAnnotationsWebContentsObserverRelatedSearchesFromZPSCacheTest() {
-    scoped_feature_list_.InitWithFeaturesAndParameters(
-        /*enabled_features=*/
-        {{features::kPageContentAnnotations,
-          {{"extract_related_searches", "true"}}},
-         {features::kExtractRelatedSearchesFromPrefetchedZPSResponse, {}}},
-        /*disabled_features=*/{});
+    scoped_feature_list_.InitAndEnableFeature(
+        features::kExtractRelatedSearchesFromPrefetchedZPSResponse);
   }
 
   void StoreMockZeroSuggestResponse(
@@ -416,7 +372,7 @@ TEST_F(PageContentAnnotationsWebContentsObserverRelatedSearchesFromZPSCacheTest,
   // Verify proper behavior when navigating to Google SRP.
   {
     const GURL google_srp_url =
-        GURL("http://default-engine.com/search?q=a+b+c");
+        GURL("https://default-engine.com/search?q=a+b+c");
 
     // Trigger ZPS prefetching on Google SRP.
     StoreMockZeroSuggestResponse(zero_suggest_cache_service(),
@@ -435,7 +391,7 @@ TEST_F(PageContentAnnotationsWebContentsObserverRelatedSearchesFromZPSCacheTest,
     // Extractor request will be sent for a Google SRP visit.
     auto last_request = service()->last_related_searches_extraction_request();
     EXPECT_TRUE(last_request.has_value());
-    EXPECT_EQ(last_request->url, google_srp_url);
+    EXPECT_EQ(*last_request, google_srp_url);
 
     auto last_results = service()->last_related_searches_extraction_results();
     EXPECT_TRUE(last_results.has_value());

@@ -18,7 +18,7 @@
 #include "chrome/browser/sync/test/integration/sync_service_impl_harness.h"
 #include "chrome/browser/sync/test/integration/sync_test.h"
 #include "chrome/browser/sync/test/integration/webauthn_credentials_helper.h"
-#include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/password_manager/core/browser/features/password_manager_features_util.h"
 #include "components/signin/public/base/signin_switches.h"
 #include "components/sync/base/client_tag_hash.h"
@@ -1195,7 +1195,7 @@ IN_PROC_BROWSER_TEST_P(SingleClientWebAuthnCredentialsSyncParamTest,
 
   ASSERT_TRUE(SignIn());
 
-  PasskeySyncActiveChecker(GetSyncService(0)).Wait();
+  ASSERT_TRUE(PasskeySyncActiveChecker(GetSyncService(0)).Wait());
   EXPECT_TRUE(LocalPasskeysMatchChecker(kSingleProfile,
                                         ElementsAre(PasskeyHasSyncId(sync_id)))
                   .Wait());

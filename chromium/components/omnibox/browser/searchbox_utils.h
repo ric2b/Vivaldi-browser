@@ -8,17 +8,51 @@
 #include <string>
 
 #include "base/time/time.h"
+#include "components/omnibox/browser/autocomplete_input.h"
 #include "components/omnibox/browser/autocomplete_match.h"
+#include "components/omnibox/browser/autocomplete_result.h"
 #include "components/omnibox/browser/omnibox_popup_selection.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/vector_icon_types.h"
 
 class AutocompleteController;
 class OmniboxClient;
 
 namespace searchbox {
+
+// These values are persisted to logs. Entries should not be renumbered and
+// numeric values should never be reused.
+// LINT.IfChange(FocusResultedInNavigationType)
+enum class FocusResultedInNavigationType {
+  kNoNavigationNoAttachments = 0,
+  kNavigationNoAttachments = 1,
+  kNoNavigationWithAttachments = 2,
+  kNavigationWithAttachments = 3,
+  kMaxValue = kNavigationWithAttachments
+};
+// LINT.ThenChange(//tools/metrics/histograms/metadata/omnibox/enums.xml:FocusResultedInNavigationTypes)
+
+// Display names for a keyword search provider chip or button.
+struct KeywordLabelNames {
+  // The short name of the keyword or search provider (e.g. "google.com"),
+  // adjusted for locale text direction. Used in compact UI and accessibility
+  // labels (e.g. "Press Tab to search google.com").
+  std::u16string short_name;
+
+  // The full user-facing label describing the keyword search action
+  // (e.g. "Search google.com", "Ask Google"), used as the chip label.
+  std::u16string full_name;
+};
+
+// Returns the short and long names that can be used to describe keyword
+// behavior, e.g. "Search google.com" or an equivalent translation, with
+// consideration for bidirectional text safety using `service`. Empty names
+// are returned if `service` is null.
+KeywordLabelNames GetKeywordLabelNames(const std::u16string& keyword,
+                                       const TemplateURLService* service);
 
 // Tracks searchbox-related metrics and focus state.
 class InteractionMetricsTracker {
@@ -79,6 +113,26 @@ class InteractionMetricsTracker {
   base::TimeTicks match_selection_timestamp_;
 };
 
+// Associates an AutocompleteInput with the AutocompleteResult generated for it.
+struct AutocompleteSnapshot {
+  AutocompleteSnapshot();
+  AutocompleteSnapshot(const AutocompleteInput& input,
+                       AutocompleteResult result);
+  AutocompleteSnapshot(const AutocompleteSnapshot&) = delete;
+  AutocompleteSnapshot& operator=(const AutocompleteSnapshot&) = delete;
+  AutocompleteSnapshot(AutocompleteSnapshot&&) noexcept;
+  AutocompleteSnapshot& operator=(AutocompleteSnapshot&&) noexcept;
+  ~AutocompleteSnapshot();
+
+  AutocompleteInput input;
+  AutocompleteResult result;
+};
+
+// Constructs an AutocompleteSnapshot from the current input and published
+// autocomplete result of `controller`.
+AutocompleteSnapshot MakeAutocompleteSnapshot(
+    const AutocompleteController* controller);
+
 // Handles the acceptance of a match from a WebUI searchbox.
 // Generates a URL_WHAT_YOU_TYPED match with ".com" appended.
 // If |generated_input| is provided, it will be updated with the new input used
@@ -90,10 +144,11 @@ AutocompleteMatch GenerateDotComMatch(
     const std::u16string& text_for_desired_tld_navigation,
     AutocompleteInput* generated_input = nullptr);
 
-// Handles opening a match (called by AcceptInput).
+// Handles opening a match (called by AcceptInput). `snapshot` is the input and
+// result the match was activated from; see `MakeAutocompleteSnapshot()`.
 void OpenMatch(AutocompleteController* autocomplete_controller,
                OmniboxClient* client,
-               const AutocompleteInput& input,
+               const AutocompleteSnapshot& snapshot,
                OmniboxPopupSelection selection,
                AutocompleteMatch match,
                WindowOpenDisposition disposition,
@@ -101,6 +156,15 @@ void OpenMatch(AutocompleteController* autocomplete_controller,
                metrics::OmniboxEventProto::KeywordModeEntryMethod
                    keyword_mode_entry_method,
                const std::u16string& pasted_text);
+
+// Classifies `text` using the AutocompleteClassifier to generate a match and an
+// optional alternate navigation URL.
+void ClassifyString(OmniboxClient* client,
+                    const std::u16string& text,
+                    bool in_keyword_mode,
+                    bool allow_exact_keyword_match,
+                    AutocompleteMatch* match,
+                    GURL* alternate_nav_url = nullptr);
 
 // Determines whether the user can "paste and go", given the specified text.
 bool CanPasteAndGo(OmniboxClient* client, const std::u16string& text);
@@ -130,6 +194,41 @@ WindowOpenDisposition ComputeOpenDispositionFromModifiersAndLogToUma(
     bool control,
     bool alt,
     bool command);
+
+// Returns the correct VectorIcon for a given TemplateURL (Keyword provider).
+const gfx::VectorIcon& GetKeywordVectorIcon(const TemplateURL& turl);
+
+// Returns the screen reader label for `selection` within `result`. This is an
+// extended version of AutocompleteMatchType::ToAccessibilityLabel() which also
+// narrates any focused secondary button and the controls available on the
+// match. Shared by the omnibox edit model and the WebUI searchbox handler so
+// that all omnibox UIs announce the same text.
+//   - `header_text` is the suggestion group header text for the match.
+//   - `match_text` is the text narrated for the match, i.e. the text shown in
+//     the input when the match is selected (typically `fill_into_edit`).
+//   - `include_positional_info` controls whether "n of m" is appended. It is
+//     always omitted when a button is focused.
+// `selection.line` must not be kNoMatch.
+std::u16string GetAccessibilityLabelForSelection(
+    const AutocompleteResult& result,
+    const OmniboxPopupSelection& selection,
+    const std::u16string& header_text,
+    const std::u16string& match_text,
+    bool include_positional_info,
+    const TemplateURLService* template_url_service,
+    int* label_prefix_length = nullptr);
+
+// The IPH message that sometimes appears at the bottom of the omnibox is
+// informational only and cannot be selected/focused. Its a11y label therefore
+// has to be read at the end of the preceding suggestion. Returns the label for
+// the IPH row if `selection` is right before the IPH row. Otherwise, returns
+// an empty string. `selection.line` must not be kNoMatch.
+std::u16string GetAccessibilityLabelForFollowingIphSuggestion(
+    const AutocompleteInput& input,
+    const AutocompleteResult& result,
+    const OmniboxPopupSelection& selection,
+    TemplateURLService* template_url_service,
+    bool aim_button_visible);
 
 }  // namespace searchbox
 

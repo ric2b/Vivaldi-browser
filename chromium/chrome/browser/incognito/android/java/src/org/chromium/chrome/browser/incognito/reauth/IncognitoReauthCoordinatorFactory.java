@@ -22,6 +22,7 @@ import org.chromium.chrome.browser.incognito.reauth.IncognitoReauthManager.Incog
 import org.chromium.chrome.browser.layouts.LayoutManager;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.tab_ui.TabSwitcherCustomViewManager;
+import org.chromium.chrome.browser.tab_ui.TabSwitcherUtils;
 import org.chromium.chrome.browser.tabmodel.IncognitoTabHostUtils;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.ui.modaldialog.ModalDialogManager;
@@ -168,7 +169,9 @@ public class IncognitoReauthCoordinatorFactory {
                 if (BuildConfig.IS_VIVALDI){
                     mLayoutManager.showLayout(LayoutType.BROWSING, /*animate= */ false);
                 } else { // Vivaldi
-                mLayoutManager.showLayout(LayoutType.HUB, /* animate= */ false);
+                if (!TabSwitcherUtils.isGridTabSwitcherDisabled()) {
+                    mLayoutManager.showLayout(LayoutType.HUB, /* animate= */ false);
+                }
                 } // End Vivaldi
             };
         } else {

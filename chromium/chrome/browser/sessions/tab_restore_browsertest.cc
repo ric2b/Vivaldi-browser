@@ -31,15 +31,16 @@
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/sessions/tab_restore_service_load_waiter.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
-#include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_live_tab_context.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_features.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
@@ -50,10 +51,11 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/ui_features.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/url_constants.h"
-#include "chrome/test/base/chrome_test_utils.h"
+#include "chrome/test/base/chrome_test_path_utils.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/find_in_page/find_notification_details.h"
@@ -84,6 +86,7 @@
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
@@ -94,6 +97,8 @@
 #include "net/dns/mock_host_resolver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "third_party/blink/public/common/features_generated.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/range/range.h"
 #include "url/gurl.h"
@@ -139,8 +144,8 @@ class TabRestoreTest : public InProcessBrowserTest {
 
   // Same as AddSomeTabs but uses the https:// scheme instead of url1_ which
   // uses a file scheme path.
-  int AddHTTPSSchemeTabs(Browser* browser, int num_tabs) {
-    int starting_tab_count = browser->tab_strip_model()->count();
+  int AddHTTPSSchemeTabs(BrowserWindowInterface* browser, int num_tabs) {
+    int starting_tab_count = browser->GetTabStripModel()->count();
 
     for (int i = 0; i < num_tabs; ++i) {
       ui_test_utils::NavigateToURLWithDisposition(
@@ -150,7 +155,7 @@ class TabRestoreTest : public InProcessBrowserTest {
           WindowOpenDisposition::NEW_FOREGROUND_TAB,
           ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
     }
-    int tab_count = browser->tab_strip_model()->count();
+    int tab_count = browser->GetTabStripModel()->count();
     EXPECT_EQ(starting_tab_count + num_tabs, tab_count);
     return tab_count;
   }
@@ -283,9 +288,9 @@ class TabRestoreTest : public InProcessBrowserTest {
     observer.Wait();
   }
 
-  void GoForward(Browser* browser) {
+  void GoForward(BrowserWindowInterface* browser) {
     content::LoadStopObserver observer(
-        browser->tab_strip_model()->GetActiveWebContents());
+        browser->GetTabStripModel()->GetActiveWebContents());
     chrome::GoForward(browser, WindowOpenDisposition::CURRENT_TAB);
     observer.Wait();
   }
@@ -305,6 +310,49 @@ class TabRestoreTest : public InProcessBrowserTest {
     SessionStartupPref pref(type);
     Profile* profile = browser()->GetProfile();
     SessionStartupPref::SetStartupPref(profile, pref);
+  }
+
+  void VerifySplitViewInGroup(TabStripModel* tab_strip_model,
+                              tab_groups::TabGroupId group,
+                              int expected_total_tabs,
+                              int expected_grouped_tabs,
+                              int expected_split_tabs) {
+    EXPECT_EQ(expected_total_tabs, tab_strip_model->count());
+
+    int grouped_tab_count = 0;
+    int split_tab_count = 0;
+    std::optional<split_tabs::SplitTabId> split_id;
+
+    for (int i = 0; i < tab_strip_model->count(); ++i) {
+      if (tab_strip_model->GetTabGroupForTab(i) == group) {
+        grouped_tab_count++;
+      }
+      auto tab_split = tab_strip_model->GetTabAtIndex(i)->GetSplit();
+      if (tab_split.has_value()) {
+        split_tab_count++;
+        EXPECT_EQ(group, tab_strip_model->GetTabGroupForTab(i));
+        if (!split_id.has_value()) {
+          split_id = tab_split.value();
+        } else {
+          EXPECT_EQ(split_id.value(), tab_split.value());
+        }
+      }
+    }
+
+    EXPECT_EQ(expected_grouped_tabs, grouped_tab_count);
+    EXPECT_EQ(expected_split_tabs, split_tab_count);
+    ASSERT_TRUE(split_id.has_value());
+
+    auto splits = tab_strip_model->ListSplits();
+    EXPECT_EQ(1u, splits.size());
+
+    split_tabs::SplitTabId expected_split_id = *splits.begin();
+    EXPECT_EQ(expected_split_id, split_id.value());
+
+    auto* split_data = tab_strip_model->GetSplitData(expected_split_id);
+    ASSERT_TRUE(split_data);
+    EXPECT_EQ(static_cast<size_t>(expected_split_tabs),
+              split_data->ListTabs().size());
   }
 
   GURL url1_;
@@ -582,7 +630,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindowBounds) {
   // Restore the window. Ensure that a second window is created, that is has 2
   // tabs, and that it has the expected bounds.
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
-  service->RestoreMostRecentEntry(browser->GetFeatures().live_tab_context());
+  service->RestoreMostRecentEntry(BrowserLiveTabContext::From(browser));
   BrowserWindowInterface* const new_browser = browser_created_observer.Wait();
   EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
   EXPECT_EQ(2, new_browser->GetTabStripModel()->count());
@@ -634,13 +682,13 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
   SessionID tab_2_id = window->tabs[1]->id;
 
   // Restoring the first tab from the window should keep the window entry.
-  service->RestoreEntryById(browser()->GetFeatures().live_tab_context(),
-                            tab_1_id, WindowOpenDisposition::NEW_WINDOW);
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser()), tab_1_id,
+                            WindowOpenDisposition::NEW_WINDOW);
   EXPECT_EQ(1u, service->entries().size());
 
   // Restoring the last tab from the window should remove the window entry.
-  service->RestoreEntryById(browser()->GetFeatures().live_tab_context(),
-                            tab_2_id, WindowOpenDisposition::NEW_WINDOW);
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser()), tab_2_id,
+                            WindowOpenDisposition::NEW_WINDOW);
   EXPECT_EQ(0u, service->entries().size());
 }
 
@@ -667,13 +715,13 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
   SessionID tab_2_id = tab_group->tabs[1]->id;
 
   // Restoring the first tab from the group should keep the group entry.
-  service->RestoreEntryById(browser()->GetFeatures().live_tab_context(),
-                            tab_1_id, WindowOpenDisposition::CURRENT_TAB);
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser()), tab_1_id,
+                            WindowOpenDisposition::CURRENT_TAB);
   EXPECT_EQ(1u, service->entries().size());
 
   // Restoring the last tab from the group should remove the group entry.
-  service->RestoreEntryById(browser()->GetFeatures().live_tab_context(),
-                            tab_2_id, WindowOpenDisposition::CURRENT_TAB);
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser()), tab_2_id,
+                            WindowOpenDisposition::CURRENT_TAB);
   EXPECT_EQ(0u, service->entries().size());
 }
 
@@ -683,11 +731,13 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        RestoreGroupInBrowserThatDoesNotSupportGroups) {
   // Create a browser that does not support groups and try to restore a
   // grouped tab. This should restore the tab and not recreate the group.
-  Browser::CreateParams app_browser_params =
-      Browser::CreateParams::CreateForApp("App Name", true, gfx::Rect(),
-                                          browser()->GetProfile(), false);
-  Browser* app_browser = Browser::Create(app_browser_params);
-  EXPECT_FALSE(app_browser->tab_strip_model()->group_model());
+  BrowserWindowCreateParams app_browser_params =
+      BrowserWindowCreateParams::CreateForApp(
+          "App Name", /*trusted_source=*/true, gfx::Rect(),
+          browser()->GetProfile(), /*user_gesture=*/false);
+  BrowserWindowInterface* app_browser =
+      CreateBrowserWindow(std::move(app_browser_params));
+  EXPECT_FALSE(app_browser->GetTabStripModel()->group_model());
 
   // Create a tab entry with a group and add it to TabRestoreService directly.
   auto service = std::make_unique<sessions::TabRestoreServiceImpl>(
@@ -710,8 +760,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
   EXPECT_EQ(1u, service->entries().size());
   EXPECT_EQ(0, app_browser->tab_strip_model()->count());
 
-  service->RestoreMostRecentEntry(
-      app_browser->GetFeatures().live_tab_context());
+  service->RestoreMostRecentEntry(BrowserLiveTabContext::From(app_browser));
 
   EXPECT_EQ(0u, service->entries().size());
   EXPECT_EQ(1, app_browser->tab_strip_model()->count());
@@ -733,8 +782,9 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreGroupedTabThenGroup) {
   CloseGroup(group);
   tab_groups::TabGroupId restored_group_id = RestoreGroup(group, browser(), 1);
 
-  // Tab will be restored at the end of the group instead of the original index.
-  const int expected_tabstrip_index = 3;
+  // Restored at its original index in the group, even though the group was
+  // closed and reopened.
+  const int expected_tabstrip_index = 2;
   ASSERT_NO_FATAL_FAILURE(RestoreTab(browser(), expected_tabstrip_index));
 
   EXPECT_EQ(browser()
@@ -935,7 +985,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, KeepTabWhenUnloadHandlerRejected) {
     // UnloadController::BeforeUnloadFired.
     tab_group->SetGroupIsClosing(false);
 
-    browser()->GetUnloadControllerForTesting()->BeforeUnloadFired(
+    UnloadController::From(browser())->BeforeUnloadFired(
         contents_with_unload_handler, /*proceed=*/false);
 
     // The group should be left in tact.
@@ -954,7 +1004,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, KeepTabWhenUnloadHandlerRejected) {
     // UnloadController::BeforeUnloadFired.
     tab_group->SetGroupIsClosing(true);
 
-    browser()->GetUnloadControllerForTesting()->BeforeUnloadFired(
+    UnloadController::From(browser())->BeforeUnloadFired(
         contents_with_unload_handler, /*proceed=*/false);
 
     // The group should be removed but tabs left in tact.
@@ -1074,7 +1124,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreTabFromClosedWindowByID) {
   // Restore the tab into the new window.
   EXPECT_EQ(1, new_browser->GetTabStripModel()->count());
   ui_test_utils::TabAddedWaiter tab_added_waiter(new_browser);
-  service->RestoreEntryById(new_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(new_browser),
                             tab_id_to_restore,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   auto* new_tab = tab_added_waiter.Wait();
@@ -1111,11 +1161,11 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWithExistingSiteInstance) {
   content::WebContents* tab =
       browser()->tab_strip_model()->GetWebContentsAt(tab_count - 1);
   content::LoadStopObserver observer(tab);
-  static_cast<content::WebContentsDelegate*>(browser())->OpenURLFromTab(
+  BrowserWebContentsDelegate::From(browser())->OpenURLFromTab(
       tab,
-      content::OpenURLParams(http_url2, content::Referrer(),
-                             WindowOpenDisposition::CURRENT_TAB,
-                             ui::PAGE_TRANSITION_TYPED, false),
+      content::OpenURLParams::CreateBrowserInitiated(
+          http_url2, WindowOpenDisposition::CURRENT_TAB,
+          ui::PAGE_TRANSITION_TYPED),
       /*navigation_handle_callback=*/{});
   observer.Wait();
 
@@ -2319,10 +2369,10 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoredWindowHasNewGroupIds) {
 
   // Restore the window.
   browser_created_observer.emplace();
-  std::vector<sessions::LiveTab*> restored_window_tabs =
-      service->RestoreEntryById(
-          second_browser->GetFeatures().live_tab_context(), entries.front()->id,
-          WindowOpenDisposition::NEW_FOREGROUND_TAB);
+  std::optional<std::vector<sessions::LiveTab*>> restored_window_tabs =
+      service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
+                                entries.front()->id,
+                                WindowOpenDisposition::NEW_FOREGROUND_TAB);
   BrowserWindowInterface* const third_browser =
       browser_created_observer->Wait();
   ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
@@ -2330,7 +2380,8 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoredWindowHasNewGroupIds) {
   // We will opt to open the saved group instead of individually restoring all
   // of the tabs in the group one at a time. Because of this, RestoreEntryById
   // will only return one tab as being restored.
-  ASSERT_EQ(1u, restored_window_tabs.size());
+  ASSERT_TRUE(restored_window_tabs.has_value());
+  ASSERT_EQ(1u, restored_window_tabs->size());
 
   ASSERT_NE(second_browser, third_browser);
   ASSERT_EQ(3, third_browser->GetTabStripModel()->count());
@@ -2381,14 +2432,14 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, WindowTabGroupsMatchesWindowTabs) {
   ASSERT_TRUE(window_entry->tab_groups.contains(double_entry_group));
 
   // Restore the first and only tab in the single entry group.
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             window_entry->tabs[3]->id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   // The window should no longer track the single entry group.
   ASSERT_FALSE(window_entry->tab_groups.contains(single_entry_group));
 
   // Restore one of the tabs in the double entry group.
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             window_entry->tabs[2]->id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   // The window should still track the double entry group.
@@ -2397,7 +2448,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, WindowTabGroupsMatchesWindowTabs) {
   ASSERT_TRUE(window_entry->tab_groups.contains(double_entry_group));
 
   // Restore the remaining tab in the double entry group.
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             window_entry->tabs[1]->id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   // The window should no longer track the double entry group.
@@ -2445,7 +2496,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreEntireGroupInWindow) {
   // Restore the double entry group.
   const auto& double_entry_group =
       *window_entry->tab_groups.at(double_entry_group_id).get();
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             double_entry_group.id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
 
@@ -2455,7 +2506,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreEntireGroupInWindow) {
   // Restore one of the tabs in the double entry group.
   const auto& single_entry_group =
       *window_entry->tab_groups.at(single_entry_group_id).get();
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             single_entry_group.id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
 
@@ -2492,9 +2543,9 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreTabGroupFromClosedWindow) {
   base::Uuid saved_guid_1 = sync_service->GetGroup(group_1)->saved_guid();
 
   // Window B
-  Browser* browser_b = CreateBrowser(browser()->GetProfile());
+  BrowserWindowInterface* browser_b = CreateBrowser(browser()->GetProfile());
   // Window C
-  Browser* browser_c = CreateBrowser(browser()->GetProfile());
+  BrowserWindowInterface* browser_c = CreateBrowser(browser()->GetProfile());
 
   ASSERT_EQ(3u, GlobalBrowserCollection::GetInstance()->GetSize());
 
@@ -2520,8 +2571,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreTabGroupFromClosedWindow) {
       browser_b, saved_guid_1, tab_groups::OpeningSource::kOpenedFromRevisitUi);
 
   // 4. In window C restore group 2
-  service->RestoreEntryById(browser_c->GetFeatures().live_tab_context(),
-                            group_2_sid,
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser_c), group_2_sid,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
 
   // Checks:
@@ -2544,67 +2594,9 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreTabGroupFromClosedWindow) {
                     .length());
 }
 
-class SplitTabRestoreTest : public TabRestoreTest {
- public:
-  SplitTabRestoreTest() {
-    scoped_feature_list_.InitAndEnableFeature(tabs::kSplitViewTabRestore);
-  }
-
-  SplitTabRestoreTest(const SplitTabRestoreTest&) = delete;
-  SplitTabRestoreTest& operator=(const SplitTabRestoreTest&) = delete;
-
-  ~SplitTabRestoreTest() override = default;
-
-  void VerifySplitViewInGroup(TabStripModel* tab_strip_model,
-                              tab_groups::TabGroupId group,
-                              int expected_total_tabs,
-                              int expected_grouped_tabs,
-                              int expected_split_tabs) {
-    EXPECT_EQ(expected_total_tabs, tab_strip_model->count());
-
-    int grouped_tab_count = 0;
-    int split_tab_count = 0;
-    std::optional<split_tabs::SplitTabId> split_id;
-
-    for (int i = 0; i < tab_strip_model->count(); ++i) {
-      if (tab_strip_model->GetTabGroupForTab(i) == group) {
-        grouped_tab_count++;
-      }
-      auto tab_split = tab_strip_model->GetTabAtIndex(i)->GetSplit();
-      if (tab_split.has_value()) {
-        split_tab_count++;
-        EXPECT_EQ(group, tab_strip_model->GetTabGroupForTab(i));
-        if (!split_id.has_value()) {
-          split_id = tab_split.value();
-        } else {
-          EXPECT_EQ(split_id.value(), tab_split.value());
-        }
-      }
-    }
-
-    EXPECT_EQ(expected_grouped_tabs, grouped_tab_count);
-    EXPECT_EQ(expected_split_tabs, split_tab_count);
-    ASSERT_TRUE(split_id.has_value());
-
-    auto splits = tab_strip_model->ListSplits();
-    EXPECT_EQ(1u, splits.size());
-
-    split_tabs::SplitTabId expected_split_id = *splits.begin();
-    EXPECT_EQ(expected_split_id, split_id.value());
-
-    auto* split_data = tab_strip_model->GetSplitData(expected_split_id);
-    ASSERT_TRUE(split_data);
-    EXPECT_EQ(static_cast<size_t>(expected_split_tabs),
-              split_data->ListTabs().size());
-  }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
-};
-
 // Close a split view, then restore it. The tabs should come back as a split
 // view.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplit) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplit) {
   AddHTTPSSchemeTabs(browser(), 2);
   TabStripModel* tab_strip_model = browser()->tab_strip_model();
 
@@ -2630,7 +2622,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplit) {
 
 // Close a pinned split view, then restore it. The tabs should come back as a
 // pinned split view.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestorePinnedSplit) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestorePinnedSplit) {
   AddHTTPSSchemeTabs(browser(), 2);
   TabStripModel* tab_strip_model = browser()->tab_strip_model();
 
@@ -2662,7 +2654,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestorePinnedSplit) {
 
 // Close a group containing a split view, then restore it. The tabs should come
 // back in a group and in a split view.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreGroupWithSplit) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreGroupWithSplit) {
   AddHTTPSSchemeTabs(browser(), 2);
   TabStripModel* tab_strip_model = browser()->tab_strip_model();
 
@@ -2693,7 +2685,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreGroupWithSplit) {
 
 // Close a split view inside an open group, then restore it. The tabs should
 // come back in the group and in a split view.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitInOpenGroup) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplitInOpenGroup) {
   AddHTTPSSchemeTabs(browser(), 3);
   TabStripModel* tab_strip_model = browser()->tab_strip_model();
 
@@ -2720,10 +2712,18 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitInOpenGroup) {
   VerifySplitViewInGroup(tab_strip_model, group, /*expected_total_tabs=*/4,
                          /*expected_grouped_tabs=*/3,
                          /*expected_split_tabs=*/2);
+
+  // The split returns ahead of the tab that stayed in the group.
+  EXPECT_EQ(GURL("https://www.0.com/"),
+            tab_strip_model->GetWebContentsAt(1)->GetLastCommittedURL());
+  EXPECT_EQ(GURL("https://www.1.com/"),
+            tab_strip_model->GetWebContentsAt(2)->GetLastCommittedURL());
+  EXPECT_EQ(GURL("https://www.2.com/"),
+            tab_strip_model->GetWebContentsAt(3)->GetLastCommittedURL());
 }
 
 // Close a window containing a split view, then restore it.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithSplit) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindowWithSplit) {
   sessions::TabRestoreService* service =
       TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
 
@@ -2760,7 +2760,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithSplit) {
 
   // Restore the window using the second browser's context.
   ui_test_utils::BrowserCreatedObserver restored_browser_observer;
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             entries.front()->id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   BrowserWindowInterface* const restored_window =
@@ -2768,8 +2768,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithSplit) {
   ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
 
   // Verify the restored window contains 3 tabs, and the split is reconstructed.
-  TabStripModel* restored_model =
-      restored_window->GetBrowserForMigrationOnly()->tab_strip_model();
+  TabStripModel* restored_model = restored_window->GetTabStripModel();
   EXPECT_EQ(3, restored_model->count());
   EXPECT_TRUE(restored_model->GetTabAtIndex(1)->GetSplit().has_value());
   EXPECT_TRUE(restored_model->GetTabAtIndex(2)->GetSplit().has_value());
@@ -2778,7 +2777,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithSplit) {
 }
 
 // Close a window containing a group with a split view, then restore it.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithGroupAndSplit) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindowWithGroupAndSplit) {
   sessions::TabRestoreService* service =
       TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
 
@@ -2818,7 +2817,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithGroupAndSplit) {
 
   // Restore the window using the second browser's context.
   ui_test_utils::BrowserCreatedObserver restored_browser_observer;
-  service->RestoreEntryById(second_browser->GetFeatures().live_tab_context(),
+  service->RestoreEntryById(BrowserLiveTabContext::From(second_browser),
                             entries.front()->id,
                             WindowOpenDisposition::NEW_FOREGROUND_TAB);
   BrowserWindowInterface* const restored_window =
@@ -2827,8 +2826,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithGroupAndSplit) {
 
   // Verify the restored window contains 3 tabs, in a group, and the split is
   // reconstructed.
-  TabStripModel* restored_model =
-      restored_window->GetBrowserForMigrationOnly()->tab_strip_model();
+  TabStripModel* restored_model = restored_window->GetTabStripModel();
   EXPECT_EQ(3, restored_model->count());
   EXPECT_TRUE(restored_model->GetTabGroupForTab(1).has_value());
   EXPECT_TRUE(restored_model->GetTabGroupForTab(2).has_value());
@@ -2841,7 +2839,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreWindowWithGroupAndSplit) {
 }
 
 // Close a split view and verify it persists after a restart.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, PRE_RestoreSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_RestoreSplitAfterRestart) {
   // Enable session service in default mode to ensure state is saved.
   EnableSessionService();
 
@@ -2858,7 +2856,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, PRE_RestoreSplitAfterRestart) {
   tab_strip_model->CloseSelectedTabs();
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplitAfterRestart) {
   // Enable session service in default mode.
   EnableSessionService();
 
@@ -2882,8 +2880,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitAfterRestart) {
 
 // Close a split view containing one unpersistable tab (new tab) and verify its
 // restoration after a restart.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
-                       PRE_RestoreSplitWithUnpersistableTab) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_RestoreSplitWithUnpersistableTab) {
   // Enable session service in default mode to ensure state is saved.
   EnableSessionService();
 
@@ -2905,7 +2902,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   tab_strip_model->CloseSelectedTabs();
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitWithUnpersistableTab) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplitWithUnpersistableTab) {
   // Enable session service in default mode.
   EnableSessionService();
 
@@ -2923,7 +2920,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreSplitWithUnpersistableTab) {
 
 // Close a split view inside an open group, then verify it persists after a
 // restart.
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        PRE_RestoreSplitInOpenGroupAfterRestart) {
   EnableSessionService();
 
@@ -2947,8 +2944,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   EXPECT_EQ(group, tab_strip_model->GetTabGroupForTab(1));
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
-                       RestoreSplitInOpenGroupAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplitInOpenGroupAfterRestart) {
   EnableSessionService();
 
   sessions::TabRestoreService* tab_restore_service =
@@ -2958,7 +2954,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   // Restore the window first.
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   RestoreMostRecentlyClosed(browser());
-  Browser* restored_browser = browser_created_observer.Wait();
+  BrowserWindowInterface* restored_browser = browser_created_observer.Wait();
   ASSERT_TRUE(restored_browser);
 
   // The window should now have 2 tabs, and the group should contain the
@@ -2979,8 +2975,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
                          /*expected_split_tabs=*/2);
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
-                       PRE_RestoreGroupWithSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_RestoreGroupWithSplitAfterRestart) {
   EnableSessionService();
 
   AddHTTPSSchemeTabs(browser(), 2);
@@ -2999,7 +2994,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   CloseGroup(group);
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreGroupWithSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreGroupWithSplitAfterRestart) {
   EnableSessionService();
 
   sessions::TabRestoreService* tab_restore_service =
@@ -3009,7 +3004,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreGroupWithSplitAfterRestart) {
   // Restore the window first.
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   RestoreMostRecentlyClosed(browser());
-  Browser* restored_browser = browser_created_observer.Wait();
+  BrowserWindowInterface* restored_browser = browser_created_observer.Wait();
   ASSERT_TRUE(restored_browser);
 
   // The window should now have 1 NTP tab.
@@ -3039,8 +3034,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest, RestoreGroupWithSplitAfterRestart) {
                          /*expected_split_tabs=*/2);
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
-                       PRE_RestoreWindowWithSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_RestoreWindowWithSplitAfterRestart) {
   EnableSessionService();
 
   AddHTTPSSchemeTabs(browser(), 2);
@@ -3053,8 +3047,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
       split_tabs::SplitTabCreatedSource::kToolbarButton);
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
-                       RestoreWindowWithSplitAfterRestart) {
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindowWithSplitAfterRestart) {
   EnableSessionService();
 
   sessions::TabRestoreService* tab_restore_service =
@@ -3064,7 +3057,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   // Restore the closed window.
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   RestoreMostRecentlyClosed(browser());
-  Browser* restored_browser = browser_created_observer.Wait();
+  BrowserWindowInterface* restored_browser = browser_created_observer.Wait();
   ASSERT_TRUE(restored_browser);
 
   // The restored window should have the split view intact.
@@ -3083,7 +3076,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   EXPECT_EQ(split_id, tab_strip_model->GetTabAtIndex(2)->GetSplit().value());
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        PRE_RestoreWindowWithGroupedSplitAfterRestart) {
   EnableSessionService();
 
@@ -3100,7 +3093,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
       split_tabs::SplitTabCreatedSource::kToolbarButton);
 }
 
-IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        RestoreWindowWithGroupedSplitAfterRestart) {
   EnableSessionService();
 
@@ -3111,7 +3104,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
   // Restore the closed window.
   ui_test_utils::BrowserCreatedObserver browser_created_observer;
   RestoreMostRecentlyClosed(browser());
-  Browser* restored_browser = browser_created_observer.Wait();
+  BrowserWindowInterface* restored_browser = browser_created_observer.Wait();
   ASSERT_TRUE(restored_browser);
 
   // Verify that the tabs are back, in the group, and in a split.
@@ -3134,18 +3127,7 @@ IN_PROC_BROWSER_TEST_F(SplitTabRestoreTest,
                          /*expected_split_tabs=*/2);
 }
 
-class SoftNavigationTabRestoreTest : public TabRestoreTest {
- public:
-  void SetUpCommandLine(base::CommandLine* command_line) override {
-    TabRestoreTest::SetUpCommandLine(command_line);
-    features_list_.InitWithFeatures({blink::features::kSoftNavigationHeuristics,
-                                     blink::features::kNavigationId},
-                                    {});
-  }
-
- private:
-  base::test::ScopedFeatureList features_list_;
-};
+class SoftNavigationTabRestoreTest : public TabRestoreTest {};
 
 // TODO(crbug.com/40285531): Test is found flaky on linux, win and mac,most
 // probably due to mouseclicks not working consistently.
@@ -3216,14 +3198,14 @@ class TabRestoreSavedGroupsTest : public TabRestoreTest {
   // Adds |how_many| tabs to the given browser, all navigated to the youtube.com
   // so when they are closed they are logged in TabRestore. Returns the final
   // number of tabs.
-  void AddTabs(Browser* browser, int how_many) {
+  void AddTabs(BrowserWindowInterface* browser, int how_many) {
     for (int i = 0; i < how_many; ++i) {
       AddTab(browser, GURL("https://www.youtube.com"));
     }
   }
 
   // Adds tab navigated to |url| in the given |browser|.
-  void AddTab(Browser* browser, const GURL& url) {
+  void AddTab(BrowserWindowInterface* browser, const GURL& url) {
     ui_test_utils::NavigateToURLWithDisposition(
         browser, url, WindowOpenDisposition::NEW_FOREGROUND_TAB,
         ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
@@ -3434,6 +3416,104 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest, RestoreTabInSavedGroup) {
             gfx::Range(1, 3));
 }
 
+// A tab closed from the middle of an open saved group returns to its original
+// index, not the end of the group.
+IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
+                       RestoreTabInSavedGroupAtOriginalIndex) {
+  tab_groups::TabGroupSyncService* service =
+      tab_groups::TabGroupSyncServiceFactory::GetForProfile(
+          browser()->GetProfile());
+  ASSERT_TRUE(service);
+
+  const GURL url1("https://www.1.com/");
+  const GURL url2("https://www.2.com/");
+  const GURL url3("https://www.3.com/");
+  AddTab(browser(), url1);
+  AddTab(browser(), url2);
+  AddTab(browser(), url3);
+
+  TabStripModel* const tab_strip_model = browser()->tab_strip_model();
+  const tab_groups::TabGroupId group =
+      tab_strip_model->AddToNewGroup({1, 2, 3});
+  ASSERT_TRUE(service->GetGroup(group));
+
+  // Close the first tab in the group.
+  CloseTab(1);
+  ASSERT_EQ(gfx::Range(1, 3),
+            tab_strip_model->group_model()->GetTabGroup(group)->ListTabs());
+
+  // Restored at its original index in the group, and active.
+  EXPECT_EQ(group, RestoreTab(browser(), /*expected_tabstrip_index=*/1));
+
+  EXPECT_EQ(gfx::Range(1, 4),
+            tab_strip_model->group_model()->GetTabGroup(group)->ListTabs());
+
+  // The tabs in the group should be back in their original order.
+  EXPECT_EQ(url1, tab_strip_model->GetWebContentsAt(1)->GetLastCommittedURL());
+  EXPECT_EQ(url2, tab_strip_model->GetWebContentsAt(2)->GetLastCommittedURL());
+  EXPECT_EQ(url3, tab_strip_model->GetWebContentsAt(3)->GetLastCommittedURL());
+
+  // The saved group should reflect the same ordering.
+  const std::optional<tab_groups::SavedTabGroup> saved_group =
+      service->GetGroup(group);
+  ASSERT_TRUE(saved_group);
+  ASSERT_EQ(3u, saved_group->saved_tabs().size());
+  EXPECT_EQ(url1, saved_group->saved_tabs()[0].url());
+  EXPECT_EQ(url2, saved_group->saved_tabs()[1].url());
+  EXPECT_EQ(url3, saved_group->saved_tabs()[2].url());
+}
+
+// A tab whose group moved to another window while it was closed returns to its
+// index within that group, not its old index in the old window.
+IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
+                       RestoreTabAfterGroupMovedToAnotherWindow) {
+  const GURL url1("https://www.1.com/");
+  const GURL url2("https://www.2.com/");
+  const GURL url3("https://www.3.com/");
+  AddTab(browser(), url1);
+  AddTab(browser(), url2);
+  AddTab(browser(), url3);
+
+  const tab_groups::TabGroupId group =
+      browser()->tab_strip_model()->AddToNewGroup({1, 2, 3});
+
+  // Index 2 of the window, but index 1 of the group.
+  CloseTab(2);
+
+  // Move the group to a second window, where it lands at a different index.
+  ui_test_utils::BrowserCreatedObserver browser_created_observer;
+  ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL("https://www.4.com/"), WindowOpenDisposition::NEW_WINDOW,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_BROWSER);
+  BrowserWindowInterface* const second_browser =
+      browser_created_observer.Wait();
+  ASSERT_NE(browser(), second_browser);
+  chrome::MoveGroupToExistingWindow(browser(), second_browser, group);
+
+  TabStripModel* const second_tab_strip_model =
+      second_browser->GetTabStripModel();
+  ASSERT_TRUE(second_tab_strip_model->group_model()->ContainsTabGroup(group));
+  const gfx::Range group_indices_before =
+      second_tab_strip_model->group_model()->GetTabGroup(group)->ListTabs();
+  ASSERT_EQ(2u, group_indices_before.length());
+
+  content::WebContents* const restored_contents =
+      RestoreMostRecentlyClosed(second_browser);
+  ASSERT_TRUE(restored_contents);
+
+  // The tab is back in the middle of the group in its new window.
+  const int restored_index =
+      second_tab_strip_model->GetIndexOfWebContents(restored_contents);
+  ASSERT_EQ(static_cast<int>(group_indices_before.start()) + 1, restored_index);
+  EXPECT_EQ(group, second_tab_strip_model->GetTabGroupForTab(restored_index));
+  EXPECT_EQ(url1, second_tab_strip_model->GetWebContentsAt(restored_index - 1)
+                      ->GetLastCommittedURL());
+  EXPECT_EQ(url2, second_tab_strip_model->GetWebContentsAt(restored_index)
+                      ->GetLastCommittedURL());
+  EXPECT_EQ(url3, second_tab_strip_model->GetWebContentsAt(restored_index + 1)
+                      ->GetLastCommittedURL());
+}
+
 // Verify closing all tabs in a group individually, then restoring all of the
 // tabs puts them in the same group.
 IN_PROC_BROWSER_TEST_F(
@@ -3619,7 +3699,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
   sessions::TabRestoreService* trs_service =
       TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
   EXPECT_EQ(2u, trs_service->entries().size());
-  trs_service->RestoreEntryById(browser()->GetFeatures().live_tab_context(),
+  trs_service->RestoreEntryById(BrowserLiveTabContext::From(browser()),
                                 trs_service->entries().back()->id,
                                 WindowOpenDisposition::NEW_FOREGROUND_TAB);
   EXPECT_EQ(3, browser()->tab_strip_model()->count());
@@ -3752,8 +3832,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
   service->OpenTabGroup(
       saved_group_id,
       std::make_unique<tab_groups::TabGroupActionContextDesktop>(
-          second_browser->GetBrowserForMigrationOnly(),
-          tab_groups::OpeningSource::kOpenedFromTabRestore));
+          second_browser, tab_groups::OpeningSource::kOpenedFromTabRestore));
 
   // Use the second browser to restore the closed window.
   browser_created_observer.emplace();
@@ -3846,10 +3925,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreSavedGroupsTest,
 
 class TabRestoreVerticalTabsTest : public TabRestoreTest {
  public:
-  TabRestoreVerticalTabsTest() {
-    scoped_feature_list.InitAndEnableFeature(tabs::kVerticalTabs);
-  }
-
+  TabRestoreVerticalTabsTest() = default;
   TabRestoreVerticalTabsTest(const TabRestoreVerticalTabsTest&) = delete;
   TabRestoreVerticalTabsTest& operator=(const TabRestoreVerticalTabsTest&) =
       delete;
@@ -3863,8 +3939,6 @@ class TabRestoreVerticalTabsTest : public TabRestoreTest {
  protected:
   const bool kIsCollapsed = true;
   const int kUncollapsedWidth = 200;
-
-  base::test::ScopedFeatureList scoped_feature_list;
 };
 
 IN_PROC_BROWSER_TEST_F(TabRestoreVerticalTabsTest,
@@ -3901,5 +3975,50 @@ IN_PROC_BROWSER_TEST_F(TabRestoreVerticalTabsTest,
   EXPECT_EQ(new_state_controller->GetUncollapsedWidth(), kUncollapsedWidth);
 }
 
+class TabRestoreFocusModeTest : public TabRestoreTest {
+ public:
+  TabRestoreFocusModeTest() {
+    scoped_feature_list.InitAndEnableFeature(features::kTabGroupsFocusing);
+  }
+
+  TabRestoreFocusModeTest(const TabRestoreFocusModeTest&) = delete;
+  TabRestoreFocusModeTest& operator=(const TabRestoreFocusModeTest&) = delete;
+
+ protected:
+  base::test::ScopedFeatureList scoped_feature_list;
+};
+
+IN_PROC_BROWSER_TEST_F(TabRestoreFocusModeTest, RestoreFocusedTabGroup) {
+  AddFileSchemeTabs(browser(), 2);
+  TabStripModel* tab_strip_model = browser()->GetTabStripModel();
+  ASSERT_TRUE(tab_strip_model->SupportsTabGroups());
+
+  const tab_groups::TabGroupId group = tab_strip_model->AddToNewGroup({0, 1});
+  tab_strip_model->EnterFocusMode(group);
+  EXPECT_EQ(group, tab_strip_model->GetFocusedGroup());
+
+  ui_test_utils::NavigateToURLWithDisposition(
+      browser(), chrome::ChromeUINewTabURLAsGURL(),
+      WindowOpenDisposition::NEW_WINDOW,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_BROWSER);
+  EXPECT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
+
+  // Close the first browser.
+  CloseBrowserSynchronously(browser());
+  EXPECT_EQ(1u, GlobalBrowserCollection::GetInstance()->GetSize());
+
+  // Restore the closed window.
+  ui_test_utils::BrowserCreatedObserver browser_created_observer;
+  chrome::RestoreTab(GetLastActiveBrowserWindowInterfaceWithAnyProfile());
+  BrowserWindowInterface* const restored_browser_window =
+      browser_created_observer.Wait();
+
+  // Verify that the restored window is in focus mode for the group.
+  TabStripModel* restored_tab_strip_model =
+      restored_browser_window->GetTabStripModel();
+  EXPECT_TRUE(restored_tab_strip_model->GetFocusedGroup().has_value());
+  EXPECT_EQ(restored_tab_strip_model->GetTabGroupForTab(0),
+            restored_tab_strip_model->GetFocusedGroup());
+}
 
 }  // namespace sessions

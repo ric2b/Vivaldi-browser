@@ -83,6 +83,7 @@ source_set("signin_utils_impl") {
     deps += [ ":signin_ui_error" ]
   }
 }
+
 source_set("signin") {
   sources = [
     "signin_web_dialog_ui.h",
@@ -208,6 +209,7 @@ source_set("signin_impl") {
     ]
     deps += [
       "cross_device_signin_qr_bubble:mojo_bindings",
+      "//chrome/browser/ui:managed_ui",
       "//chrome/browser/ui/webui",
       "//chrome/browser/ui/webui/util",
       "//components/qr_code_generator:bitmap_generator",
@@ -233,6 +235,7 @@ source_set("signin_impl") {
       "//chrome/browser/new_tab_page/chrome_colors:selected_colors_info",
       "//chrome/browser/ui:chrome_pages",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/sync",
       "//chrome/browser/ui/tabs:tab_strip",
       "//components/keyed_service/content",
@@ -250,6 +253,7 @@ source_set("signin_impl") {
     ]
     deps += [
       "//chrome/browser/resources/signin/history_sync_optin:resources_grit",
+      "//chrome/browser/ui/views/profiles:profile_picker_view",
     ]
   }
 }
@@ -348,6 +352,7 @@ if (is_win || is_chromeos) {
 
     if (is_chromeos) {
       deps += [
+        "//chrome/browser:global_features",
         "//chrome/browser/ash/account_manager",
         "//chrome/browser/ash/profiles",
         "//chrome/browser/resources/ash/inline_login:resources",
@@ -436,10 +441,13 @@ if (!is_chromeos) {
       "//chrome/browser/search/background",
       "//chrome/browser/themes",
       "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui:browser_window_header",
+      "//chrome/browser/ui:managed_ui",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/color:color_headers",
       "//chrome/browser/ui/profiles",
       "//chrome/browser/ui/signin",
+      "//chrome/browser/ui/views/profiles:profile_management_types",
       "//chrome/browser/ui/webui:profile_helper",
       "//chrome/browser/ui/webui:theme_source",
       "//chrome/browser/ui/webui/cr_components/theme_color_picker:impl",
@@ -468,6 +476,10 @@ if (!is_chromeos) {
       "//ui/webui/tracked_element",
       "//url",
     ]
+
+    if (is_win || is_mac || is_linux) {
+      deps += [ "//chrome/browser/ui/views/profiles:profile_management_types" ]
+    }
   }
 }
 
@@ -493,6 +505,7 @@ if (enable_dice_support || is_chromeos) {
       "//chrome/browser/resources/signin/batch_upload:resources",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_model",
+      "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/browser/ui/webui:favicon_source",
       "//chrome/browser/ui/webui:plural_string_handler",
       "//chrome/common",
@@ -526,7 +539,6 @@ source_set("unit_tests") {
     "//base",
     "//base/test:test_support",
     "//build:buildflag_header_h",
-    "//chrome/browser",
     "//chrome/browser:browser_features",
     "//chrome/browser:browser_process",
     "//chrome/browser/consent_auditor",
@@ -537,9 +549,10 @@ source_set("unit_tests") {
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/signin",
     "//chrome/browser/sync",
-    "//chrome/browser/ui",
     "//chrome/common",
     "//chrome/test:test_support",
+    "//chrome/test/base:profile_lifecycle_test_utils",
+    "//chrome/test/base:testing_browser_process",
     "//components/consent_auditor:test_support",
     "//components/signin/public/base",
     "//components/signin/public/identity_manager:test_support",
@@ -559,7 +572,6 @@ source_set("unit_tests") {
       "history_sync_optin/history_sync_optin_handler_unittest.cc",
       "history_sync_optin_service_unittest.cc",
       "managed_user_profile_notice_handler_unittest.cc",
-      "managed_user_profile_notice_ui_unittest.cc",
       "profile_picker_handler_unittest.cc",
       "turn_sync_on_helper_unittest.cc",
     ]
@@ -582,6 +594,7 @@ source_set("unit_tests") {
     deps += [
       "//chrome/browser/new_tab_page/chrome_colors:selected_colors_info",
       "//chrome/browser/ui/profiles",
+      "//chrome/browser/ui/signin",
     ]
   }
 
@@ -606,10 +619,8 @@ source_set("test_support_ui") {
     ":login_ui_service",
     ":signin_utils",
     "//base/test:test_support",
-    "//chrome/browser",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/signin:signin_promo",
-    "//chrome/browser/ui",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/signin",
     "//chrome/test:test_support_ui",
@@ -639,7 +650,10 @@ if (!is_chromeos) {
       "//chrome/browser",
       "//chrome/browser/policy:test_support",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/profiles/batch_upload",
+      "//chrome/browser/signin:signin_browser_test_base",
       "//chrome/browser/ui",
+      "//chrome/browser/ui:browser_commands",
       "//chrome/test:test_support",
       "//components/signin/core/browser",
       "//components/signin/public/base",

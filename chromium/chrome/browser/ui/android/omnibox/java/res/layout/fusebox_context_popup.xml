@@ -22,26 +22,96 @@ found in the LICENSE file.
         android:paddingBottom="4dp"
         android:importantForAccessibility="no">
 
+        <include
+            layout="@layout/fusebox_list_item"
+            android:id="@+id/fusebox_add_current_tab_top"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/listItemHeight"
+            android:visibility="gone" />
+
+        <View
+            style="@style/Fusebox.PopupMenu.Divider"
+            android:id="@+id/fusebox_current_tab_top_divider"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Fusebox.PopupMenu.Header"
+            android:id="@+id/fusebox_attachments_header"
+            android:text="@string/fusebox_add_to_your_search_header"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/Fusebox.PopupMenu.Header"
+            android:id="@+id/fusebox_recent_tabs_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/fusebox_recent_tabs_header"
+            android:visibility="gone"/>
+
+        <LinearLayout
+            android:id="@+id/fusebox_recent_tabs_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone"/>
+
+        <View
+            style="@style/Fusebox.PopupMenu.Divider"
+            android:id="@+id/fusebox_recent_tabs_divider"
+            android:visibility="gone"/>
+
         <ViewStub
             android:id="@+id/fusebox_attachments_stub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />
 
-        <View
-            style="@style/Fusebox.PopupMenu.Divider"
-            android:id="@+id/fusebox_tools_divider"/>
+        <include
+            layout="@layout/fusebox_list_item"
+            android:id="@+id/fusebox_add_current_tab_pinned"
+            android:layout_width="match_parent"
+            android:layout_height="?attr/listItemHeight"
+            android:visibility="gone" />
 
-        <TextView
-            style="@style/Fusebox.PopupMenu.Header"
-            android:id="@+id/fusebox_tools_header"/>
+        <include
+            layout="@layout/fusebox_list_item"
+            android:id="@+id/fusebox_more_options_button" />
 
-        <View
-            style="@style/Fusebox.PopupMenu.Divider"
-            android:id="@+id/fusebox_models_divider"/>
+        <LinearLayout
+            android:id="@+id/fusebox_accordion_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
 
-        <TextView
-            style="@style/Fusebox.PopupMenu.Header"
-            android:id="@+id/fusebox_models_header"/>
+            <include
+                layout="@layout/fusebox_list_item"
+                android:id="@+id/fusebox_pick_file_button"
+                android:layout_width="match_parent"
+                android:layout_height="?attr/listItemHeight"/>
+
+            <include
+                layout="@layout/fusebox_list_item"
+                android:id="@+id/fusebox_pick_drive_button"
+                android:layout_width="match_parent"
+                android:layout_height="?attr/listItemHeight"/>
+
+            <View
+                style="@style/Fusebox.PopupMenu.Divider"
+                android:id="@+id/fusebox_tools_divider"/>
+
+            <TextView
+                style="@style/Fusebox.PopupMenu.Header"
+                android:id="@+id/fusebox_tools_header"/>
+
+            <View
+                style="@style/Fusebox.PopupMenu.Divider"
+                android:id="@+id/fusebox_models_divider"/>
+
+            <TextView
+                style="@style/Fusebox.PopupMenu.Header"
+                android:id="@+id/fusebox_models_header"/>
+
+        </LinearLayout>
 
     </LinearLayout>
 

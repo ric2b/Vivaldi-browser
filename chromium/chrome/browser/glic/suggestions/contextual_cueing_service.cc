@@ -14,6 +14,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/glic/browser_ui/glic_nudge_controller.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/host/context/glic_sharing_utils.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_enums.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_features.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_page_data.h"
@@ -24,7 +25,7 @@
 #include "chrome/browser/predictors/loading_predictor.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
-#include "components/optimization_guide/core/optimization_guide_switches.h"
+#include "components/optimization_guide/core/model_execution/remote_model_execution_common.h"
 #include "components/optimization_guide/core/optimization_guide_util.h"
 #include "components/optimization_guide/proto/hints.pb.h"
 #include "components/prefs/pref_service.h"
@@ -153,7 +154,7 @@ ContextualCueingService::ContextualCueingService(
       pref_service_(pref_service),
       template_url_service_(template_url_service),
       identity_manager_(identity_manager),
-      mes_url_(optimization_guide::switches::GetModelExecutionServiceURL()) {
+      mes_url_(optimization_guide::GetModelExecutionServiceBaseURL()) {
   if (optimization_guide_keyed_service_ && IsZeroStateSuggestionsEnabled()) {
     optimization_guide_keyed_service_->RegisterOptimizationTypes(
         {optimization_guide::proto::GLIC_ZERO_STATE_SUGGESTIONS});
@@ -248,7 +249,11 @@ bool ContextualCueingService::IsNudgeBlockedByBackoffRule() const {
 }
 
 bool ContextualCueingService::IsPageTypeEligibleForContextualSuggestions(
-    GURL url) const {
+    const GURL& url) const {
+  if (IsContextHubTopicUrl(url)) {
+    return true;
+  }
+
   // Non-HTTP/HTTPS pages are not eligible.
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return false;

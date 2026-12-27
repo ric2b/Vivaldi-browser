@@ -1,32 +1,25 @@
 // Copyright (c) 2013 Vivaldi Technologies AS. All rights reserved
 
-#include <stack>
 #include <string>
 #include <vector>
 
 #include "base/files/file_util.h"
-#include "base/functional/bind.h"
-#include "base/json/json_reader.h"
 #include "base/path_service.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_tokenizer.h"
-#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/values.h"
-#include "chrome/browser/importer/importer_list.h"
-#include "chrome/browser/shell_integration.h"
 #include "chrome/common/importer/importer_bridge.h"
-#include "chrome/common/ini_parser.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
-#include "components/user_data_importer/common/importer_data_types.h"
-#include "ui/base/l10n/l10n_util.h"
 
 #include "app/vivaldi_resources.h"
 #include "importer/chromium_importer.h"
 
 #include "importer/import_error_utils.h"
 #include "importer/viv_import_result.h"
+
+#include "components/strings/grit/components_strings.h"
+#include "ui/base/l10n/l10n_util.h"
 
 namespace {
 
@@ -53,7 +46,7 @@ class ChromeBookmarkReader {
   }
 
  private:
-  void DecodeNode(const base::DictValue& dict);
+  void DecodeNode(const base::DictValue& dict, bool in_toolbar);
 
   std::vector<std::u16string> current_folder_;
   std::vector<user_data_importer::ImportedBookmarkEntry> bookmarks_;
@@ -78,27 +71,43 @@ ImportResult ChromeBookmarkReader::LoadFile(const base::FilePath& file) {
     return import_result::Error(IDS_IMPORT_ERROR_INVALID_BOOKMARK_FILE);
 
   auto decode_named_folder = [&](const base::DictValue& parent,
-                                 std::string_view folder_name) -> void {
+                                 std::string_view folder_name,
+                                 bool in_toolbar) -> void {
     if (const base::DictValue* dict = parent.FindDict(folder_name)) {
-      DecodeNode(*dict);
+      DecodeNode(*dict, in_toolbar);
     }
   };
 
-  decode_named_folder(*roots, "bookmark_bar");
-  decode_named_folder(*roots, "other");
+  // Decode bookmark bar content directly into the toolbar.
+  if (const base::DictValue* bar = roots->FindDict("bookmark_bar")) {
+    if (const base::ListValue* children = bar->FindList(kChildrenKey)) {
+      const std::string* bar_name = bar->FindString(kNameKey);
+      current_folder_.push_back(
+          bar_name ? base::UTF8ToUTF16(*bar_name)
+                   : l10n_util::GetStringUTF16(IDS_BOOKMARK_BAR_FOLDER_NAME));
+      for (const auto& child_value : *children) {
+        if (const base::DictValue* child = child_value.GetIfDict()) {
+          DecodeNode(*child, true);
+        }
+      }
+      current_folder_.pop_back();
+    }
+  }
+  decode_named_folder(*roots, "other", false);
 
   // Opera 20+ uses a custom root.
   if (const base::DictValue* custom_root = roots->FindDict("custom_root")) {
-    decode_named_folder(*custom_root, "unsorted");
-    decode_named_folder(*custom_root, "speedDial");
-    decode_named_folder(*custom_root, "trash");
-    decode_named_folder(*custom_root, "userRoot");
+    decode_named_folder(*custom_root, "unsorted", false);
+    decode_named_folder(*custom_root, "speedDial", false);
+    decode_named_folder(*custom_root, "trash", false);
+    decode_named_folder(*custom_root, "userRoot", false);
   }
 
   return import_result::Success();
 }
 
-void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
+void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict,
+                                      bool in_toolbar) {
   const std::string* type_string = dict.FindString(kTypeKey);
   if (!type_string)
     return;
@@ -120,11 +129,6 @@ void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
       return;
   }
 
-#if 0 /* current unused */
-  std::u16string on_personal_bar_s;
-  bool on_personal_bar = false;
-#endif
-
   const std::string* url = nullptr;
   if (!is_folder) {
     url = dict.FindString(kURLKey);
@@ -139,13 +143,6 @@ void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
 
   const std::string* description = dict.FindString("description");
 
-#if 0 /* current unused */
-  bool on_personal_bar = false;
-  if (const std::string* s = dict.FindString("on personalbar")) {
-    on_personal_bar = (base::LowerCaseEqualsASCII(s, "yes"));
-  }
-#endif
-
   double created_time = 0;
   if (const std::string* s = dict.FindString("created")) {
     if (!base::StringToDouble(*s, &created_time)) {
@@ -159,7 +156,7 @@ void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
   }
 
   user_data_importer::ImportedBookmarkEntry entry;
-  entry.in_toolbar = false;  // on_personal_bar;
+  entry.in_toolbar = in_toolbar;
   entry.is_folder = is_folder;
   entry.title = name;
   entry.nickname = nickname ? *nickname : std::string();
@@ -175,7 +172,7 @@ void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
 
     for (auto& child_value : *children) {
       if (const base::DictValue* child = child_value.GetIfDict()) {
-        DecodeNode(*child);
+        DecodeNode(*child, in_toolbar);
       }
     }
     current_folder_.pop_back();
@@ -185,20 +182,24 @@ void ChromeBookmarkReader::DecodeNode(const base::DictValue& dict) {
 }  // namespace
 
 ImportResult ChromiumImporter::ImportBookMarks() {
-  if (bookmarkfilename_.empty()) {
-    // Vivaldi: Don't call NotifyEnded() here - it ends the entire import
-    // process! The caller (chromium_importer.cpp) already handles item-level
-    // notifications.
-    return import_result::Success();  // nothing to import, but okay.
+  const base::FilePath files[] = {profile_dir_.AppendASCII("Bookmarks"),
+                                  profile_dir_.AppendASCII("AccountBookmarks")};
+
+  ChromeBookmarkReader reader;
+  bool found_any = false;
+  for (const base::FilePath& file : files) {
+    if (!base::PathExists(file)) {
+      continue;
+    }
+    found_any = true;
+    auto result = reader.LoadFile(file);
+    if (!result.has_value()) {
+      return result;
+    }
   }
 
-  base::FilePath file(bookmarkfilename_);
-  ChromeBookmarkReader reader;
-
-  auto result = reader.LoadFile(file);
-
-  if (!result.has_value()) {
-    return result;
+  if (!found_any) {
+    return import_result::Error(IDS_IMPORT_ERROR_BOOKMARK_FILE_NOT_FOUND);
   }
 
   if (!reader.Bookmarks().empty() && !cancelled()) {

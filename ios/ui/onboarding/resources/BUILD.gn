@@ -15,6 +15,10 @@ bundle_data_xcassets("assets") {
     "Assets.xcassets/onboarding_default_browser.imageset/onboarding_default_browser@2x.png",
     "Assets.xcassets/onboarding_default_browser.imageset/onboarding_default_browser@3x.png",
 
+    # onboarding_block_ads_trackers
+    "Assets.xcassets/onboarding_block_ads_trackers.imageset/Contents.json",
+    "Assets.xcassets/onboarding_block_ads_trackers.imageset/onboarding_block_ads_trackers.pdf",
+
     # onboarding_tabs
     "Assets.xcassets/onboarding_tabs.imageset/Contents.json",
     "Assets.xcassets/onboarding_tabs.imageset/onboarding_tabs.pdf",

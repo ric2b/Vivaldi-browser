@@ -25,11 +25,6 @@
 // OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-#ifdef UNSAFE_BUFFERS_BUILD
-// TODO(crbug.com/40285824): Remove this and convert code to safer constructs.
-#pragma allow_unsafe_buffers
-#endif
-
 #include "src/dawn/native/ComputePipeline.h"
 #include "src/dawn/native/ImmediatesLayout.h"
 #include "src/dawn/native/ImmediatesTracker.h"
@@ -156,38 +151,36 @@ TEST_F(ImmediatesTrackerTest, OnPipelineChange) {
 
 // Test immediate setting update dirty bits and contents correctly.
 TEST_F(ImmediatesTrackerTest, SetImmediates) {
-    static constexpr uint32_t rangeOffset = 1u * kImmediateElementByteSize;
-    static constexpr uint32_t dataOffset = 2u;
-    static constexpr uint32_t userImmediateDataSize = 2u * kImmediateElementByteSize;
-    ImmediateMask expected = GetImmediateBlockBits(0u, sizeof(UserImmediates));
+    constexpr size_t kUserImmediateDataStartByteOffset = 0u;
+    constexpr uint32_t offset = 1u * kImmediateElementByteSize;
 
-    size_t userImmediateDataStartByteOffset = 0u;
+    // Since userImmediates are the first members, we know the mask will have exactly one hole
+    // (because offset is 1 element).
+    ImmediateMask expectedDirtyMask = ImmediateMask(0b110);
+
+    std::array<int32_t, 2u> newData = {-6, 8};
     // RenderImmediatesTracker
     {
         RenderImmediatesTestTracker tracker;
-        int32_t userImmediateData[] = {2, 4, -6, 8};
-        tracker.SetImmediates(rangeOffset,
-                              reinterpret_cast<uint8_t*>(&userImmediateData[dataOffset]),
-                              userImmediateDataSize);
-        EXPECT_TRUE(tracker.GetDirtyBits() == expected);
+        tracker.SetImmediates(offset, ByteSpanFromRef(newData));
 
-        uint32_t userImmediateDataRangeOffset = userImmediateDataStartByteOffset + rangeOffset;
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<int32_t>(userImmediateDataRangeOffset),
-                           &userImmediateData[dataOffset], userImmediateDataSize) == 0);
+        EXPECT_TRUE(tracker.GetDirtyBits() == expectedDirtyMask);
+        size_t offsetInTracker = kUserImmediateDataStartByteOffset + offset;
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(newData),
+            tracker.GetContent().GetDataBytes(offsetInTracker, sizeof(newData))));
     }
 
     // ComputeImmediatesTracker
     {
         ComputeImmediatesTestTracker tracker;
-        int32_t userImmediateData[] = {2, 4, -6, 8};
-        tracker.SetImmediates(rangeOffset,
-                              reinterpret_cast<uint8_t*>(&userImmediateData[dataOffset]),
-                              userImmediateDataSize);
-        EXPECT_TRUE(tracker.GetDirtyBits() == expected);
+        tracker.SetImmediates(offset, ByteSpanFromRef(newData));
 
-        uint32_t userImmediateDataRangeOffset = userImmediateDataStartByteOffset + rangeOffset;
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<int32_t>(userImmediateDataRangeOffset),
-                           &userImmediateData[dataOffset], userImmediateDataSize) == 0);
+        EXPECT_TRUE(tracker.GetDirtyBits() == expectedDirtyMask);
+        size_t offsetInTracker = kUserImmediateDataStartByteOffset + offset;
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(newData),
+            tracker.GetContent().GetDataBytes(offsetInTracker, sizeof(newData))));
     }
 
     device.Destroy();
@@ -215,10 +208,12 @@ TEST_F(RenderImmediatesTrackerTest, SetClampFragDepth) {
         clampFragDepthStartOffsetBytes + offsetof(ClampFragDepthArgs, minClampFragDepth);
     size_t maxClampFragDepthOffsetBytes =
         clampFragDepthStartOffsetBytes + offsetof(ClampFragDepthArgs, maxClampFragDepth);
-    EXPECT_TRUE(memcmp(tracker.GetContent().Get<float>(minClampFragDepthOffsetBytes),
-                       &minClampFragDepth, sizeof(float)) == 0);
-    EXPECT_TRUE(memcmp(tracker.GetContent().Get<float>(maxClampFragDepthOffsetBytes),
-                       &maxClampFragDepth, sizeof(float)) == 0);
+    EXPECT_TRUE(std::ranges::equal(ByteSpanFromRef(minClampFragDepth),
+                                   tracker.GetContent().GetDataBytes(minClampFragDepthOffsetBytes,
+                                                                     sizeof(minClampFragDepth))));
+    EXPECT_TRUE(std::ranges::equal(ByteSpanFromRef(maxClampFragDepth),
+                                   tracker.GetContent().GetDataBytes(maxClampFragDepthOffsetBytes,
+                                                                     sizeof(maxClampFragDepth))));
 
     device.Destroy();
 }
@@ -242,10 +237,12 @@ TEST_F(RenderImmediatesTrackerTest, SetFirstIndexOffset) {
             1u << offsetof(RenderImmediateTestConstants, firstInstance) / kImmediateElementByteSize;
         EXPECT_TRUE(tracker.GetDirtyBits() == expected);
 
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(firstVertexByteOffset), &firstVertex,
-                           sizeof(uint32_t)) == 0);
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(firstInstanceByteOffset),
-                           &firstInstance, sizeof(uint32_t)) == 0);
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(firstVertex),
+            tracker.GetContent().GetDataBytes(firstVertexByteOffset, sizeof(firstVertex))));
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(firstInstance),
+            tracker.GetContent().GetDataBytes(firstInstanceByteOffset, sizeof(firstInstance))));
     }
 
     // SetFirstVertex()
@@ -260,8 +257,9 @@ TEST_F(RenderImmediatesTrackerTest, SetFirstIndexOffset) {
             1u << offsetof(RenderImmediateTestConstants, firstVertex) / kImmediateElementByteSize;
         EXPECT_TRUE(tracker.GetDirtyBits() == expected);
 
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(firstVertexByteOffset), &firstVertex,
-                           sizeof(uint32_t)) == 0);
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(firstVertex),
+            tracker.GetContent().GetDataBytes(firstVertexByteOffset, sizeof(firstVertex))));
     }
 
     // SetFirstInstance()
@@ -276,8 +274,9 @@ TEST_F(RenderImmediatesTrackerTest, SetFirstIndexOffset) {
             1u << offsetof(RenderImmediateTestConstants, firstInstance) / kImmediateElementByteSize;
         EXPECT_TRUE(tracker.GetDirtyBits() == expected);
 
-        EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(firstInstanceByteOffset),
-                           &firstInstance, sizeof(uint32_t)) == 0);
+        EXPECT_TRUE(std::ranges::equal(
+            ByteSpanFromRef(firstInstance),
+            tracker.GetContent().GetDataBytes(firstInstanceByteOffset, sizeof(firstInstance))));
     }
 
     device.Destroy();
@@ -310,14 +309,54 @@ TEST_F(ComputeImmediatesTrackerTest, SetNumWorkgroupDimensions) {
         numWorkgroupsStartByteOffset + offsetof(NumWorkgroupsDimensions, numWorkgroupsY);
     size_t numWorkgroupZByteOffset =
         numWorkgroupsStartByteOffset + offsetof(NumWorkgroupsDimensions, numWorkgroupsZ);
-    EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(numWorkgroupXByteOffset), &numWorkgroupsX,
-                       sizeof(uint32_t)) == 0);
+    EXPECT_TRUE(std::ranges::equal(
+        ByteSpanFromRef(numWorkgroupsX),
+        tracker.GetContent().GetDataBytes(numWorkgroupXByteOffset, sizeof(numWorkgroupsX))));
 
-    EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(numWorkgroupYByteOffset), &numWorkgroupsY,
-                       sizeof(uint32_t)) == 0);
-    EXPECT_TRUE(memcmp(tracker.GetContent().Get<uint32_t>(numWorkgroupZByteOffset), &numWorkgroupsZ,
-                       sizeof(uint32_t)) == 0);
+    EXPECT_TRUE(std::ranges::equal(
+        ByteSpanFromRef(numWorkgroupsY),
+        tracker.GetContent().GetDataBytes(numWorkgroupYByteOffset, sizeof(numWorkgroupsY))));
+    EXPECT_TRUE(std::ranges::equal(
+        ByteSpanFromRef(numWorkgroupsZ),
+        tracker.GetContent().GetDataBytes(numWorkgroupZByteOffset, sizeof(numWorkgroupsZ))));
     device.Destroy();
+}
+
+// Regression test: GetImmediateIndexInPipeline must count preceding set bits correctly even for
+// layout offsets >= 32. A 32-bit shift base overflows (UB) for offsets like
+// storageBufferDynamicOffsets (bit 42/43), producing a wrong compacted index. On x86 the shift
+// count is masked mod 32, so `1u << 42` silently becomes `1u << 10`; bit 20 falls strictly between
+// that wrapped boundary and the true boundary at 42, so it is the bit that exposes the bug (it must
+// be counted, but a wrapped prefix mask of only 10 bits would miss it).
+TEST(ImmediatesLayoutTest, IndexInPipelineHandlesHighBitOffsets) {
+    // Set 5 bits below bit 42, one bit between the wrapped (10) and true (42) boundary, plus bits
+    // at/above 42 that must NOT be counted.
+    ImmediateMask mask;
+    for (uint32_t i = 0; i < 5; ++i) {
+        mask.set(ImmediateIndex(i));
+    }
+    mask.set(ImmediateIndex(20u));
+    mask.set(ImmediateIndex(42u));
+    mask.set(ImmediateIndex(50u));
+
+    // Compacted index of bit 42 = count of set bits strictly below 42 = 6.
+    EXPECT_EQ(GetImmediateIndexInPipeline(42u, mask), 6u);
+
+    // A low offset still works (guards against a regression the other direction).
+    EXPECT_EQ(GetImmediateIndexInPipeline(3u, mask), 3u);
+}
+
+// GetImmediateBlockBits must set the correct high bits for members past bit 32. A 32-bit shift base
+// overflows for blocks starting at offsets like storageBufferDynamicOffsets (bit 42/43), producing
+// wrong bits and a corrupt immediate mask.
+TEST(ImmediatesLayoutTest, BlockBitsHandlesHighBitOffsets) {
+    // A 4-slot block starting at byte offset 168 (bit 42) - matches storageBufferDynamicOffsets.
+    ImmediateMask bits = GetImmediateBlockBits(/*byteOffset=*/168u, /*byteSize=*/16u);
+    EXPECT_EQ(bits.count(), 4u);
+    EXPECT_TRUE(bits.test(ImmediateIndex(42u)));
+    EXPECT_TRUE(bits.test(ImmediateIndex(45u)));
+    EXPECT_FALSE(bits.test(ImmediateIndex(41u)));
+    EXPECT_FALSE(bits.test(ImmediateIndex(46u)));
 }
 
 }  // anonymous namespace

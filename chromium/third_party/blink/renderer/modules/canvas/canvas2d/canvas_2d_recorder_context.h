@@ -14,6 +14,7 @@
 #include "base/check.h"
 #include "base/compiler_specific.h"
 #include "base/dcheck_is_on.h"
+#include "base/metrics/histogram_macros.h"
 #include "base/notreached.h"
 #include "cc/paint/paint_canvas.h"
 #include "cc/paint/paint_flags.h"
@@ -23,6 +24,7 @@
 #include "third_party/blink/renderer/bindings/modules/v8/v8_canvas_fill_rule.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_image_smoothing_quality.h"
 #include "third_party/blink/renderer/bindings/modules/v8/v8_typedefs.h"
+#include "third_party/blink/renderer/core/frame/web_feature.h"
 #include "third_party/blink/renderer/core/html/canvas/canvas_performance_monitor.h"
 #include "third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h"
 #include "third_party/blink/renderer/core/typed_arrays/dom_typed_array.h"
@@ -40,6 +42,7 @@
 #include "third_party/blink/renderer/platform/heap/collection_support/heap_vector.h"
 #include "third_party/blink/renderer/platform/heap/forward.h"  // IWYU pragma: keep (blink::Visitor)
 #include "third_party/blink/renderer/platform/heap/member.h"
+#include "third_party/blink/renderer/platform/instrumentation/use_counter.h"
 #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
 #include "third_party/blink/renderer/platform/wtf/math_extras.h"
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
@@ -356,33 +359,10 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
   };
 
   enum class OverdrawOp {
-    // Must remain in sync with CanvasOverdrawOp defined in
-    // tools/metrics/histograms/enums.xml
-    //
-    // Note: Several enum values are now obsolete because the use cases they
-    // covered were removed because they had low incidence rates in real-world
-    // web content.
-
-    kNone = 0,  // Not used in histogram
-
-    kTotal = 1,  // Counts total number of overdraw optimization hits.
-
-    // Ops. These are mutually exclusive for a given overdraw hit.
-    kClearRect = 2,
-    // kFillRect = 3,  // Removed due to low incidence
-    // kPutImageData = 4,  // Removed due to low incidence
-    kDrawImage = 5,
-    kContextReset = 6,
-    // kClearForSrcBlendMode = 7,  // Removed due to low incidence
-
-    // Modifiers
-    kHasTransform = 9,
-    // kSourceOverBlendMode = 10,  // Removed due to low incidence
-    // kClearBlendMode = 11,  // Removed due to low incidence
-    kHasClip = 12,
-    kHasClipAndTransform = 13,
-
-    kMaxValue = kHasClipAndTransform,
+    kNone = 0,
+    kClearRect,
+    kDrawImage,
+    kContextReset,
   };
 
   struct UsageCounters {
@@ -470,7 +450,6 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
   virtual void DisableAcceleration() {}
 
   virtual bool IsPaint2D() const { return false; }
-  void WillOverwriteCanvas(OverdrawOp);
 
   void SetColorScheme(mojom::blink::ColorScheme color_scheme) {
     if (color_scheme == color_scheme_) {
@@ -623,7 +602,8 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
                          const gfx::RectF& src_rect,
                          const gfx::RectF& dst_rect,
                          const SkSamplingOptions&,
-                         const cc::PaintFlags*);
+                         const cc::PaintFlags*,
+                         RespectImageOrientationEnum);
   void ClipInternal(const Path&,
                     const V8CanvasFillRule& winding_rule,
                     cc::UsePaintCache);
@@ -649,9 +629,6 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
 
   template <typename T>
   bool ValidateRectForCanvas(T x, T y, T width, T height);
-
-  template <typename T>
-  void AdjustRectForCanvas(T& x, T& y, T& width, T& height);
 
   bool RectContainsTransformedRect(const gfx::RectF&, const SkIRect&) const;
 
@@ -799,7 +776,13 @@ ALWAYS_INLINE void Canvas2DRecorderContext::CheckOverdraw(
     }
   }
 
-  WillOverwriteCanvas(overdraw_op);
+  auto* host = GetCanvasRenderingContextHost();
+  if (host) {  // CSS paint use cases not counted.
+    UseCounter::Count(GetTopExecutionContext(),
+                      WebFeature::kCanvasRenderingContext2DHasOverdraw);
+  }
+
+  Recorder()->RestartCurrentLayer();
 }
 
 template <Canvas2DRecorderContext::OverdrawOp CurrentOverdrawOp,
@@ -971,22 +954,6 @@ bool Canvas2DRecorderContext::ValidateRectForCanvas(T x,
                                                     T height) {
   return (std::isfinite(x) && std::isfinite(y) && std::isfinite(width) &&
           std::isfinite(height) && (width || height));
-}
-
-template <typename T>
-void Canvas2DRecorderContext::AdjustRectForCanvas(T& x,
-                                                  T& y,
-                                                  T& width,
-                                                  T& height) {
-  if (width < 0) {
-    width = -width;
-    x -= width;
-  }
-
-  if (height < 0) {
-    height = -height;
-    y -= height;
-  }
 }
 
 ALWAYS_INLINE void Canvas2DRecorderContext::SetTransform(

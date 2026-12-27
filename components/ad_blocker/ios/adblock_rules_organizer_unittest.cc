@@ -75,7 +75,7 @@ scoped_refptr<CompiledRules> BuildCompiledRules(std::string rules,
 }  // namespace
 
 TEST(AdBlockRulesOrganizerTest, Empty) {
-  base::Value result = OrganizeRules({}, {});
+  std::optional<base::DictValue> result = OrganizeRules({}, false, {}, {}, {});
   std::string expected(R"===({
     "ios-content-blocker-rules": [],
     "non-ios-rules-and-metadata": {
@@ -94,8 +94,9 @@ TEST(AdBlockRulesOrganizerTest, Empty) {
     }
   })===");
 
+  EXPECT_TRUE(result);
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(PrettyPrint(result), expected);
+  EXPECT_EQ(PrettyPrint(base::Value(std::move(*result))), expected);
 }
 
 TEST(AdBlockRulesOrganizerTest, NetworkRules) {
@@ -227,7 +228,8 @@ TEST(AdBlockRulesOrganizerTest, NetworkRules) {
   })===",
                                        "dummy3")});
 
-  base::Value result = OrganizeRules({rules}, {});
+  std::optional<base::DictValue> result =
+      OrganizeRules({rules}, false, {}, {}, {});
   std::string expected(R"===({
     "ios-content-blocker-rules": [
       "[{\"test_id\":505},{\"test_id\":506},{\"test_id\":503},{\"test_id\":504},{\"test_id\":501},{\"test_id\":502},{\"test_id\":100},{\"test_id\":101},{\"test_id\":105},{\"test_id\":106},{\"test_id\":300},{\"test_id\":301},{\"test_id\":305},{\"test_id\":306},{\"action\":{\"type\":\"block\"},\"trigger\":{\"url-filter\":\"^[a-z][a-z+.-]*:\\\\/\\\\/[^/]*@\"}}]",
@@ -255,8 +257,9 @@ TEST(AdBlockRulesOrganizerTest, NetworkRules) {
     }
   })===");
 
+  EXPECT_TRUE(result);
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(PrettyPrint(result), expected);
+  EXPECT_EQ(PrettyPrint(base::Value(std::move(*result))), expected);
 }
 
 TEST(AdBlockRulesOrganizerTest, CosmeticRules) {
@@ -443,7 +446,8 @@ TEST(AdBlockRulesOrganizerTest, CosmeticRules) {
   })===",
                                        "dummy2")});
 
-  base::Value result = OrganizeRules({rules}, {});
+  std::optional<base::DictValue> result =
+      OrganizeRules({rules}, false, {}, {}, {});
   std::string expected_specific_rules = FormatRules({R"===({
                 "trigger": {
                   "url-filter": ".*",
@@ -542,8 +546,9 @@ TEST(AdBlockRulesOrganizerTest, CosmeticRules) {
     }
   })===");
 
+  EXPECT_TRUE(result);
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(PrettyPrint(result), expected);
+  EXPECT_EQ(PrettyPrint(base::Value(std::move(*result))), expected);
 }
 
 TEST(AdBlockRulesOrganizerTest, SnippetRules) {
@@ -670,7 +675,8 @@ TEST(AdBlockRulesOrganizerTest, SnippetRules) {
   })===",
                                        "dummy2")});
 
-  base::Value result = OrganizeRules(rules, {});
+  std::optional<base::DictValue> result =
+      OrganizeRules(rules, false, {}, {}, {});
   std::string expected(R"===({
     "ios-content-blocker-rules": [],
     "non-ios-rules-and-metadata": {
@@ -723,7 +729,8 @@ TEST(AdBlockRulesOrganizerTest, SnippetRules) {
     }
   })===");
 
+  EXPECT_TRUE(result);
   ASSERT_TRUE(FormatJSON(expected));
-  EXPECT_EQ(PrettyPrint(result), expected);
+  EXPECT_EQ(PrettyPrint(base::Value(std::move(*result))), expected);
 }
 }  // namespace adblock_filter

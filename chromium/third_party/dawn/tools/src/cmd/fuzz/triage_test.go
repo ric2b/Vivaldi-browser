@@ -28,6 +28,9 @@
 package main
 
 import (
+	"bytes"
+	"io"
+	"os"
 	"testing"
 
 	"dawn.googlesource.com/dawn/tools/src/oswrapper"
@@ -107,6 +110,7 @@ func TestGenerateTriageReport(t *testing.T) {
 				osWrapper:  wrapper,
 				triageFile: "some-crash-file",
 				fuzzMode:   FuzzModeIr,
+				timeout:    60,
 			},
 			fuzzer: "tint_ir_fuzzer",
 		},
@@ -119,12 +123,20 @@ func TestGenerateTriageReport(t *testing.T) {
 		irInput:       "$B1: { ... }",
 		failingPass:   "tint::glsl::writer::IRFuzzer",
 		verboseOut: []byte(`
+SomeOtherConfig{
+  foo: bar
+}
+=========================================================
 == IR dump before glsl.Printer:
 $B1: {
   # Root block
 }
 ========
 
+SubstituteOverridesConfig{
+  map: []
+}
+=========================================================
 == IR dump before glsl.Printer:
 $B1: {
   # Root block - modified
@@ -150,10 +162,11 @@ $B1: {
 	require.Contains(t, reportStr, "### Original File\n`some-crash-file`")
 	require.Contains(t, reportStr, "### Reproduction File\n`some-crash-file.repro` (identical to original)")
 	require.Contains(t, reportStr, "## Reproduction Instructions")
-	require.Contains(t, reportStr, "tint_ir_fuzzer --verbose --dump-ir=true --filter=tint::glsl::writer::IRFuzzer some-crash-file.repro")
+	require.Contains(t, reportStr, "tint_ir_fuzzer -timeout=60 --verbose --dump-ir=true --filter=tint::glsl::writer::IRFuzzer some-crash-file.repro")
 	require.Contains(t, reportStr, "## Failing Pass\n`tint::glsl::writer::IRFuzzer`")
 	require.Contains(t, reportStr, "## Transforms Run\n```\nglsl.Printer\nglsl.Printer\n```")
 	require.Contains(t, reportStr, "## Failing Transform\n`glsl.Printer`")
+	require.Contains(t, reportStr, "## Failing Transform Config\n```\nSubstituteOverridesConfig{\n  map: []\n}\n```")
 	require.Contains(t, reportStr, "## IR Dump before failure\n\n```\n$B1: {\n  # Root block - modified\n}\n```")
 	require.Contains(t, reportStr, "## Crash Stack\n```\n#0 0x12345 in __sanitizer_print_stack_trace\n")
 }
@@ -167,6 +180,7 @@ func TestGenerateTriageReportResilience(t *testing.T) {
 				osWrapper:  wrapper,
 				triageFile: "some-crash-file",
 				fuzzMode:   FuzzModeIr,
+				timeout:    60,
 			},
 			fuzzer: "tint_ir_fuzzer",
 		},
@@ -194,9 +208,54 @@ func TestGenerateTriageReportResilience(t *testing.T) {
 	require.Contains(t, reportStr, "# Triage Report for some-crash-file")
 	require.Contains(t, reportStr, "## Reproduction Instructions")
 	// Should not have --filter, and should have single spaces
-	require.Contains(t, reportStr, "tint_ir_fuzzer --verbose --dump-ir=true some-crash-file.repro")
+	require.Contains(t, reportStr, "tint_ir_fuzzer -timeout=60 --verbose --dump-ir=true some-crash-file.repro")
 	require.Contains(t, reportStr, "## Failing Pass\n`Unknown (failed to identify from fuzzer output)`")
 	require.Contains(t, reportStr, "## Transforms Run\n```\nNone\n```")
 	require.Contains(t, reportStr, "## Failing Transform\n`Unknown`")
+	require.Contains(t, reportStr, "## Failing Transform Config\nNone")
 	require.Contains(t, reportStr, "## Crash Stack\n```\nUnknown (failed to extract stack trace)\n```")
+}
+
+func TestGenerateTriageReportTemporaryOut(t *testing.T) {
+	wrapper := oswrapper.CreateFSTestOSWrapper()
+
+	tc := &triageConfig{
+		taskConfig: &taskConfig{
+			mainConfig: mainConfig{
+				osWrapper:    wrapper,
+				triageFile:   "some-crash-file",
+				fuzzMode:     FuzzModeIr,
+				timeout:      60,
+				temporaryOut: true,
+			},
+			fuzzer: "tint_ir_fuzzer",
+		},
+		inputBase:     "some-crash-file",
+		reproFile:     "some-crash-file.repro",
+		logFile:       "some-crash-file.triage.log",
+		reportFile:    "some-crash-file.triage.md",
+		reproStatus:   ReproStatusIdentical,
+		inputsDisplay: "## IR Input\n```\n$B1: { ... }\n```\n",
+		irInput:       "$B1: { ... }",
+		failingPass:   "tint::glsl::writer::IRFuzzer",
+		verboseOut:    []byte("some log"),
+	}
+
+	// Capture stdout
+	oldStdout := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+
+	err := generateTriageReport(tc)
+
+	w.Close()
+	os.Stdout = oldStdout
+
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	output := buf.String()
+
+	require.Contains(t, output, "WARNING: Repro file and logs were saved to a temporary directory and will not be retained.")
 }

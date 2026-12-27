@@ -29,6 +29,8 @@
 #include "chrome/browser/enterprise/browser_management/browser_management_service.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
 #include "chrome/browser/glic/actor/glic_actor_policy_checker.h"
+#include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_coordinator.h"
+#include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_types.h"
 #include "chrome/browser/glic/glic_enums.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_pref_names_internal.h"
@@ -63,6 +65,8 @@
 #include "components/subscription_eligibility/subscription_eligibility_service.h"
 #include "components/variations/service/variations_service.h"
 #include "components/variations/service/variations_service_utils.h"
+#include "content/public/common/content_switches.h"
+#include "ui/base/device_form_factor.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "chromeos/ash/components/browser_context_helper/browser_context_helper.h"  // nogncheck
@@ -74,6 +78,7 @@
 
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/android_info.h"
+#include "base/android/device_info.h"
 #endif
 
 namespace glic {
@@ -109,7 +114,9 @@ constexpr char kDefaultEnabledCountries[] =
     "ae,am,ao,aq,az,ba,bf,bh,bi,bj,bw,cd,cf,cg,ci,cm,cv,dj,dz,eg,eh,er,et,ga,"
     "ge,gh,gm,gn,gq,gw,il,iq,jo,ke,kg,km,kw,kz,lb,lr,ls,ly,ma,md,me,mg,mk,ml,"
     "mr,mu,mw,mz,na,ne,ng,om,pr,ps,qa,rs,rw,sa,sc,sd,sl,sn,so,ss,st,sz,td,tg,"
-    "tj,tm,tn,tz,ua,ug,um,uz,vi,xk,ye,za,zm,zw";
+    "tj,tm,tn,tz,ua,ug,um,uz,vi,xk,ye,za,zm,zw,"
+    // Phase 4
+    "ai,bm,fk,gb,gg,gi,gs,im,io,je,ky,ms,sh,tc,vg";
 #endif
 
 // Feature flag kGlicLocaleFiltering controls whether locale filtering is
@@ -137,6 +144,21 @@ constexpr char kDefaultEnabledLocales[] =
 #endif  // BUILDFLAG(IS_CHROMEOS)
 #endif  // BUILDFLAG(IS_ANDROID)
     ;
+
+bool IsAnyEntryPointEnabled(Profile* profile) {
+  bool is_button_enabled =
+      profile->GetPrefs()->GetBoolean(glic::prefs::kGlicPinnedToTabstrip);
+  bool is_shortcut_enabled = g_browser_process->local_state()->GetBoolean(
+      glic::prefs::kGlicLauncherEnabled);
+  return is_button_enabled || is_shortcut_enabled;
+}
+
+void SetAnyEntryPointEnabledForTesting(Profile* profile, bool is_enabled) {
+  profile->GetPrefs()->SetBoolean(glic::prefs::kGlicPinnedToTabstrip,
+                                  is_enabled);
+  g_browser_process->local_state()->SetBoolean(
+      glic::prefs::kGlicLauncherEnabled, is_enabled);
+}
 
 namespace {
 
@@ -391,8 +413,10 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
 
   result.feature_flag_enabled = base::FeatureList::IsEnabled(features::kGlic);
   if (country_override.has_value()) {
-    result.allowed_by_country_filter = EvaluateCountryEnablement(
-        country_override->first, country_override->second);
+    result.allowed_by_country_filter =
+        GlicEnabling::IsRetailDemoModeDesktop() ||
+        EvaluateCountryEnablement(country_override->first,
+                                  country_override->second);
   } else {
     result.allowed_by_country_filter = global_enabling.IsCountryEnabled();
   }
@@ -448,7 +472,7 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
       result.share_image_allowed = false;
     } else {
       if (identity_manager->HasAccountWithRefreshTokenInPersistentErrorState(
-              primary_account.account_id)) {
+              primary_account.GetAccountId())) {
         result.primary_account_is_fully_signed_in = false;
       }
 
@@ -534,14 +558,26 @@ GlicEnabling::ProfileEnablement ComputeProfileEnablement(
 
 }  // namespace
 
-// static
-void GlicEnabling::SetBypassEnablementChecksForTesting(bool bypass) {
-  g_bypass_enablement_checks_for_testing = bypass;
-}
+GlicEnabling::ScopedBypassEnablementChecksForTesting::
+    ScopedBypassEnablementChecksForTesting()
+    : auto_reset_(&g_bypass_enablement_checks_for_testing, true) {}
+
+GlicEnabling::ScopedBypassEnablementChecksForTesting::
+    ~ScopedBypassEnablementChecksForTesting() = default;
 
 // static
 void GlicEnabling::SetSystemRequirementMetForTesting(std::optional<bool> met) {
   g_system_requirement_met_for_testing = met;
+}
+
+// static
+bool GlicEnabling::IsRetailDemoModeDesktop() {
+#if BUILDFLAG(IS_ANDROID)
+  return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_DESKTOP &&
+         base::android::device_info::is_retail_demo_mode();
+#else
+  return false;
+#endif
 }
 
 // static
@@ -729,13 +765,37 @@ bool GlicGlobalEnabling::IsSystemRequirementMet() const {
     return *g_system_requirement_met_for_testing;
   }
   static const bool supported_system_requirements = [] {
-    if (base::SysInfo::AmountOfTotalPhysicalMemory() <
-        base::MiBU(base::saturated_cast<uint64_t>(
-            features::kGlicMinRequiredRamMb.Get()))) {
-      return false;
+    if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
+            switches::kTestType)) {
+      if (base::SysInfo::AmountOfTotalPhysicalMemory() <
+          base::MiB(base::saturated_cast<uint64_t>(
+              features::kGlicMinRequiredRamMb.Get()))) {
+        return false;
+      }
     }
+
+#if BUILDFLAG(IS_ANDROID)
+    if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
+            switches::kTestType)) {
+      ui::DeviceFormFactor form_factor = ui::GetDeviceFormFactor();
+
+      // GetDeviceFormFactor() reports an unfolded foldable as a tablet, so
+      // check is_foldable() directly to allow foldables in either posture
+      // without kGlicAndroidTablet.
+      bool form_factor_allowed =
+          form_factor == ui::DEVICE_FORM_FACTOR_PHONE ||
+          form_factor == ui::DEVICE_FORM_FACTOR_FOLDABLE ||
+          base::android::device_info::is_foldable() ||
+          form_factor == ui::DEVICE_FORM_FACTOR_DESKTOP ||
+          (form_factor == ui::DEVICE_FORM_FACTOR_TABLET &&
+           base::FeatureList::IsEnabled(features::kGlicAndroidTablet));
+      if (!form_factor_allowed) {
+        return false;
+      }
+    }
+#endif
 #if BUILDFLAG(IS_CHROMEOS)
-    constexpr base::ByteSize kMinimumMemoryThreshold = base::GiBU(7);
+    constexpr base::ByteSize kMinimumMemoryThreshold = base::GiB(7);
     const bool bypass_cbx_requirement =
         GlicEnabling::IsLikelyDogfoodClient() &&
         base::SysInfo::AmountOfTotalPhysicalMemory() >= kMinimumMemoryThreshold;
@@ -786,6 +846,10 @@ bool GlicEnabling::IsOsVersionSupported() {
 
 bool GlicGlobalEnabling::IsCountryEnabled() {
   if (is_country_enabled_) {
+    return true;
+  }
+  if (GlicEnabling::IsRetailDemoModeDesktop()) {
+    is_country_enabled_ = true;
     return true;
   }
   LastCheckedCountries current_countries{delegate_->GetPermanentCountryCode(),
@@ -920,6 +984,11 @@ bool GlicEnabling::IsEnabledForFirstRunProfile(
     std::string_view permanent_country,
     std::string_view session_country,
     const AccountInfo& account_info) {
+  // Chrome First Run dedicated checks should go first before 'general' GiC
+  // eligibility checks.
+  if (!CanUseAdultFeatures(account_info.GetAccountCapabilities())) {
+    return false;
+  }
   return ComputeProfileEnablement(
              profile, std::make_pair(permanent_country, session_country),
              &account_info)
@@ -1022,6 +1091,15 @@ bool GlicEnabling::IsEligibleForGlicTieredRollout(Profile* profile) {
   if (!subscription_eligibility_service) {
     return false;
   }
+  // When `kGlicSubscriptionBenefitsEligibility` is enabled, rollout eligibility
+  // is determined by the synced subscription benefits priority pref instead of
+  // the AI subscription tier.
+  if (base::FeatureList::IsEnabled(
+          features::kGlicSubscriptionBenefitsEligibility)) {
+    return features::HasAnyEligibleGlicBenefit(
+        subscription_eligibility_service->GetSubscriptionBenefits(),
+        features::GetGlicEligibleBenefits());
+  }
   return base::FeatureList::IsEnabled(features::kGlicTieredRolloutV2) &&
          features::GetGlicTieredRolloutV2EligibleTiers().contains(
              subscription_eligibility_service->GetAiSubscriptionTier());
@@ -1071,11 +1149,18 @@ bool GlicEnabling::ShouldShowWebActuationToggle() const {
   }
 
   // Google one User
-  // If not managed, we check consumer subscription tiers.
+  // If not managed, we check consumer subscription eligibility.
+  const bool use_subscription_benefits = base::FeatureList::IsEnabled(
+      features::kGlicSubscriptionBenefitsEligibility);
   const base::flat_set<int32_t>& allowed_tiers =
       glic::GlicActorPolicyChecker::GetActorEligibleTiers();
-  // If no tiers are allowed, the toggle should never be shown.
-  if (allowed_tiers.empty()) {
+  base::flat_set<std::string> allowed_benefits;
+  if (use_subscription_benefits) {
+    allowed_benefits = features::GetGlicActorEligibleBenefits();
+  }
+  // If nothing is configured as eligible, the toggle should never be shown.
+  if (use_subscription_benefits ? allowed_benefits.empty()
+                                : allowed_tiers.empty()) {
     return false;
   }
 
@@ -1093,6 +1178,10 @@ bool GlicEnabling::ShouldShowWebActuationToggle() const {
     auto* subscription_service = subscription_eligibility::
         SubscriptionEligibilityServiceFactory::GetForProfile(profile_);
     CHECK(subscription_service);
+    if (use_subscription_benefits) {
+      return features::HasAnyEligibleGlicBenefit(
+          subscription_service->GetSubscriptionBenefits(), allowed_benefits);
+    }
     return allowed_tiers.contains(
         subscription_service->GetAiSubscriptionTier());
   }
@@ -1176,7 +1265,7 @@ bool GlicEnabling::IsContextualMenuItemEnabled(
 }
 
 // static
-bool GlicEnabling::IsSelectionPromptEnabledForProfile(Profile* profile) {
+bool GlicEnabling::IsInlineCueEnabledForProfile(Profile* profile) {
   return IsEnabledForProfile(profile) &&
          base::FeatureList::IsEnabled(features::kGlicSelectionPrompt);
 }
@@ -1200,7 +1289,8 @@ ParseGeminiEnterpriseSettings(const base::DictValue& dict) {
   const std::string* project_id = dict.FindString("project_id");
   const std::string* app_id = dict.FindString("app_id");
   const std::string* location = dict.FindString("location");
-  if (project_id && app_id && location) {
+  auto is_valid = [](const std::string* s) { return s && !s->empty(); };
+  if (is_valid(project_id) && is_valid(app_id) && is_valid(location)) {
     glic::mojom::GeminiEnterpriseSettings settings;
     settings.project_id = *project_id;
     settings.app_id = *app_id;
@@ -1231,14 +1321,14 @@ GlicEnabling::GetGeminiEnterpriseSettings(Profile* profile) {
       if (auto settings = ParseGeminiEnterpriseSettings(parsed_json->GetDict());
           settings.has_value()) {
         return settings;
-      } else {
-        LOG(ERROR) << "Gemini Enterprise settings override is missing "
-                      "required fields.";
       }
-    } else {
-      LOG(ERROR) << "Gemini Enterprise settings override is not a valid "
-                    "JSON dictionary.";
+      LOG(ERROR) << "Gemini Enterprise settings override is missing required "
+                    "fields or contains empty values.";
+      return std::nullopt;
     }
+    LOG(ERROR) << "Gemini Enterprise settings override is not a valid "
+                  "JSON dictionary.";
+    return std::nullopt;
   }
 
   if (!IsEnterpriseAccount(profile)) {
@@ -1329,7 +1419,8 @@ bool GlicEnabling::HasConsented() const {
 // static
 prefs::FreStatus GlicEnabling::GetCompletedFre(Profile* profile) {
   if (base::FeatureList::IsEnabled(
-          features::kGlicExperimentalTriggeringOptInBypass)) {
+          features::kGlicExperimentalTriggeringOptInBypass) ||
+      IsRetailDemoModeDesktop()) {
     return prefs::FreStatus::kCompleted;
   }
   return static_cast<prefs::FreStatus>(
@@ -1370,6 +1461,19 @@ bool GlicEnabling::IsExperimentalTriggeringUserControlled() const {
   const PrefService::Preference* pref = profile_->GetPrefs()->FindPreference(
       prefs::kGlicExperimentalTriggeringEnabled);
   return pref && !pref->IsManaged();
+}
+
+bool GlicEnabling::ShouldShowExperimentalTriggeringToggle() const {
+  if (!base::FeatureList::IsEnabled(features::kGlicExperimentalTriggering)) {
+    return false;
+  }
+  if (!ShouldShowWebActuationToggle()) {
+    return false;
+  }
+  if (!IsExperimentalTriggeringUserControlled()) {
+    return false;
+  }
+  return !IsExperimentalTriggeringEnabledDefault();
 }
 
 void GlicEnabling::SetUserEnabledActuationOnWeb(bool enabled) {
@@ -1511,6 +1615,12 @@ std::optional<int> GlicEnabling::GetExperimentalTriggeringVersion() const {
   return kExperimentalTriggeringVersion;
 }
 
+base::flat_set<std::string>
+GlicEnabling::GetExperimentalTriggeringCapabilities() const {
+  return GlicExperimentalTriggeringCoordinator::GetCapabilities(
+      GetExperimentalTriggeringState());
+}
+
 RequiredExperimentalOptIn GlicEnabling::GetRequiredExperimentalOptIn() const {
   if (!HasConsented()) {
     return RequiredExperimentalOptIn::kGlic;
@@ -1635,6 +1745,11 @@ void GlicEnabling::OnAiSubscriptionTierUpdated(int32_t new_subscription_tier) {
   UpdateEnabledStatus();
 }
 
+void GlicEnabling::OnSubscriptionBenefitsUpdated(
+    const base::flat_set<std::string>& subscription_benefits) {
+  UpdateEnabledStatus();
+}
+
 void GlicEnabling::OnErrorStateOfRefreshTokenUpdatedForAccount(
     const CoreAccountInfo& account_info,
     const GoogleServiceAuthError& error,
@@ -1659,10 +1774,12 @@ void GlicEnabling::UpdateEnabledStatus() {
       profile_->GetPrefs()->SetBoolean(prefs::kGlicPreviouslyNotAllowed, true);
     }
   }
-  if (ProfileAttributesEntry* entry =
-          profile_attributes_storage_->GetProfileAttributesWithPath(
-              profile_->GetPath())) {
-    entry->SetIsGlicEligible(IsAllowed());
+  if (profile_attributes_storage_) {
+    if (ProfileAttributesEntry* entry =
+            profile_attributes_storage_->GetProfileAttributesWithPath(
+                profile_->GetPath())) {
+      entry->SetIsGlicEligible(IsAllowed());
+    }
   }
   enable_changed_callback_list_.Notify();
   show_settings_page_changed_callback_list_.Notify();

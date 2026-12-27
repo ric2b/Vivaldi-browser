@@ -6,16 +6,16 @@ import {assert} from 'chai';
 import sinon from 'sinon';
 
 import * as Host from '../../../core/host/host.js';
+import * as SDK from '../../../core/sdk/sdk.js';
 import {mockAidaClient, MockAidaPayloadLimitError, MockAidaQuotaError} from '../../../testing/AiAssistanceHelpers.js';
-import {
-  describeWithEnvironment,
-} from '../../../testing/EnvironmentHelpers.js';
+import {setupLocaleHooks} from '../../../testing/LocaleHelpers.js';
 import * as AiAssistance from '../ai_assistance.js';
 
 function mockConversationContext(): AiAssistance.AiAgent.ConversationContext<unknown> {
-  return new (class extends AiAssistance.AiAgent.ConversationContext<unknown>{
-    override getURL(): string {
-      return 'https://origin.test';
+  return new (class extends AiAssistance.AiAgent.ConversationContext<unknown> {
+    override readonly jslogContext = 'ai-context-file' as const;
+    override getOrigin(): SDK.SecurityOrigin.SecurityOrigin {
+      return SDK.SecurityOrigin.SecurityOrigin.create('https://origin.test');
     }
 
     override getItem(): unknown {
@@ -56,9 +56,14 @@ class AiAgentMock extends AiAssistance.AiAgent.AiAgent<unknown> {
       ): void {
     this.declareFunction(name, declaration);
   }
+
+  disableServerSideLoggingForTest(): void {
+    this.disableServerSideLogging();
+  }
 }
 
-describeWithEnvironment('AiAgent', () => {
+describe('AiAgent', () => {
+  setupLocaleHooks();
   describe('buildRequest', () => {
     beforeEach(() => {
       sinon.stub(crypto, 'randomUUID').returns('sessionId' as `${string}-${string}-${string}-${string}-${string}`);
@@ -103,7 +108,7 @@ describeWithEnvironment('AiAgent', () => {
     it('builds a request with logging', async () => {
       const agent = new AiAgentMock({
         aidaClient: mockAidaClient(),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       assert.isFalse(
           agent.buildRequest({text: 'test input'}, Host.AidaClient.Role.USER).metadata?.disable_user_content_logging);
@@ -112,7 +117,7 @@ describeWithEnvironment('AiAgent', () => {
     it('builds a request without logging', async () => {
       const agent = new AiAgentMock({
         aidaClient: mockAidaClient(),
-        serverSideLoggingEnabled: false,
+        serverSideLoggingAllowed: false,
       });
       assert.isTrue(agent
                         .buildRequest(
@@ -126,7 +131,7 @@ describeWithEnvironment('AiAgent', () => {
     it('builds a request with input', async () => {
       const agent = new AiAgentMock({
         aidaClient: mockAidaClient(),
-        serverSideLoggingEnabled: false,
+        serverSideLoggingAllowed: false,
       });
       const request = agent.buildRequest({text: 'test input'}, Host.AidaClient.Role.USER);
       assert.deepEqual(request.current_message?.parts[0], {text: 'test input'});
@@ -192,7 +197,7 @@ describeWithEnvironment('AiAgent', () => {
         aidaClient: mockAidaClient([[{
           explanation: 'answer',
         }]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       const fact: Host.AidaClient.RequestFact = {text: 'This is a fact', metadata: {source: 'devtools'}};
       agent.addFact(fact);
@@ -206,7 +211,7 @@ describeWithEnvironment('AiAgent', () => {
         aidaClient: mockAidaClient([[{
           explanation: 'answer',
         }]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       const f1: Host.AidaClient.RequestFact = {text: 'f1', metadata: {source: 'devtools'}};
       const f2 = {text: 'f2', metadata: {source: 'devtools'}};
@@ -233,7 +238,7 @@ describeWithEnvironment('AiAgent', () => {
         aidaClient: mockAidaClient([[{
           explanation: 'answer',
         }]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
       await Array.fromAsync(agent.run('question', {selected: null}));
 
@@ -256,7 +261,7 @@ describeWithEnvironment('AiAgent', () => {
         aidaClient: mockAidaClient([[{
           explanation: 'answer',
         }]]),
-        serverSideLoggingEnabled: true,
+        serverSideLoggingAllowed: true,
       });
 
       const controller = new AbortController();
@@ -269,7 +274,42 @@ describeWithEnvironment('AiAgent', () => {
     });
   });
 
+  describe('disableServerSideLogging', () => {
+    it('disables server-side logging when called', async () => {
+      const agent = new AiAgentMock({
+        aidaClient: mockAidaClient(),
+        serverSideLoggingAllowed: true,
+      });
+
+      assert.isFalse(
+          agent.buildRequest({text: 'test input'}, Host.AidaClient.Role.USER).metadata?.disable_user_content_logging);
+
+      agent.disableServerSideLoggingForTest();
+      assert.isTrue(
+          agent.buildRequest({text: 'test input'}, Host.AidaClient.Role.USER).metadata?.disable_user_content_logging);
+    });
+
+    it('keeps logging disabled when initialized with serverSideLoggingAllowed: false', async () => {
+      const agent = new AiAgentMock({
+        aidaClient: mockAidaClient(),
+        serverSideLoggingAllowed: false,
+      });
+
+      assert.isTrue(
+          agent.buildRequest({text: 'test input'}, Host.AidaClient.Role.USER).metadata?.disable_user_content_logging);
+    });
+  });
+
   describe('run', () => {
+    it('returns early when enhanced query is empty and no multimodal input is provided', async () => {
+      const aidaClient = mockAidaClient();
+      const agent = new AiAgentMock({
+        aidaClient,
+      });
+      const responses = await Array.fromAsync(agent.run('   ', {selected: null}));
+      assert.deepEqual(responses, []);
+    });
+
     describe('partial yielding for answers', () => {
       it('should yield partial answer with final answer at the end', async () => {
         const agent = new AiAgentMock({
@@ -387,13 +427,14 @@ describeWithEnvironment('AiAgent', () => {
   });
 
   describe('ConversationContext', () => {
-    function getTestContext(url: string) {
+    function getTestContext(originString: string): AiAssistance.AiAgent.ConversationContext<undefined> {
       class TestContext extends AiAssistance.AiAgent.ConversationContext<undefined> {
+        override readonly jslogContext = 'ai-context-file' as const;
         override getTitle(): string {
           throw new Error('Method not implemented.');
         }
-        override getURL(): string {
-          return url;
+        override getOrigin(): SDK.SecurityOrigin.SecurityOrigin {
+          return SDK.SecurityOrigin.SecurityOrigin.create(originString);
         }
         override getItem(): undefined {
           return undefined;
@@ -401,84 +442,29 @@ describeWithEnvironment('AiAgent', () => {
       }
       return new TestContext();
     }
+
     it('checks context origins', () => {
-      const tests: Array<{dataOrigin: string, establishedOrigin: string | undefined, isAllowed: boolean}> = [
-        {
-          dataOrigin: 'https://google.test',
-          establishedOrigin: 'https://google.test',
-          isAllowed: true,
-        },
-        {
-          dataOrigin: 'https://google.test',
-          establishedOrigin: 'about:blank',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'https://google.test',
-          establishedOrigin: 'https://www.google.test',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'https://a.test',
-          establishedOrigin: 'https://b.test',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'https://a.test',
-          establishedOrigin: 'file:///tmp',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'https://a.test',
-          establishedOrigin: 'http://a.test',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'null',
-          establishedOrigin: 'null',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'null',
-          establishedOrigin: undefined,
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'data:',
-          establishedOrigin: 'data:',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'about://',
-          establishedOrigin: 'about://',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'about:srcdoc',
-          establishedOrigin: 'about:srcdoc',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'detached',
-          establishedOrigin: 'detached',
-          isAllowed: false,
-        },
-        {
-          dataOrigin: 'trace-1-10',
-          establishedOrigin: 'trace-1-10',
-          isAllowed: true,
-        },
-        {
-          dataOrigin: 'trace-1-10',
-          establishedOrigin: 'trace-1-20',
-          isAllowed: false,
-        },
-      ];
-      for (const test of tests) {
-        assert.strictEqual(
-            getTestContext(test.dataOrigin).isOriginAllowed(test.establishedOrigin), test.isAllowed,
-            `Checking origin ${test.dataOrigin} against ${test.establishedOrigin}`);
+      function isAllowed(opts: {newContext: string, established?: string}): boolean {
+        const origin = opts.established ? SDK.SecurityOrigin.SecurityOrigin.create(opts.established) : undefined;
+        return getTestContext(opts.newContext).isOriginAllowed(origin);
       }
+
+      assert.isTrue(isAllowed({established: 'https://google.test', newContext: 'https://google.test'}));
+      assert.isFalse(isAllowed({established: 'about:blank', newContext: 'https://google.test'}));
+      assert.isFalse(isAllowed({established: 'https://www.google.test', newContext: 'https://google.test'}));
+      assert.isFalse(isAllowed({established: 'https://b.test', newContext: 'https://a.test'}));
+      assert.isFalse(isAllowed({established: 'file:///tmp', newContext: 'https://a.test'}));
+      assert.isFalse(isAllowed({established: 'http://a.test', newContext: 'https://a.test'}));
+      assert.isFalse(isAllowed({established: 'null', newContext: 'null'}));
+      assert.isFalse(isAllowed({established: undefined, newContext: 'null'}));
+      assert.isFalse(isAllowed({established: 'data:', newContext: 'data:'}));
+      assert.isFalse(isAllowed({established: 'about://', newContext: 'about://'}));
+      assert.isFalse(isAllowed({established: 'about:srcdoc', newContext: 'about:srcdoc'}));
+      assert.isFalse(isAllowed({established: 'detached', newContext: 'detached'}));
+      assert.isTrue(
+          isAllowed({established: 'imported-trace://example.com', newContext: 'imported-trace://example.com'}));
+      assert.isFalse(
+          isAllowed({established: 'imported-trace://other.com', newContext: 'imported-trace://example.com'}));
     });
   });
 
@@ -582,6 +568,94 @@ describeWithEnvironment('AiAgent', () => {
       });
     });
 
+    it('disables logging during a multi-turn conversation run and keeps it disabled', async () => {
+      const aidaClient = mockAidaClient([
+        // 1. Initial turn: Aida returns a call to 'disableLoggingFn'
+        [{
+          explanation: 'I will call disableLoggingFn to disable logging.',
+          functionCalls: [{
+            name: 'disableLoggingFn',
+            args: {},
+          }],
+        }],
+        // 2. Second turn: Aida client responds to the function output
+        [{
+          explanation: 'Second turn response.',
+          functionCalls: [{
+            name: 'anotherFn',
+            args: {},
+          }],
+        }],
+        // 3. Third turn: Final answer
+        [{
+          explanation: 'All done.',
+        }],
+      ]);
+
+      class DisableLoggingAgent extends AiAssistance.AiAgent.AiAgent<unknown> {
+        override preamble = 'preamble';
+        clientFeature: Host.AidaClient.ClientFeature = 0;
+        userTier = undefined;
+        options = {};
+
+        constructor(opts: AiAssistance.AiAgent.AgentOptions) {
+          super(opts);
+          this.declareFunction('disableLoggingFn', {
+            description: 'disables logging',
+            parameters: {
+              type: Host.AidaClient.ParametersTypes.OBJECT,
+              description: 'Parameters for disable logging function',
+              properties: {},
+              required: [],
+            },
+            handler: async () => {
+              this.disableServerSideLogging();
+              return {result: 'ok'};
+            },
+          });
+          this.declareFunction('anotherFn', {
+            description: 'another function',
+            parameters: {
+              type: Host.AidaClient.ParametersTypes.OBJECT,
+              description: 'Parameters for another function',
+              properties: {},
+              required: [],
+            },
+            handler: async () => {
+              return {result: 'ok'};
+            },
+          });
+        }
+
+        // eslint-disable-next-line require-yield
+        override async * handleContextDetails(): AsyncGenerator<AiAssistance.AiAgent.ContextResponse, void, void> {
+          return;
+        }
+      }
+
+      const agent = new DisableLoggingAgent({
+        aidaClient,
+        serverSideLoggingAllowed: true,
+      });
+
+      await Array.fromAsync(agent.run('start', {selected: mockConversationContext()}));
+
+      // We had 3 calls to doConversation.
+      sinon.assert.callCount(aidaClient.doConversation, 3);
+
+      // First call (initial request): Logging is active (disable_user_content_logging: false)
+      const firstCallRequest = aidaClient.doConversation.getCall(0).args[0];
+      assert.isFalse(firstCallRequest.metadata?.disable_user_content_logging);
+
+      // Second call (after disableLoggingFn()): Logging is inactive (disable_user_content_logging: true)
+      const secondCallRequest = aidaClient.doConversation.getCall(1).args[0];
+      assert.isTrue(secondCallRequest.metadata?.disable_user_content_logging);
+
+      // Third call: Logging remains inactive (disable_user_content_logging: true)
+      const thirdCallRequest = aidaClient.doConversation.getCall(2).args[0];
+      assert.isTrue(thirdCallRequest.metadata?.disable_user_content_logging);
+    });
+
     it('should abort execution if origin becomes blocked after approval', async () => {
       let called = 0;
       // Flag to simulate whether the origin is blocked or not.
@@ -600,7 +674,8 @@ describeWithEnvironment('AiAgent', () => {
           }],
         ]),
         // Mock allowedOrigin to return blocked if our flag is set.
-        allowedOrigin: () => originBlocked ? {blocked: true} : {origin: 'https://google.com'},
+        allowedOrigin: () =>
+            originBlocked ? {blocked: true} : {origin: SDK.SecurityOrigin.SecurityOrigin.create('https://google.com')},
         // Mock the side effect confirmation to simulate user approval AND concurrent navigation.
         confirmSideEffectForTest: <T>() => {
           const resolvers = Promise.withResolvers<T>();
@@ -654,7 +729,8 @@ describeWithEnvironment('AiAgent', () => {
             explanation: 'Final answer',
           }],
         ]),
-        allowedOrigin: () => originBlocked ? {blocked: true} : {origin: 'https://google.com'},
+        allowedOrigin: () =>
+            originBlocked ? {blocked: true} : {origin: SDK.SecurityOrigin.SecurityOrigin.create('https://google.com')},
       });
 
       agent.declareFunctionForTest('testFn', {
@@ -678,6 +754,58 @@ describeWithEnvironment('AiAgent', () => {
       const errorResponse = findFirstErrorResponse(responses);
       assert.strictEqual(errorResponse.error, AiAssistance.AiAgent.ErrorType.CROSS_ORIGIN);
       assert.strictEqual(called, 1);
+    });
+
+    it('should remove the abort listener from signal after side effect confirmation resolves', async () => {
+      const abortController = new AbortController();
+      const addEventListenerSpy = sinon.spy(abortController.signal, 'addEventListener');
+      const removeEventListenerSpy = sinon.spy(abortController.signal, 'removeEventListener');
+
+      const agent = new AiAgentMock({
+        aidaClient: mockAidaClient([
+          [
+            {
+              explanation: 'Calling function',
+              functionCalls: [{name: 'testFn', args: {}}],
+            },
+          ],
+          [{
+            explanation: 'Final answer',
+          }],
+        ]),
+        confirmSideEffectForTest: <T>() => {
+          const resolvers = Promise.withResolvers<T>();
+          resolvers.resolve(true as unknown as T);
+          return resolvers;
+        },
+      });
+
+      agent.declareFunctionForTest('testFn', {
+        description: 'test fn description',
+        parameters: {
+          type: Host.AidaClient.ParametersTypes.OBJECT,
+          description: 'test parameters',
+          properties: {},
+          required: [],
+        },
+        handler: async (_args, options) => {
+          if (!options?.approved) {
+            return {requiresApproval: true, description: 'test approval'};
+          }
+          return {result: 'success'};
+        },
+      });
+
+      await Array.fromAsync(agent.run('query', {
+        selected: mockConversationContext(),
+        signal: abortController.signal,
+      }));
+
+      sinon.assert.calledWith(addEventListenerSpy, 'abort');
+      sinon.assert.calledWith(removeEventListenerSpy, 'abort');
+      const abortListener = addEventListenerSpy.getCalls().find(call => call.args[0] === 'abort')?.args[1];
+      assert.isDefined(abortListener);
+      sinon.assert.calledWith(removeEventListenerSpy, 'abort', abortListener);
     });
   });
 
